@@ -1,0 +1,734 @@
+import { useEffect, useRef, useState, useLayoutEffect } from "react";
+import { createRoot } from "react-dom/client";
+import { MotionConfig, motion } from "motion/react";
+import {
+  ArrowUpRight,
+  Clock3,
+  Search,
+  Soup,
+  Star,
+  Store,
+  X,
+  IndianRupee,
+  Flame,
+  ArrowDown,
+  RotateCcw,
+  ChevronDown,
+  ShieldCheck,
+  ChevronRight,
+  SlidersHorizontal,
+  Info,
+} from "lucide-react";
+import { Header, Hero, Starburst, art } from "./Hero";
+import { applyTheme, initialTheme, type Theme } from "./themes";
+import { tiltEvents } from "./interactions";
+import { FoodImage, Kitchen } from "./Kitchen";
+import "./style.css";
+import "./gallery.css";
+import "./themes.css";
+
+type Options = { cities: string[]; allergens: string[]; diets: string[] };
+export type Dish = {
+  name: string;
+  id: string;
+  veg_type: string;
+  price: number;
+  spice_level: number;
+  eta_min: number;
+  prep_minutes: number;
+  rating: number;
+  restrictions: string[];
+  allergens: string[] | null;
+};
+export type Menu = {
+  restaurant_id: string;
+  name: string;
+  cuisine: string;
+  dishes: Dish[];
+  rating: number;
+};
+type Results = {
+  matches: number;
+  restaurant_count: number;
+  fastest: number | null;
+  cheapest: number | null;
+  restaurants: Menu[];
+};
+
+async function request<T>(
+  path: string,
+  body?: unknown,
+  token?: string,
+): Promise<T> {
+  const r = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: "Bearer " + token } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!r.ok) throw Error("Request failed");
+  return r.json();
+}
+const dietNames: Record<string, string> = {
+  veg: "Vegetarian",
+  nonveg: "All diets",
+  eggetarian: "Veg + eggs",
+  jain: "Jain",
+};
+
+const modes = [
+  "Open kitchens",
+  "Matching dishes",
+  "Lowest price",
+  "Quickest ETA",
+] as const;
+const views = [
+  "Kitchens by rating",
+  "Dishes by rating",
+  "Cheapest first",
+  "Fastest first",
+];
+const icons = [Store, Soup, IndianRupee, Clock3];
+
+function Arrival({ dish }: { dish: Dish }) {
+  const fraction =
+    dish.eta_min > 0 ? (100 * dish.prep_minutes) / dish.eta_min : 0;
+  return (
+    <span
+      className="arrival"
+      title="Estimated delivery · preparation plus travel"
+    >
+      <svg viewBox="0 0 80 80" aria-hidden="true" fill="none" strokeWidth="5">
+        <circle cx="40" cy="40" r="36" stroke="#b997ff" />
+        <circle
+          cx="40"
+          cy="40"
+          r="36"
+          stroke="#ff9e62"
+          pathLength="100"
+          strokeDasharray={fraction + " 100"}
+        />
+      </svg>
+      <b>{dish.eta_min} min</b>
+      <small>ETA</small>
+    </span>
+  );
+}
+function ResultsPanel({
+  data,
+  openMenu,
+  emptyReset,
+  mode,
+  setMode,
+  paused,
+}: {
+  data: Results;
+  openMenu: (k: Menu, id?: string) => void;
+  emptyReset?: () => void;
+  mode: number;
+  setMode: (n: number) => void;
+  paused: boolean;
+}) {
+  const [limit, setLimit] = useState(12);
+  const ref = useRef<HTMLDivElement>(null);
+  const dishes = data.restaurants.flatMap((m) =>
+    m.dishes.map((d) => ({ m, d })),
+  );
+  const entries = [
+    data.restaurant_count,
+    data.matches,
+    data.cheapest === null ? "—" : "₹" + data.cheapest,
+    data.fastest === null ? "—" : data.fastest + " min",
+  ];
+  const charts = [
+    data.restaurants.map((m) => m.rating),
+    data.restaurants.map((m) => m.dishes.length),
+    data.restaurants.map((m) => Math.min(...m.dishes.map((d) => d.price))),
+    data.restaurants.map((m) => Math.min(...m.dishes.map((d) => d.eta_min))),
+  ];
+  const units = [
+    "kitchen rating",
+    "matching dishes",
+    "lowest price in rupees",
+    "quickest delivery in minutes",
+  ];
+  const results =
+    mode === 0
+      ? data.restaurants.map((m) => ({ m, d: null }))
+      : dishes.sort((a, b) => {
+          const rating = b.d.rating - a.d.rating,
+            eta = a.d.eta_min - b.d.eta_min,
+            price = a.d.price - b.d.price;
+          if (mode === 2) return price || eta || rating;
+          if (mode === 3) return eta || price || rating;
+          return rating || eta || price;
+        });
+  function select(i: number) {
+    setMode(i);
+    setLimit(12);
+    if (
+      (ref.current?.getBoundingClientRect().top ?? 0) > innerHeight * 0.74 ||
+      mode === i
+    )
+      ref.current?.scrollIntoView({
+        block: "start",
+        behavior: paused ? "instant" : "smooth",
+      });
+  }
+  return (
+    <>
+      <section className="metrics" aria-label="Live search summary">
+        {modes.map((name, i) => {
+          const Icon = icons[i],
+            vals = charts[i],
+            max = Math.max(...vals, 1);
+          return (
+            <button
+              type="button"
+              key={name}
+              className={"metric tone" + i}
+              onClick={() => select(i)}
+              aria-pressed={mode === i}
+              aria-controls="results"
+              title={views[i]}
+              {...tiltEvents}
+            >
+              <span className="metricTop">
+                <span className="icon">
+                  <Icon size={21} />
+                </span>
+                <small>{name}</small>
+                <ArrowDown className="switch" size={16} />
+              </span>
+              <span className="metricBase">
+                <motion.strong
+                  key={entries[i]}
+                  initial={paused ? false : { y: 6, opacity: 0.5 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  transition={{ duration: 0.22 }}
+                >
+                  {entries[i]}
+                </motion.strong>
+                <span
+                  className="bars"
+                  aria-hidden="true"
+                  title={"Per kitchen, in rating order · " + units[i]}
+                >
+                  {vals.map((v, k) => (
+                    <i
+                      key={k}
+                      title={
+                        data.restaurants[k].name + " · " + units[i] + " · " + v
+                      }
+                      style={{
+                        height: Math.max(8, (v * 100) / max) + "%",
+                        animationDelay: k * 0.035 + "s",
+                      }}
+                    />
+                  ))}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </section>
+      <div id="results" ref={ref} aria-live="polite">
+        <div className="resultHead">
+          <div>
+            <h3>{views[mode]}</h3>
+            <span>{results.length}</span>
+          </div>
+          <small>
+            {mode === 0
+              ? "Select a kitchen to see its full menu"
+              : "Delivery time includes preparation and travel"}
+          </small>
+        </div>
+        {!results.length ? (
+          <div className="empty">
+            <img src={art("scooter")} alt="" />
+            <div>
+              <h3>No dishes match these filters</h3>
+              <p>
+                Try another price, delivery time or search. Your diet and
+                allergen choices will stay in place.
+              </p>
+              {emptyReset ? (
+                <button onClick={emptyReset}>
+                  <RotateCcw size={15} /> Clear search, spice &amp; time
+                </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    const input = document.getElementById(
+                      "cap",
+                    ) as HTMLInputElement;
+                    input.focus();
+                    input.select();
+                  }}
+                >
+                  Edit price limit
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="grid" key={mode}>
+            {results.slice(0, limit).map(({ m, d }, idx) => (
+              <motion.button
+                key={d?.id ?? m.restaurant_id}
+                type="button"
+                className={"store" + (d ? " dishCard" : "")}
+                initial={paused ? false : { opacity: 0, y: 14 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ duration: 0.3, delay: 0.04 * (idx % 3) }}
+                {...tiltEvents}
+                onClick={() => openMenu(m, (d ?? m.dishes[0]).id)}
+              >
+                <span className="topline">
+                  <span className="cuisine">{m.cuisine}</span>
+                  <span className="rating">
+                    <Star size={13} fill="currentColor" />
+                    {(d?.rating ?? m.rating).toFixed(1)}
+                  </span>
+                </span>
+                <span className="storeMain">
+                  <span className="storeInfo">
+                    <b>{d?.name ?? m.name}</b>
+                    {!d && (
+                      <span className="featuredName">{m.dishes[0].name}</span>
+                    )}
+                    <span>
+                      {d
+                        ? m.name
+                        : m.dishes.length +
+                          " matching " +
+                          (m.dishes.length === 1 ? "dish" : "dishes")}
+                    </span>
+                  </span>
+                  <FoodImage
+                    dish={d ?? m.dishes[0]}
+                    small
+                    className="menuArt"
+                  />
+                  {d && <Arrival dish={d} />}
+                </span>
+                <span className="storeBottom">
+                  {d ? (
+                    <>
+                      <b>₹{d.price}</b>
+                      <span className="legend prep">
+                        Prep {d.prep_minutes}m
+                      </span>
+                      <span className="legend travel">
+                        Travel {d.eta_min - d.prep_minutes}m
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <b>
+                        From ₹{Math.min(...m.dishes.map((item) => item.price))}
+                      </b>
+                      <span>Full menu</span>
+                    </>
+                  )}
+                  <ArrowUpRight size={18} />
+                </span>
+              </motion.button>
+            ))}
+          </div>
+        )}
+        {limit < results.length && (
+          <button className="more" onClick={() => setLimit(limit + 12)}>
+            Show more {mode ? "dishes" : "kitchens"} <ChevronDown size={16} />
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+function App() {
+  const [theme, setTheme] = useState<Theme>(initialTheme);
+  useLayoutEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+  const [opts, setOpts] = useState<Options | null>(null);
+  const [city, setCity] = useState("");
+  const [diet, setDiet] = useState("veg");
+  const [avoid, setAvoid] = useState("");
+  const [budget, setBudget] = useState("500");
+  const [minutes, setMinutes] = useState("");
+  const [spicy, setSpicy] = useState(false);
+  const [query, setQuery] = useState("");
+  const [session, setSession] = useState({ key: "", token: "" });
+  const [response, setResponse] = useState<{
+    key: string;
+    data: Results;
+  } | null>(null);
+  const [error, setError] = useState("");
+  const [detail, setDetail] = useState<Menu | null>(null);
+  const [message, setMessage] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const seq = useRef(0);
+  const profile = JSON.stringify({
+    diet,
+    allergens: avoid ? [avoid] : [],
+    city,
+    budget: budget ? Number(budget) : undefined,
+  });
+  const filters = JSON.stringify({
+    query: query.trim(),
+    max_price: budget ? Number(budget) : null,
+    max_eta_min: minutes ? Number(minutes) : null,
+    spice_min: spicy ? 4 : 0,
+  });
+  const key = profile + filters;
+  const data = response?.key === key ? response.data : null;
+  useEffect(() => {
+    request<Options>("/api/options")
+      .then((o) => {
+        setOpts(o);
+        setCity(o.cities[0]);
+      })
+      .catch(() => setError("The menu is unavailable."));
+  }, []);
+  useEffect(() => {
+    if (!city) return;
+    setError("");
+    let live = true;
+    const timer = setTimeout(() => {
+      request<{ token: string }>("/api/eval/token", JSON.parse(profile))
+        .then((a) => {
+          if (live) setSession({ key: profile, token: a.token });
+        })
+        .catch(() => {
+          if (live) setError("Could not start a fresh preview.");
+        });
+    }, 100);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [profile]);
+  useEffect(() => {
+    if (session.key !== profile || !city) return;
+    let live = true;
+    setError("");
+    const timer = setTimeout(() => {
+      request<Results>("/api/browse", JSON.parse(filters), session.token)
+        .then((data) => {
+          if (live) setResponse({ key, data });
+        })
+        .catch(() => {
+          if (live)
+            setError(
+              "Could not read the latest menu. Your session may have expired.",
+            );
+        });
+    }, 180);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [session, key]);
+
+  const [mode, setMode] = useState(0);
+  const [selected, setSelected] = useState("");
+  function prefersStill() {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return true;
+    try {
+      return localStorage.getItem("twiggy-still") === "yes";
+    } catch {
+      return false;
+    }
+  }
+  const [paused, setPaused] = useState(prefersStill);
+  useLayoutEffect(() => {
+    const target = document.getElementById("explore")!;
+    const before = target.getBoundingClientRect().top;
+    document.documentElement.dataset.motion = paused ? "off" : "on";
+    if (before <= window.innerHeight * 0.55) {
+      const delta = target.getBoundingClientRect().top - before;
+      if (delta) window.scrollBy({ top: delta, behavior: "instant" });
+    }
+  }, [paused]);
+  useEffect(() => {
+    const media = matchMedia("(prefers-reduced-motion: reduce)");
+    function change() {
+      setPaused(prefersStill());
+    }
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, []);
+  function toggleMotion() {
+    try {
+      localStorage.setItem("twiggy-still", paused ? "no" : "yes");
+    } catch {
+      /* With storage disabled keep the setting for this tab. */
+    }
+    setPaused(!paused);
+  }
+  function clearSearch() {
+    setQuery("");
+    setMinutes("");
+    setSpicy(false);
+  }
+  async function openMenu(m?: Menu, dishId = "") {
+    setSelected(dishId);
+    if (dialog.current) dialog.current.scrollTop = 0;
+    const id = ++seq.current;
+    setDetail(null);
+    setMessage(m ? "Reading the full menu…" : "");
+    dialog.current?.showModal();
+    if (!m) return;
+    try {
+      const menu = await request<Menu>(
+        "/api/menu/" + encodeURIComponent(m.restaurant_id),
+        undefined,
+        session.token,
+      );
+      if (seq.current === id) {
+        setMessage("");
+        setDetail(menu);
+      }
+    } catch {
+      if (seq.current === id)
+        setMessage(
+          "Menu unavailable. Close and retry, or refresh your session.",
+        );
+    }
+  }
+  return (
+    <MotionConfig reducedMotion={paused ? "always" : "never"}>
+      <div id="top" />
+      <div className="ambience" aria-hidden="true" />
+      <Header
+        cities={opts?.cities || []}
+        city={city}
+        choose={setCity}
+        about={() => openMenu()}
+        paused={paused}
+        toggle={toggleMotion}
+        theme={theme}
+        chooseTheme={setTheme}
+      />
+      <main>
+        <Hero
+          theme={theme}
+          key={theme}
+          paused={paused}
+          about={() => openMenu()}
+        />
+        <section id="explore" className="shell">
+          <div className="sectionHead">
+            <h2>
+              On the <em>menu</em>
+              <Starburst />
+            </h2>
+            <span>
+              <i />
+              {city || "Loading"} · Sample catalogue
+            </span>
+          </div>
+          <div className="filters">
+            <label className="search">
+              <Search size={19} />
+              <input
+                type="search"
+                placeholder="Dish, cuisine or kitchen"
+                maxLength={90}
+                aria-label="Search menus"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+            <label className="pick">
+              <select
+                aria-label="Diet"
+                value={diet}
+                onChange={(e) => setDiet(e.target.value)}
+              >
+                {opts?.diets.map((d) => (
+                  <option key={d} value={d}>
+                    {dietNames[d] || d}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={15} />
+            </label>
+            <label className="pick">
+              <select
+                aria-label="Exclude allergen"
+                value={avoid}
+                onChange={(e) => setAvoid(e.target.value)}
+              >
+                <option value="">Allergens</option>
+                {opts?.allergens.map((a) => (
+                  <option key={a} value={a}>
+                    No {a.replaceAll("_", " ")}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={15} />
+            </label>
+            <label className="price">
+              Up to ₹
+              <input
+                id="cap"
+                aria-label="Maximum price"
+                type="number"
+                inputMode="numeric"
+                placeholder="500"
+                min="0"
+                value={budget}
+                onChange={(e) => {
+                  const x = e.target.value;
+                  if (/^\d{0,5}$/.test(x)) setBudget(x);
+                }}
+              />
+            </label>
+            <label className="pick">
+              <select
+                aria-label="Maximum ETA"
+                value={minutes}
+                onChange={(e) => setMinutes(e.target.value)}
+              >
+                <option value="">Any ETA</option>
+                {[15, 20, 25, 30, 40, 45, 60].map((t) => (
+                  <option key={t} value={t}>
+                    ≤ {t} min
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={15} />
+            </label>
+            <button
+              type="button"
+              className="heat"
+              aria-pressed={spicy}
+              onClick={() => setSpicy(!spicy)}
+            >
+              <Flame size={17} />
+              Spicy 4+
+            </button>
+          </div>
+          {error ? (
+            <div className="notice" role="alert">
+              {error} <button onClick={() => location.reload()}>Reload</button>
+            </div>
+          ) : data ? (
+            <ResultsPanel
+              data={data}
+              openMenu={openMenu}
+              emptyReset={minutes || spicy || query ? clearSearch : undefined}
+              mode={mode}
+              setMode={setMode}
+              paused={paused}
+            />
+          ) : (
+            <div className="pending" role="status">
+              <div className="metrics">
+                <i />
+                <i />
+                <i />
+                <i />
+              </div>
+              Checking the current menu…
+            </div>
+          )}
+        </section>
+        <footer className="shell">
+          <Info size={17} />
+          <span>
+            Read-only preview · Dish prices in rupees · ETA uses a demo location
+            · Illustrations represent dish types and may differ from actual
+            portions. Allergen labels come from the sample data. Kitchen
+            cross-contact is unknown.
+          </span>
+        </footer>
+      </main>
+      <dialog
+        className={detail ? "kitchenDialog" : "infoDialog"}
+        ref={dialog}
+        aria-label="Menu details"
+        onClose={() => {
+          seq.current++;
+          setDetail(null);
+          setSelected("");
+        }}
+        onClick={(e) => {
+          if (e.target !== e.currentTarget) return;
+          const r = e.currentTarget.getBoundingClientRect();
+          if (
+            e.clientX < r.left ||
+            e.clientX > r.right ||
+            e.clientY < r.top ||
+            e.clientY > r.bottom
+          )
+            e.currentTarget.close();
+        }}
+      >
+        <div className="dialogHead">
+          <h2>{detail?.name || (message ? "Menu" : "How it works")}</h2>
+          <button
+            className="round"
+            aria-label="Close"
+            onClick={() => dialog.current?.close()}
+          >
+            <X size={19} />
+          </button>
+        </div>
+        <div className="dialogBody">
+          {message ? (
+            <p role="status">{message}</p>
+          ) : detail ? (
+            <Kitchen menu={detail} startId={selected} paused={paused} />
+          ) : (
+            <div className="about">
+              <div {...tiltEvents}>
+                <SlidersHorizontal />
+                <p>
+                  <b>Set your preferences</b>Pick a city, a diet and one
+                  allergen to exclude. Set a maximum per-dish price and delivery
+                  time.
+                </p>
+              </div>
+              <div {...tiltEvents}>
+                <ArrowDown />
+                <p>
+                  <b>Choose a view</b>Use the four cards to browse kitchens or
+                  dishes, or sort by price or time. The little bars compare the
+                  matching kitchens in rating order.
+                </p>
+              </div>
+              <div {...tiltEvents}>
+                <ShieldCheck />
+                <p>
+                  <b>Check the details</b>Open a dish, zoom in, then scroll to
+                  the full menu. Select any row to see its illustration and
+                  restrictions. Cross-contact is unknown.
+                </p>
+              </div>
+              <p>
+                This catalogue uses two real MCP tools. Changing city, diet,
+                allergen or budget creates a fresh temporary profile. AI chat
+                and ordering are still in development.
+              </p>
+              <a
+                className="cta"
+                href="#explore"
+                onClick={() => dialog.current?.close()}
+              >
+                Browse dishes <ChevronRight size={18} />
+              </a>
+            </div>
+          )}
+        </div>
+      </dialog>
+    </MotionConfig>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

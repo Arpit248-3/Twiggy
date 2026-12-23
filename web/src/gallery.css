@@ -1,0 +1,554 @@
+/* The same pointer geometry powers every result, summary and menu card. */
+:root {
+  --soft: #2f2435;
+  --head: #251c2b;
+  --panel: #211a27;
+  --hot: #ffb17d;
+  --focus: #ffc867;
+  --artGround: #452136;
+  --quiet: #352739;
+  --faint: #ffffff0a;
+  --accentInk: #291225;
+  --swatchA: #ec7950;
+  --swatchB: #b997ff;
+  --cardShape: 20px;
+  --gridShape: 18px;
+  --cardShadow: #0c07182b;
+  --aura: #ef703f3a;
+}
+.store,
+.dish,
+.themeOption {
+  position: relative;
+  isolation: isolate;
+}
+.store,
+.dish {
+  transition:
+    transform 0.25s ease,
+    translate 0.25s,
+    box-shadow 0.2s,
+    border-color 0.2s;
+}
+.store:before,
+.dish:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  background: radial-gradient(
+    circle at var(--spotX, 50%) var(--spotY, 50%),
+    color-mix(in srgb, var(--brand) 14%, transparent),
+    transparent 62%
+  );
+  transition: opacity 0.2s;
+}
+.store .storeInfo span.featuredName {
+  color: var(--hot);
+  font-size: 14px;
+}
+.store .storeInfo {
+  gap: 5px;
+}
+.store .storeMain {
+  min-height: 126px;
+}
+.store .menuArt {
+  width: 39%;
+  right: -3%;
+  max-height: 151px;
+  object-fit: contain;
+}
+.dishCard .storeMain {
+  padding-right: 0;
+}
+.dishCard .storeInfo {
+  width: 60%;
+}
+.dishCard .menuArt {
+  right: -1%;
+  width: 36%;
+}
+.dishCard .arrival {
+  position: absolute;
+  right: -2px;
+  bottom: 3px;
+  z-index: 2;
+  width: 54px;
+  background: var(--panel);
+  border-radius: 50%;
+}
+.dishCard .arrival b {
+  font-size: 12px;
+}
+.dishCard .arrival small {
+  font-size: 9px;
+}
+@media (hover: hover) and (pointer: fine) {
+  html[data-motion="on"] :is(.store, .dish):hover,
+  html[data-motion="on"] .about > div:hover,
+  html[data-motion="on"] .themeOption:hover {
+    transform: perspective(780px) rotateX(var(--turnX, 0deg))
+      rotateY(var(--turnY, 0deg)) !important;
+    border-color: color-mix(in srgb, var(--brand) 69%, var(--line));
+    box-shadow: 0 14px 31px var(--cardShadow);
+    transition:
+      transform 0.14s ease-out,
+      box-shadow 0.26s,
+      translate 0.2s ease-out;
+  }
+  html[data-motion="on"] :is(.store, .dish):hover:before {
+    opacity: 1;
+  }
+  html[data-motion="on"] .dish:hover {
+    translate: 0 -3px;
+  }
+  html[data-motion="on"] .dish:hover .dishThumb {
+    transform: scale(1.13) rotate(-7deg);
+  }
+  html[data-motion="on"] .dish:hover > svg {
+    transform: translateX(3px);
+  }
+}
+.kitchenDialog {
+  width: min(930px, 94vw);
+  max-height: 90svh;
+  scrollbar-color: color-mix(in srgb, var(--muted) 65%, transparent) transparent;
+  scrollbar-width: thin;
+}
+.kitchenDialog .dialogHead {
+  padding: 14px 26px;
+}
+.kitchenDialog .dialogBody {
+  padding: 22px 26px 28px;
+}
+.dishShow {
+  display: grid;
+  grid-template-columns: 1.08fr 1fr;
+  gap: clamp(18px, 2.5vw, 34px);
+  align-items: stretch;
+}
+.dishShow:focus,
+.menuStart:focus {
+  outline: none;
+}
+.viewer {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  overflow: hidden;
+  min-height: 300px;
+  border: 1px solid var(--line);
+  border-radius: var(--cardShape);
+  background:
+    radial-gradient(ellipse at 48% 50%, var(--aura), transparent 72%),
+    linear-gradient(134deg, var(--artGround), var(--soft));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.viewer:before {
+  content: "";
+  position: absolute;
+  width: 72%;
+  aspect-ratio: 1;
+  border: 1px solid color-mix(in srgb, var(--brand) 19%, transparent);
+  box-shadow: 0 0 0 18px color-mix(in srgb, var(--brand) 4%, transparent);
+  border-radius: 50%;
+  z-index: -1;
+  pointer-events: none;
+}
+.lens {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  isolation: isolate;
+}
+.lens:focus-visible {
+  outline-offset: -4px;
+  border-radius: inherit;
+}
+.glass {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  inset: 0 2% 9%;
+  transform-origin: var(--cx, 50%) var(--cy, 50%);
+  transition: transform 0.27s cubic-bezier(0.22, 0.8, 0.27, 1);
+  pointer-events: none;
+}
+.glass > img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  object-fit: contain;
+  filter: drop-shadow(0 15px 14px #13080038);
+  user-select: none;
+}
+.artMissing {
+  font-size: 14px;
+  color: var(--muted);
+  text-align: center;
+}
+.zoomControls,
+.expand {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 30px;
+  box-shadow: 0 4px 17px #15051420;
+}
+.zoomControls {
+  left: 50%;
+  translate: -50%;
+  bottom: 11px;
+  gap: 2px;
+  padding: 2px 4px;
+}
+.zoomControls button,
+.expand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 35px;
+  height: 35px;
+  border-radius: 50%;
+}
+.zoomControls .percent {
+  font-size: 12px;
+  min-width: 74px;
+  gap: 5px;
+  font-weight: 700;
+  border-radius: 10px;
+}
+.zoomControls button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.zoomControls button:hover:not(:disabled),
+.expand:hover {
+  color: var(--hot);
+  background: var(--quiet);
+}
+.expand {
+  top: 13px;
+  right: 13px;
+}
+.summary {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 15px;
+  padding: 8px 0;
+}
+.summaryTop,
+.facts,
+.galleryNav,
+.jump,
+.facts span,
+.menuStart {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.summaryTop {
+  justify-content: space-between;
+}
+.dishType {
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: var(--hot);
+}
+.summary h3 {
+  font-size: clamp(26px, 2.55vw, 38px);
+  line-height: 1.09;
+  overflow-wrap: anywhere;
+}
+.facts {
+  gap: 15px;
+  margin: 12px 0;
+}
+.facts b {
+  font-size: 25px;
+  letter-spacing: -0.04em;
+  color: var(--hot);
+}
+.facts span {
+  font-size: 15px;
+  gap: 5px;
+}
+.facts svg {
+  color: var(--hot);
+}
+.summary small,
+.dish small {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 6px;
+}
+.summary .warn,
+.dish .warn {
+  color: var(--hot);
+  font-weight: 700;
+}
+.galleryNav {
+  margin-top: 3px;
+  gap: 10px;
+  font-size: 14px;
+  flex-wrap: wrap;
+}
+.galleryNav .round {
+  width: 37px;
+  height: 37px;
+}
+.galleryNav span {
+  font-variant-numeric: tabular-nums;
+}
+.jump {
+  margin-left: auto;
+  font-weight: 700;
+  gap: 7px;
+  background: var(--brand);
+  color: var(--accentInk);
+  border-radius: 40px;
+  padding: 11px 16px;
+}
+.jump:hover {
+  filter: brightness(1.09);
+}
+.menuStart {
+  margin: 23px 0 8px;
+  scroll-margin-top: 85px;
+}
+.menuStart small {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  letter-spacing: 0;
+}
+.dialogBody p.menuNote {
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+.menuList {
+  display: grid;
+  gap: 10px;
+  padding: 4px;
+}
+.menuList .dish,
+.menuList .dish.chosen {
+  margin: 0;
+  border-radius: var(--gridShape);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 13px 18px 13px 10px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--faint);
+}
+.menuList .dish.chosen {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 10%, var(--panel));
+}
+.dishDetails {
+  flex: 1;
+  min-width: 0;
+}
+.dishThumb {
+  width: 94px;
+  aspect-ratio: 1;
+  flex: none;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 7px #14051522);
+  transition: transform 0.3s;
+}
+.menuList .dish svg {
+  transition: transform 0.24s;
+  color: var(--hot);
+}
+.dishRow strong {
+  color: var(--hot);
+}
+.dishRow b {
+  font-size: 17px;
+}
+.imageDialog {
+  width: min(1120px, 96vw);
+  max-height: 96svh;
+}
+.imageDialog .dialogHead {
+  padding: 10px 17px;
+}
+.imageDialog .viewer {
+  min-height: 0;
+  height: calc(94svh - 66px);
+  border: 0;
+  border-radius: 0;
+}
+.imageDialog .glass {
+  inset: 0 0 6%;
+}
+.imageDialog .zoomControls {
+  bottom: 16px;
+}
+.imageDialog .zoomControls button {
+  height: 42px;
+  width: 42px;
+}
+@media (max-width: 890px) {
+  .kitchenDialog .dialogBody {
+    padding: 16px;
+  }
+  .jump {
+    padding: 11px 13px;
+    font-size: 13px;
+  }
+  .galleryNav {
+    gap: 7px;
+  }
+  .summary h3 {
+    font-size: 25px;
+  }
+  .galleryNav .round {
+    width: 34px;
+    height: 34px;
+  }
+}
+@media (max-width: 700px) {
+  .kitchenDialog {
+    width: min(98vw, 540px);
+    max-height: 94svh;
+  }
+  .kitchenDialog .dialogHead {
+    padding: 10px 16px;
+  }
+  .kitchenDialog .dialogHead h2 {
+    font-size: 20px;
+  }
+  .kitchenDialog .dialogBody {
+    padding: 13px 14px 22px;
+  }
+  .dishShow {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .viewer {
+    min-height: clamp(206px, 32svh, 290px);
+  }
+  .summary {
+    gap: 9px;
+    padding: 0 3px;
+  }
+  .summary h3 {
+    font-size: 25px;
+  }
+  .summary small,
+  .dish small {
+    font-size: 12px;
+  }
+  .facts {
+    margin: 7px 0;
+  }
+  .facts b {
+    font-size: 22px;
+  }
+  .menuList .dish,
+  .menuList .dish.chosen {
+    gap: 8px;
+    padding: 13px 10px 13px 5px;
+  }
+  .dishRow {
+    align-items: flex-start;
+    gap: 7px;
+  }
+  .dishRow b {
+    font-size: 14px;
+  }
+  .dishRow strong {
+    font-size: 14px;
+  }
+  .dishThumb {
+    width: clamp(55px, 17vw, 78px);
+  }
+  .menuList .dish svg {
+    display: none;
+  }
+  .menuStart {
+    scroll-margin-top: 73px;
+  }
+  .menuList {
+    padding: 1px;
+  }
+  .store .storeMain {
+    min-height: 109px;
+  }
+  .menuArt {
+    max-height: 126px;
+  }
+  .store .storeInfo span.featuredName {
+    font-size: 13px;
+  }
+  .zoomControls {
+    bottom: 7px;
+  }
+  .expand {
+    top: 9px;
+    right: 9px;
+  }
+  .lens .glass {
+    inset: 0 0 12%;
+  }
+}
+@media (max-width: 370px) {
+  .facts {
+    gap: 9px;
+  }
+  .galleryNav {
+    font-size: 12px;
+  }
+  .galleryNav .jump {
+    padding: 10px;
+    font-size: 12px;
+  }
+  .menuList .dishThumb {
+    width: 47px;
+  }
+  .storeBottom .legend {
+    font-size: 11px;
+  }
+  .storeInfo b {
+    font-size: 18px;
+  }
+}
+
+.about > div {
+  padding: 14px;
+  background: var(--faint);
+  border: 1px solid var(--line);
+  border-radius: var(--gridShape);
+  transition:
+    transform 0.24s,
+    border-color 0.2s;
+}
+.about > div + div {
+  margin-top: 12px;
+}
+.about > div svg {
+  color: var(--hot);
+  flex-shrink: 0;
+}
+.about > div p {
+  margin: 0;
+}

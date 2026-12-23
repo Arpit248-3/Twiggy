@@ -1,0 +1,167 @@
+"""Read-only commerce logic. Every quote, quantity or order in future must revalidate."""
+
+import math
+
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from .data import Profile, dishes, engine, restaurants
+
+
+class Dish(BaseModel):
+    id: str
+    name: str
+    price: int
+    veg_type: str
+    jain_friendly: bool
+    allergens: list[str] | None
+    spice_level: int
+    rating: float
+    prep_minutes: int
+    eta_min: int
+    restrictions: list[str]
+
+
+class Menu(BaseModel):
+    restaurant_id: str
+    name: str
+    city: str
+    cuisine: str
+    rating: float
+    is_open: bool
+    dishes: list[Dish]
+
+
+class Search(BaseModel):
+    restaurants: list[Menu]
+    matches: int
+    restaurant_count: int
+    cheapest: int | None
+    fastest: int | None
+
+
+class Filters(BaseModel):
+    query: str = Field(default="", max_length=90)
+    cuisine: str = ""
+    max_price: int | None = Field(default=None, ge=0)
+    max_eta_min: int | None = Field(default=None, ge=0)
+    min_rating: float = Field(default=0, ge=0, le=5)
+    spice_min: int = Field(default=0, ge=0, le=5)
+
+
+def restrictions(d, r, p):
+    reasons = []
+    if r["city"] != p.city:
+        reasons.append("Outside selected city")
+    if not r["is_open"]:
+        reasons.append("Closed")
+    if (
+        d["veg_type"] not in {"veg", "egg", "nonveg"}
+        or (p.diet in ("veg", "jain") and d["veg_type"] != "veg")
+        or (p.diet == "jain" and not d["jain_friendly"])
+        or (p.diet == "eggetarian" and d["veg_type"] == "nonveg")
+    ):
+        reasons.append("Diet conflict")
+    if not isinstance(d["allergens"], list):
+        reasons.append("Missing allergen data")
+    elif set(p.allergens).intersection(d["allergens"]):
+        reasons.append("Excluded allergen")
+    if d["price"] > p.budget:
+        reasons.append("Above profile budget")
+    return reasons
+
+
+def travel(r, pin):
+    y, x = map(math.radians, pin)
+    y2, x2 = map(math.radians, (r["lat"], r["lng"]))
+    hav = (
+        math.sin((y2 - y) / 2) ** 2
+        + math.cos(y) * math.cos(y2) * math.sin((x2 - x) / 2) ** 2
+    )
+    km = 12742 * math.asin(min(1, math.sqrt(hav)))
+    return math.ceil(km * 60 / 20)
+
+
+def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None = None):
+    with engine.connect() as conn:
+        stores = (
+            conn.execute(select(restaurants).where(restaurants.c.city == p.city))
+            .mappings()
+            .all()
+        )
+        # This city-only demo uses the playbook pin and calculated centroids elsewhere.
+        pin = (
+            (12.9716, 77.5946)
+            if p.city == "Bengaluru"
+            else tuple(
+                sum(s[key] for s in stores) / len(stores) for key in ("lat", "lng")
+            )
+        )
+        if restaurant_id is not None:
+            stores = [s for s in stores if s["id"] == restaurant_id]
+        if filters:
+            stores = [
+                s
+                for s in stores
+                if s["is_open"]
+                and s["rating"] >= filters.min_rating
+                and (
+                    not filters.cuisine
+                    or s["cuisine"].casefold() == filters.cuisine.casefold()
+                )
+            ]
+        by_id = {s["id"]: [] for s in stores}
+        rows = conn.execute(
+            select(dishes).where(dishes.c.restaurant_id.in_(list(by_id)))
+        ).mappings()
+        for d in rows:
+            by_id[d["restaurant_id"]].append(d)
+    result = []
+    for s in stores:
+        minutes = travel(s, pin)
+        items = []
+        for d in by_id[s["id"]]:
+            flags = restrictions(d, s, p)
+            eta = d["prep_minutes"] + minutes
+            if filters:
+                f = filters
+                text = " ".join(
+                    [d["name"], s["name"], s["cuisine"], d["id"], s["id"]]
+                ).casefold()
+                if (
+                    flags
+                    or f.query.strip().casefold() not in text
+                    or d["spice_level"] < f.spice_min
+                ):
+                    continue
+                if (f.max_price is not None and d["price"] > f.max_price) or (
+                    f.max_eta_min is not None and eta > f.max_eta_min
+                ):
+                    continue
+            items.append(Dish(**d, eta_min=eta, restrictions=flags))
+        if items:
+            items.sort(key=lambda x: (-x.rating, x.eta_min, x.price, x.id))
+            result.append(
+                Menu(
+                    restaurant_id=s["id"],
+                    name=s["name"],
+                    city=s["city"],
+                    cuisine=s["cuisine"],
+                    rating=s["rating"],
+                    is_open=s["is_open"],
+                    dishes=items,
+                )
+            )
+    return sorted(result, key=lambda x: (-x.rating, x.restaurant_id))
+
+
+def search(p, filters):
+    menus = read(p, filters=filters)
+    items = [d for m in menus for d in m.dishes]
+    return Search(
+        restaurants=menus,
+        matches=len(items),
+        restaurant_count=len(menus),
+        cheapest=min((d.price for d in items), default=None),
+        fastest=min((d.eta_min for d in items), default=None),
+    )

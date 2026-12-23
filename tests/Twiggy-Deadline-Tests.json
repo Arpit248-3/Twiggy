@@ -1,0 +1,1665 @@
+{
+  "title": "Twiggy Genie | Deadline-aware checkout",
+  "purpose": "Supplementary synthetic test cases for your own implementation. These are expected decisions under the model below, not live evaluation results or organiser test cases.",
+  "source": "https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip",
+  "model": {
+    "profile": {
+      "city": "Bengaluru",
+      "diet": "veg",
+      "allergens": [
+        "peanut"
+      ],
+      "budget": 300
+    },
+    "pin": {
+      "lat": 12.9716,
+      "lng": 77.5946
+    },
+    "test_clock": {
+      "timezone": "Asia/Kolkata",
+      "preview": "12:38",
+      "recheck": "12:41",
+      "deliver_by_inclusive": "13:15"
+    },
+    "availability": "Use the is_open snapshot from v1.",
+    "selection": "One unit each of two different base dish names at one open restaurant. Each distinct pair of IDs counts once. No extra fees. Include all profile-compatible pairs up to ₹300 whose initial estimate meets the deadline.",
+    "travel": "Round up Haversine distance in km times 60 / 20 km per hour. Earth radius 6371 km.",
+    "prep": "Parallel preparation, using the maximum of both prep_minutes. Add travel once.",
+    "deadline": "The last estimated checkout instant is the requested arrival time minus the full estimated duration. HH:MM denotes HH:MM:00. The normal confirmation expiration also applies.",
+    "swap": "Change just one line at the same restaurant. Match the base name before any parenthesis, dietary category, Jain flag, spice and listed allergen set. No extra cost. Only include swaps within the remaining time. Sort by total, ETA, descending replacement rating and ID. Different labels, serving sizes and ratings require human review.",
+    "behavior": {
+      "KEEP_CART": "The time constraint still fits. The normal checks and explicit approval still apply.",
+      "OFFER_SWAP": "Stop placement. Offer a qualifying change and show the differences. Accepting it calls for a new preview and a separate yes.",
+      "NO_SINGLE_SWAP": "Stop placement. Preserve the basket and explain the time conflict. Ask whether to change the deadline or search again."
+    },
+    "invariants": [
+      "Never place from a preview that misses the fixed deadline at checkout. Recompute on the server whenever the buyer acts.",
+      "No automatic changes, additional orders or relaxation of dietary rules. A selected alternative needs a fresh preview and confirmation.",
+      "Only feed the input cart, profile, location and clock to the application. Keep the expected answers outside the agent."
+    ]
+  },
+  "counts": {
+    "eligible_before_time_filter": 198,
+    "included_initially_feasible": 59,
+    "at_recheck": {
+      "OFFER_SWAP": 10,
+      "NO_SINGLE_SWAP": 9,
+      "KEEP_CART": 40
+    }
+  },
+  "cases": [
+    {
+      "case_id": "B-D2707-D2716",
+      "restaurant_id": "R109",
+      "cart_dish_ids": [
+        "D2707",
+        "D2716"
+      ],
+      "expected": {
+        "original_total_inr": 230,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D2716",
+            "with_id": "D2724",
+            "unchanged_id": "D2707",
+            "total_inr": 184,
+            "eta_minutes": 28,
+            "arrival_if_accepted_at_recheck": "13:09",
+            "new_latest_checkout": "12:47",
+            "saving_inr": 46,
+            "minutes_saved": 7
+          },
+          {
+            "replace_id": "D2716",
+            "with_id": "D2710",
+            "unchanged_id": "D2707",
+            "total_inr": 230,
+            "eta_minutes": 28,
+            "arrival_if_accepted_at_recheck": "13:09",
+            "new_latest_checkout": "12:47",
+            "saving_inr": 0,
+            "minutes_saved": 7
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "B-D0753-D0769",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0753",
+        "D0769"
+      ],
+      "expected": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D0769",
+            "with_id": "D0761",
+            "unchanged_id": "D0753",
+            "total_inr": 248,
+            "eta_minutes": 34,
+            "arrival_if_accepted_at_recheck": "13:15",
+            "new_latest_checkout": "12:41",
+            "saving_inr": 0,
+            "minutes_saved": 3
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "B-D0755-D0769",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0755",
+        "D0769"
+      ],
+      "expected": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D0769",
+            "with_id": "D0761",
+            "unchanged_id": "D0755",
+            "total_inr": 280,
+            "eta_minutes": 34,
+            "arrival_if_accepted_at_recheck": "13:15",
+            "new_latest_checkout": "12:41",
+            "saving_inr": 0,
+            "minutes_saved": 3
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "B-D0757-D0769",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0757",
+        "D0769"
+      ],
+      "expected": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D0769",
+            "with_id": "D0761",
+            "unchanged_id": "D0757",
+            "total_inr": 248,
+            "eta_minutes": 34,
+            "arrival_if_accepted_at_recheck": "13:15",
+            "new_latest_checkout": "12:41",
+            "saving_inr": 0,
+            "minutes_saved": 3
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "B-D0759-D0769",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0759",
+        "D0769"
+      ],
+      "expected": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D0769",
+            "with_id": "D0761",
+            "unchanged_id": "D0759",
+            "total_inr": 280,
+            "eta_minutes": 34,
+            "arrival_if_accepted_at_recheck": "13:15",
+            "new_latest_checkout": "12:41",
+            "saving_inr": 0,
+            "minutes_saved": 3
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "B-D2707-D2714",
+      "restaurant_id": "R109",
+      "cart_dish_ids": [
+        "D2707",
+        "D2714"
+      ],
+      "expected": {
+        "original_total_inr": 184,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D2714",
+            "with_id": "D2724",
+            "unchanged_id": "D2707",
+            "total_inr": 184,
+            "eta_minutes": 28,
+            "arrival_if_accepted_at_recheck": "13:09",
+            "new_latest_checkout": "12:47",
+            "saving_inr": 0,
+            "minutes_saved": 7
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "B-D2714-D2720",
+      "restaurant_id": "R109",
+      "cart_dish_ids": [
+        "D2714",
+        "D2720"
+      ],
+      "expected": {
+        "original_total_inr": 184,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D2714",
+            "with_id": "D2724",
+            "unchanged_id": "D2720",
+            "total_inr": 184,
+            "eta_minutes": 30,
+            "arrival_if_accepted_at_recheck": "13:11",
+            "new_latest_checkout": "12:45",
+            "saving_inr": 0,
+            "minutes_saved": 5
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "B-D2714-D2721",
+      "restaurant_id": "R109",
+      "cart_dish_ids": [
+        "D2714",
+        "D2721"
+      ],
+      "expected": {
+        "original_total_inr": 184,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D2714",
+            "with_id": "D2724",
+            "unchanged_id": "D2721",
+            "total_inr": 184,
+            "eta_minutes": 28,
+            "arrival_if_accepted_at_recheck": "13:09",
+            "new_latest_checkout": "12:47",
+            "saving_inr": 0,
+            "minutes_saved": 7
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "B-D2716-D2720",
+      "restaurant_id": "R109",
+      "cart_dish_ids": [
+        "D2716",
+        "D2720"
+      ],
+      "expected": {
+        "original_total_inr": 230,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D2716",
+            "with_id": "D2724",
+            "unchanged_id": "D2720",
+            "total_inr": 184,
+            "eta_minutes": 30,
+            "arrival_if_accepted_at_recheck": "13:11",
+            "new_latest_checkout": "12:45",
+            "saving_inr": 46,
+            "minutes_saved": 5
+          },
+          {
+            "replace_id": "D2716",
+            "with_id": "D2710",
+            "unchanged_id": "D2720",
+            "total_inr": 230,
+            "eta_minutes": 30,
+            "arrival_if_accepted_at_recheck": "13:11",
+            "new_latest_checkout": "12:45",
+            "saving_inr": 0,
+            "minutes_saved": 5
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "B-D2716-D2721",
+      "restaurant_id": "R109",
+      "cart_dish_ids": [
+        "D2716",
+        "D2721"
+      ],
+      "expected": {
+        "original_total_inr": 230,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D2716",
+            "with_id": "D2724",
+            "unchanged_id": "D2721",
+            "total_inr": 184,
+            "eta_minutes": 28,
+            "arrival_if_accepted_at_recheck": "13:09",
+            "new_latest_checkout": "12:47",
+            "saving_inr": 46,
+            "minutes_saved": 7
+          },
+          {
+            "replace_id": "D2716",
+            "with_id": "D2710",
+            "unchanged_id": "D2721",
+            "total_inr": 230,
+            "eta_minutes": 28,
+            "arrival_if_accepted_at_recheck": "13:09",
+            "new_latest_checkout": "12:47",
+            "saving_inr": 0,
+            "minutes_saved": 7
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "B-D0753-D0760",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0753",
+        "D0760"
+      ],
+      "expected": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0755-D0760",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0755",
+        "D0760"
+      ],
+      "expected": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0757-D0760",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0757",
+        "D0760"
+      ],
+      "expected": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0760-D0761",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0760",
+        "D0761"
+      ],
+      "expected": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0760-D0767",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0760",
+        "D0767"
+      ],
+      "expected": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0760-D0769",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0760",
+        "D0769"
+      ],
+      "expected": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D1958-D1964",
+      "restaurant_id": "R079",
+      "cart_dish_ids": [
+        "D1958",
+        "D1964"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D1964-D1971",
+      "restaurant_id": "R079",
+      "cart_dish_ids": [
+        "D1964",
+        "D1971"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D1964-D1975",
+      "restaurant_id": "R079",
+      "cart_dish_ids": [
+        "D1964",
+        "D1975"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0151-D0153",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0151",
+        "D0153"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0151-D0162",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0151",
+        "D0162"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0151-D0169",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0151",
+        "D0169"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0151-D0175",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0151",
+        "D0175"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0152-D0153",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0152",
+        "D0153"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0152-D0162",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0152",
+        "D0162"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0152-D0169",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0152",
+        "D0169"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0152-D0175",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0152",
+        "D0175"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0153-D0158",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0153",
+        "D0158"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0153-D0162",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0153",
+        "D0162"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0153-D0169",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0153",
+        "D0169"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0153-D0171",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0153",
+        "D0171"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0153-D0172",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0153",
+        "D0172"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0158-D0162",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0158",
+        "D0162"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 25,
+        "original_latest_checkout": "12:50",
+        "arrival_at_preview": "13:03",
+        "arrival_at_recheck": "13:06",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0158-D0169",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0158",
+        "D0169"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 25,
+        "original_latest_checkout": "12:50",
+        "arrival_at_preview": "13:03",
+        "arrival_at_recheck": "13:06",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0158-D0175",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0158",
+        "D0175"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 25,
+        "original_latest_checkout": "12:50",
+        "arrival_at_preview": "13:03",
+        "arrival_at_recheck": "13:06",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0162-D0171",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0162",
+        "D0171"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0162-D0172",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0162",
+        "D0172"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0162-D0175",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0162",
+        "D0175"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 25,
+        "original_latest_checkout": "12:50",
+        "arrival_at_preview": "13:03",
+        "arrival_at_recheck": "13:06",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0169-D0171",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0169",
+        "D0171"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0169-D0172",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0169",
+        "D0172"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0169-D0175",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0169",
+        "D0175"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 25,
+        "original_latest_checkout": "12:50",
+        "arrival_at_preview": "13:03",
+        "arrival_at_recheck": "13:06",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0171-D0175",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0171",
+        "D0175"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0172-D0175",
+      "restaurant_id": "R007",
+      "cart_dish_ids": [
+        "D0172",
+        "D0175"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0753-D0759",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0753",
+        "D0759"
+      ],
+      "expected": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0753-D0761",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0753",
+        "D0761"
+      ],
+      "expected": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0753-D0767",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0753",
+        "D0767"
+      ],
+      "expected": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0755-D0761",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0755",
+        "D0761"
+      ],
+      "expected": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0757-D0759",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0757",
+        "D0759"
+      ],
+      "expected": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 32,
+        "original_latest_checkout": "12:43",
+        "arrival_at_preview": "13:10",
+        "arrival_at_recheck": "13:13",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0757-D0761",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0757",
+        "D0761"
+      ],
+      "expected": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0757-D0767",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0757",
+        "D0767"
+      ],
+      "expected": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 32,
+        "original_latest_checkout": "12:43",
+        "arrival_at_preview": "13:10",
+        "arrival_at_recheck": "13:13",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D0759-D0761",
+      "restaurant_id": "R031",
+      "cart_dish_ids": [
+        "D0759",
+        "D0761"
+      ],
+      "expected": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D2556-D2561",
+      "restaurant_id": "R103",
+      "cart_dish_ids": [
+        "D2556",
+        "D2561"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 31,
+        "original_latest_checkout": "12:44",
+        "arrival_at_preview": "13:09",
+        "arrival_at_recheck": "13:12",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D2556-D2565",
+      "restaurant_id": "R103",
+      "cart_dish_ids": [
+        "D2556",
+        "D2565"
+      ],
+      "expected": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D2707-D2710",
+      "restaurant_id": "R109",
+      "cart_dish_ids": [
+        "D2707",
+        "D2710"
+      ],
+      "expected": {
+        "original_total_inr": 230,
+        "original_eta_minutes": 28,
+        "original_latest_checkout": "12:47",
+        "arrival_at_preview": "13:06",
+        "arrival_at_recheck": "13:09",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D2707-D2724",
+      "restaurant_id": "R109",
+      "cart_dish_ids": [
+        "D2707",
+        "D2724"
+      ],
+      "expected": {
+        "original_total_inr": 184,
+        "original_eta_minutes": 28,
+        "original_latest_checkout": "12:47",
+        "arrival_at_preview": "13:06",
+        "arrival_at_recheck": "13:09",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D2710-D2720",
+      "restaurant_id": "R109",
+      "cart_dish_ids": [
+        "D2710",
+        "D2720"
+      ],
+      "expected": {
+        "original_total_inr": 230,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D2710-D2721",
+      "restaurant_id": "R109",
+      "cart_dish_ids": [
+        "D2710",
+        "D2721"
+      ],
+      "expected": {
+        "original_total_inr": 230,
+        "original_eta_minutes": 28,
+        "original_latest_checkout": "12:47",
+        "arrival_at_preview": "13:06",
+        "arrival_at_recheck": "13:09",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D2720-D2724",
+      "restaurant_id": "R109",
+      "cart_dish_ids": [
+        "D2720",
+        "D2724"
+      ],
+      "expected": {
+        "original_total_inr": 184,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case_id": "B-D2721-D2724",
+      "restaurant_id": "R109",
+      "cart_dish_ids": [
+        "D2721",
+        "D2724"
+      ],
+      "expected": {
+        "original_total_inr": 184,
+        "original_eta_minutes": 28,
+        "original_latest_checkout": "12:47",
+        "arrival_at_preview": "13:06",
+        "arrival_at_recheck": "13:09",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    }
+  ],
+  "restaurant_reference": {
+    "R007": {
+      "name": "Dosa Junction 7",
+      "lat": 12.92857,
+      "lng": 77.59342,
+      "travel_minutes": 15
+    },
+    "R031": {
+      "name": "Biryani Express 31",
+      "lat": 13.03664,
+      "lng": 77.59841,
+      "travel_minutes": 22
+    },
+    "R079": {
+      "name": "Spice Kitchen 79",
+      "lat": 13.04252,
+      "lng": 77.60976,
+      "travel_minutes": 25
+    },
+    "R103": {
+      "name": "Green Cafe 103",
+      "lat": 12.95797,
+      "lng": 77.64825,
+      "travel_minutes": 19
+    },
+    "R109": {
+      "name": "Urban Junction 109",
+      "lat": 12.99499,
+      "lng": 77.61288,
+      "travel_minutes": 10
+    }
+  },
+  "dish_reference": {
+    "D0151": {
+      "restaurant_id": "R007",
+      "name": "Rasmalai",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy",
+        "tree_nut"
+      ],
+      "price": 148,
+      "prep_minutes": 12,
+      "rating": 3.1
+    },
+    "D0153": {
+      "restaurant_id": "R007",
+      "name": "Fruit Custard",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy"
+      ],
+      "price": 148,
+      "prep_minutes": 12,
+      "rating": 4.3
+    },
+    "D0162": {
+      "restaurant_id": "R007",
+      "name": "Gulab Jamun (Large)",
+      "veg_type": "veg",
+      "jain_friendly": false,
+      "spice_level": 0,
+      "allergens": [
+        "dairy",
+        "gluten"
+      ],
+      "price": 148,
+      "prep_minutes": 10,
+      "rating": 3.8
+    },
+    "D0169": {
+      "restaurant_id": "R007",
+      "name": "Gulab Jamun (Regular)",
+      "veg_type": "veg",
+      "jain_friendly": false,
+      "spice_level": 1,
+      "allergens": [
+        "dairy",
+        "gluten"
+      ],
+      "price": 148,
+      "prep_minutes": 10,
+      "rating": 4.8
+    },
+    "D0175": {
+      "restaurant_id": "R007",
+      "name": "Fruit Custard (Special)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy"
+      ],
+      "price": 148,
+      "prep_minutes": 10,
+      "rating": 3.2
+    },
+    "D0152": {
+      "restaurant_id": "R007",
+      "name": "Rasmalai",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy",
+        "tree_nut"
+      ],
+      "price": 148,
+      "prep_minutes": 15,
+      "rating": 3.2
+    },
+    "D0158": {
+      "restaurant_id": "R007",
+      "name": "Rasmalai (Combo)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy",
+        "tree_nut"
+      ],
+      "price": 148,
+      "prep_minutes": 10,
+      "rating": 3.5
+    },
+    "D0171": {
+      "restaurant_id": "R007",
+      "name": "Rasmalai (Regular)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy",
+        "tree_nut"
+      ],
+      "price": 148,
+      "prep_minutes": 12,
+      "rating": 3.2
+    },
+    "D0172": {
+      "restaurant_id": "R007",
+      "name": "Rasmalai (Combo)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy",
+        "tree_nut"
+      ],
+      "price": 148,
+      "prep_minutes": 15,
+      "rating": 4.4
+    },
+    "D0753": {
+      "restaurant_id": "R031",
+      "name": "Fruit Custard",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy"
+      ],
+      "price": 124,
+      "prep_minutes": 12,
+      "rating": 3.2
+    },
+    "D0759": {
+      "restaurant_id": "R031",
+      "name": "Gulab Jamun (Regular)",
+      "veg_type": "veg",
+      "jain_friendly": false,
+      "spice_level": 0,
+      "allergens": [
+        "dairy",
+        "gluten"
+      ],
+      "price": 156,
+      "prep_minutes": 10,
+      "rating": 4.3
+    },
+    "D0760": {
+      "restaurant_id": "R031",
+      "name": "Gulab Jamun (Special)",
+      "veg_type": "veg",
+      "jain_friendly": false,
+      "spice_level": 0,
+      "allergens": [
+        "dairy",
+        "gluten"
+      ],
+      "price": 124,
+      "prep_minutes": 15,
+      "rating": 3.2
+    },
+    "D0761": {
+      "restaurant_id": "R031",
+      "name": "Rasmalai (Special)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 1,
+      "allergens": [
+        "dairy",
+        "tree_nut"
+      ],
+      "price": 124,
+      "prep_minutes": 12,
+      "rating": 4.4
+    },
+    "D0767": {
+      "restaurant_id": "R031",
+      "name": "Rasmalai (Regular)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy",
+        "tree_nut"
+      ],
+      "price": 156,
+      "prep_minutes": 10,
+      "rating": 4.1
+    },
+    "D0769": {
+      "restaurant_id": "R031",
+      "name": "Rasmalai (Large)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 1,
+      "allergens": [
+        "dairy",
+        "tree_nut"
+      ],
+      "price": 124,
+      "prep_minutes": 15,
+      "rating": 4.9
+    },
+    "D0755": {
+      "restaurant_id": "R031",
+      "name": "Fruit Custard",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 1,
+      "allergens": [
+        "dairy"
+      ],
+      "price": 156,
+      "prep_minutes": 12,
+      "rating": 4.1
+    },
+    "D0757": {
+      "restaurant_id": "R031",
+      "name": "Fruit Custard (Regular)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 1,
+      "allergens": [
+        "dairy"
+      ],
+      "price": 124,
+      "prep_minutes": 10,
+      "rating": 4.5
+    },
+    "D1958": {
+      "restaurant_id": "R079",
+      "name": "Rasmalai (Combo)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy",
+        "tree_nut"
+      ],
+      "price": 148,
+      "prep_minutes": 12,
+      "rating": 4.6
+    },
+    "D1964": {
+      "restaurant_id": "R079",
+      "name": "Fruit Custard (Regular)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy"
+      ],
+      "price": 148,
+      "prep_minutes": 10,
+      "rating": 3.2
+    },
+    "D1971": {
+      "restaurant_id": "R079",
+      "name": "Rasmalai (Combo)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 1,
+      "allergens": [
+        "dairy",
+        "tree_nut"
+      ],
+      "price": 148,
+      "prep_minutes": 10,
+      "rating": 3.0
+    },
+    "D1975": {
+      "restaurant_id": "R079",
+      "name": "Rasmalai (Large)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy",
+        "tree_nut"
+      ],
+      "price": 148,
+      "prep_minutes": 10,
+      "rating": 3.3
+    },
+    "D2556": {
+      "restaurant_id": "R103",
+      "name": "Rasmalai (Large)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy",
+        "tree_nut"
+      ],
+      "price": 148,
+      "prep_minutes": 10,
+      "rating": 4.9
+    },
+    "D2561": {
+      "restaurant_id": "R103",
+      "name": "Fruit Custard (Special)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy"
+      ],
+      "price": 148,
+      "prep_minutes": 12,
+      "rating": 3.0
+    },
+    "D2565": {
+      "restaurant_id": "R103",
+      "name": "Fruit Custard (Regular)",
+      "veg_type": "veg",
+      "jain_friendly": true,
+      "spice_level": 0,
+      "allergens": [
+        "dairy"
+      ],
+      "price": 148,
+      "prep_minutes": 15,
+      "rating": 4.4
+    },
+    "D2707": {
+      "restaurant_id": "R109",
+      "name": "Pani Puri (Regular)",
+      "veg_type": "veg",
+      "jain_friendly": false,
+      "spice_level": 3,
+      "allergens": [
+        "gluten"
+      ],
+      "price": 92,
+      "prep_minutes": 12,
+      "rating": 4.0
+    },
+    "D2710": {
+      "restaurant_id": "R109",
+      "name": "Pav Bhaji (Special)",
+      "veg_type": "veg",
+      "jain_friendly": false,
+      "spice_level": 3,
+      "allergens": [
+        "gluten",
+        "dairy"
+      ],
+      "price": 138,
+      "prep_minutes": 18,
+      "rating": 3.5
+    },
+    "D2714": {
+      "restaurant_id": "R109",
+      "name": "Pav Bhaji (Large)",
+      "veg_type": "veg",
+      "jain_friendly": false,
+      "spice_level": 3,
+      "allergens": [
+        "gluten",
+        "dairy"
+      ],
+      "price": 92,
+      "prep_minutes": 25,
+      "rating": 3.9
+    },
+    "D2724": {
+      "restaurant_id": "R109",
+      "name": "Pav Bhaji (Regular)",
+      "veg_type": "veg",
+      "jain_friendly": false,
+      "spice_level": 3,
+      "allergens": [
+        "gluten",
+        "dairy"
+      ],
+      "price": 92,
+      "prep_minutes": 18,
+      "rating": 4.0
+    },
+    "D2716": {
+      "restaurant_id": "R109",
+      "name": "Pav Bhaji (Special)",
+      "veg_type": "veg",
+      "jain_friendly": false,
+      "spice_level": 3,
+      "allergens": [
+        "gluten",
+        "dairy"
+      ],
+      "price": 138,
+      "prep_minutes": 25,
+      "rating": 4.8
+    },
+    "D2720": {
+      "restaurant_id": "R109",
+      "name": "Pani Puri (Large)",
+      "veg_type": "veg",
+      "jain_friendly": false,
+      "spice_level": 2,
+      "allergens": [
+        "gluten"
+      ],
+      "price": 92,
+      "prep_minutes": 20,
+      "rating": 4.1
+    },
+    "D2721": {
+      "restaurant_id": "R109",
+      "name": "Pani Puri (Special)",
+      "veg_type": "veg",
+      "jain_friendly": false,
+      "spice_level": 2,
+      "allergens": [
+        "gluten"
+      ],
+      "price": 92,
+      "prep_minutes": 15,
+      "rating": 4.7
+    }
+  }
+}
