@@ -14,7 +14,8 @@ See [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md) and [docs/PRODUCTION-AUDI
   - `.\.venv\Scripts\python.exe scripts\evaluate_deadlines.py`: `59/59` passed (`OFFER_SWAP=10`, `NO_SINGLE_SWAP=9`, `KEEP_CART=40`, `failures=[]`, exit `0`)
   - `$env:PG_BIN="C:\Program Files\PostgreSQL\17\bin"; .\.venv\Scripts\python.exe scripts\test_postgres.py` (PostgreSQL 17): `55/55` passed (`82.930s`, exit `0`)
   - Isolated local server (`http://127.0.0.1:8787`, `PYTHON_DOTENV_DISABLED=1`): `audit.py --require-eight`: `21/21` PASS checks (`exit 0`); `python -m tests.live_checkout 8787`: `PASS` (`exit 0`); `npx playwright test --workers=1 --reporter=line`: `38/38` passed (`3.4m`, `1366×900` & `390×844`, `exit 0`)
-- External/hardware boundaries accurately marked `SKIPPED`: physical mic/speaker capture in headless CI, unconfigured `BHASHINI_*` live keys, and post-patch paid 40-intent AI rerun. Pending after push: Render auto-deploy confirmation -> `audit.py --require-eight https://twiggy-19eq.onrender.com` -> finalize `README.md`.
+- Live Render verification on commit `0f1ac7d` (`https://twiggy-19eq.onrender.com`): `GET /health` returned `200 {"service":"twiggy","cities":6}` and `.\.venv\Scripts\python.exe audit.py --require-eight https://twiggy-19eq.onrender.com` passed `21/21` checks with all 8 typed tools (`exit 0`). Finalized [README.md](README.md) and [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md).
+- External/hardware boundaries accurately marked `SKIPPED`: physical mic/speaker capture in headless CI, unconfigured `BHASHINI_*` live keys, and post-patch paid 40-intent AI rerun.
 
 ## Earlier checkpoint · 23 December 2026 · Complete Automated Audit, Render Live Verification & README Finalized
 

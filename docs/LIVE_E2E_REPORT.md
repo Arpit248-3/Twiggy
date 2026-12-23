@@ -90,11 +90,11 @@
 1. **Physical Hardware Audio (`9.2` & `9.3`):** Live browser microphone acoustic capture and physical speaker output cannot run in headless Chromium (`SKIPPED`; mocked `SpeechRecognition` UI, denied/unsupported fallback, editable transcript, one-tap correction chips, mute toggle, and zero auto-ordering verified `PASS`).
 2. **Optional Bhashini Live Credentials (`BHASHINI_USER_ID`, `BHASHINI_ULCA_API_KEY`):** Unset in live deployment (`SKIPPED` for live ULCA calls; unconfigured `503` degradation and mocked `translation`/`asr`/`tts` ULCA pipeline tests pass).
 3. **Post-Patch Paid 40-Intent LLM Evaluation:** Deferred (`SKIPPED`) to avoid unrequested paid API usage; pre-patch archives (`26/40`, `25/40`) remain untouched in `evidence/`.
-4. **Post-Push Live Render Audit:** Previous baseline deploy (`d45bb44`) passed `audit.py --require-eight https://twiggy-19eq.onrender.com` (`21/21`, pasted below). After pushing this commit to `origin main` and confirming Render turns green **Live**, re-run `.\.venv\Scripts\python.exe audit.py --require-eight https://twiggy-19eq.onrender.com` and finalize `README.md`.
+4. **Live Render Deploy & Post-Push Audit:** Verified `GET https://twiggy-19eq.onrender.com/health` (`200 {"service":"twiggy","cities":6}`) and `.\.venv\Scripts\python.exe audit.py --require-eight https://twiggy-19eq.onrender.com` (`21/21` PASS, `exit 0`, output pasted below) against commit `0f1ac7d`.
 
 ---
 
-## Baseline Live Render MCP Catalogue Audit Output (`audit.py --require-eight https://twiggy-19eq.onrender.com`)
+## Live Render MCP Catalogue Audit Output (`audit.py --require-eight https://twiggy-19eq.onrender.com`, commit `0f1ac7d`)
 
 ```text
 PASS official seed counts
@@ -110,12 +110,12 @@ PASS four demo-pin matches under INR 300
 PASS price change removes all four
 PASS closed menu labelled
 PASS raw restaurant text excluded
-PASS Bengaluru / R103 / jain prices and prep match seed
-PASS Chennai / R072 / jain prices and prep match seed
-PASS Delhi / R021 / veg prices and prep match seed
-PASS Hyderabad / R112 / veg prices and prep match seed
-PASS Mumbai / R104 / jain prices and prep match seed
-PASS Pune / R089 / nonveg prices and prep match seed
+PASS Bengaluru / R019 / veg prices and prep match seed
+PASS Chennai / R048 / veg prices and prep match seed
+PASS Delhi / R105 / veg prices and prep match seed
+PASS Hyderabad / R058 / jain prices and prep match seed
+PASS Mumbai / R050 / nonveg prices and prep match seed
+PASS Pune / R047 / jain prices and prep match seed
 Still missing from the eight tools: none
 PASS all eight names discovered
 PASS all eight typed schemas

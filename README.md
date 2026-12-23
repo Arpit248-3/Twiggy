@@ -17,15 +17,15 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, schema, state mac
 | **M1** · Accounts, sessions, delivery pin, diet, allergens, budget, per-user isolation | **Verified locally** | `scrypt` password hashes, `HttpOnly` SameSite=Strict sessions, strict Origin checks, SQLite & PostgreSQL 17 tests |
 | **M2** · 120 restaurants, 3,000 dishes, filters, Haversine ETA, closed-store denial, lifecycle | **Verified locally** | Parallel prep + `ceil(km * 60 / 20)` travel; timestamps reconciled durably across restarts |
 | **M3** · Streamable HTTP `/mcp`, `/api/eval/token`, 8 mandatory tools + schemas | **Verified locally** | `audit.py --require-eight` and `tests.live_checkout` pass via official MCP `ClientSession` |
-| **M4** · Genie natural-language loop, multi-turn edits, clarifying question, consent | **Verified locally & controlled transports; live eval archived pre-patch** | Deterministic pre-LLM constraint extraction (`app/intent.py`), bounded OpenAI Responses + Chat Completions + 429/5xx/timeout failover (`app/genie.py`), encrypted consent state, offline fallback, and controlled HTTP transport suites pass (`52/52`) |
+| **M4** · Agent Quality & Natural Language (`Genie`) | **Verified locally & controlled transports; live eval archived pre-patch** | Hybrid Hinglish/Gen-Z/Indic constraint extraction (`app/intent.py` composable normalizer + `app/genie.py` bounded `SemanticConstraints` non-weakening safety gate), OpenAI Responses + Chat Completions + 429/5xx/timeout failover, encrypted consent state, offline fallback, and controlled HTTP transport suites pass (`55/55`) |
 | **M5** · Server guardrails, `> ₹2,000` second challenge, prompt-injection containment | **Verified locally** | Merchant `description` stripped from tools/LLM; monotonic `restrict()`; quote/challenge invalidation on mutations; race & replay tests pass |
 | **M6** · End-to-end 40-intent evaluation (`scripts/evaluate.py`) | **Pre-patch archive (`26/40`, `25/40`); rerun gated by owner** | Harness verified with `--delay` pacing & clean offline gate (`exit 2`, `0` spend); historical `26/40` & `25/40` archives predate `d45bb44` safety fixes |
-| **G1** · Streaming NDJSON trace, live cart visibility, readable tool outcomes | **Verified locally** | Proxy-safe streaming (`Cache-Control: no-cache`, `X-Accel-Buffering: no`), Hero Ask Genie bar, pre-cart constraint chips, and redacted traces verified |
+| **G1** · Streaming NDJSON trace, live cart visibility, readable tool outcomes | **Verified locally** | Proxy-safe streaming (`Cache-Control: no-cache`, `X-Accel-Buffering: no`), pure ASGI `PrivateNoStoreMiddleware` (crash-free stream reloads), Hero Ask Genie bar, pre-cart constraint chips (`Budget`, `Spice`, `Allergens`, `Diet`, `Deadline`, `Language`), and redacted traces verified |
 | **G2** · Opt-in meal memory (`Your usual`) with revalidation & forget cutoff | **Verified locally** | Revalidates current prices/diet/allergens; cutoff removes prior remembered suggestions |
 | **G3** · Private resumable SSE order tracking (`GET /api/events`) | **Verified locally** | Cookie-authenticated SSE (`retry: 500`, `Cache-Control: no-cache`) with `Last-Event-ID` cursor deduplication verified by Playwright CDP test |
 | **Innovation (P5A/P5B)** · Deadline Guardian & one-change cart optimiser | **Verified locally** | `59/59` synthetic deadline cases pass; UI, MCP, and `scripts/simulate.py` verified |
 | **Bonus (P5C)** · Time-of-day IST ranking, Hinglish & Bhashini Indic NLP | **Verified locally (ranking/parsing/doubles) / Unconfigured live (`BHASHINI_*`)** | `Asia/Kolkata` breakfast/lunch/snack/dinner ranking, multilingual constraint extraction, and Bhashini ULCA translation (`app/translate.py`, 13 languages) pass against controlled transports; live `BHASHINI_*` keys optional |
-| **Bonus (P5D/P5E)** · Voice ordering (P5D implemented; P5E excluded) | **P5D verified locally (UI controls/safety/doubles)** | `web/src/useVoiceGenie.ts` Web Speech STT (`en-IN`, `hi-IN`, `kn-IN`, etc.) + TTS readback + Mute/Stop + editable safety highlight + Bhashini `POST /api/voice/transcribe` & `/api/voice/speak` (`503` when unconfigured); physical hardware audio capture skipped in headless CI. P5E group carts not implemented |
+| **Bonus (P5D/P5E)** · Voice ordering (P5D implemented; P5E excluded) | **P5D verified locally (UI controls/chips/safety/doubles)** | `web/src/useVoiceGenie.ts` Web Speech STT (`en-IN`, `hi-IN`, `kn-IN`, etc.) + algorithmic Damerau-Levenshtein/phonetic one-tap correction chips (`web/src/voiceNormalize.ts`, `2/2` unit tests) + TTS readback + Mute/Stop + editable safety highlight + Bhashini `POST /api/voice/transcribe` & `/api/voice/speak` (`503` when unconfigured); physical hardware audio capture skipped in headless CI. P5E group carts not implemented |
 | **P6 Hosting** · Public HTTPS deployment & live verification | **Verified live (read-only & MCP audit)** | Live at `https://twiggy-19eq.onrender.com`; HTTPS `301` redirect, trusted-host & `/mcp` `401` guardrails, 5-theme desktop/phone UI (`0` console errors/overflow), all 6 seed cities, and `audit.py --require-eight` (`21/21`) verified |
 
 ## Clean-Clone Setup (Windows / Linux)
@@ -93,10 +93,10 @@ All local tests below ran on clean disposable SQLite and PostgreSQL 17 databases
 # 1. Live Render health & MCP catalogue audit — 21/21 PASS checks, all 8 typed tools (exit 0)
 .venv\Scripts\python.exe audit.py --require-eight https://twiggy-19eq.onrender.com
 
-# 2. Backend unit & integration suite (SQLite) — 52/52 passed (81.991s, exit 0)
+# 2. Backend unit & integration suite (SQLite) — 55/55 passed (75.772s, exit 0)
 .venv\Scripts\python.exe start.py test
 
-# 3. PostgreSQL 17 concurrency, isolation & migration suite — 52/52 passed (73.266s, exit 0)
+# 3. PostgreSQL 17 concurrency, isolation & migration suite — 55/55 passed (82.930s, exit 0)
 $env:PG_BIN="C:\Program Files\PostgreSQL\17\bin"
 .venv\Scripts\python.exe scripts\test_postgres.py
 
@@ -107,8 +107,9 @@ $env:PG_BIN="C:\Program Files\PostgreSQL\17\bin"
 .venv\Scripts\python.exe audit.py --require-eight http://127.0.0.1:8787
 .venv\Scripts\python.exe -m tests.live_checkout 8787
 
-# 6. Frontend TypeScript + Vite build & full Playwright E2E suite (1366x900 & 390x844) — 36/36 passed (exit 0)
+# 6. Voice unit tests (2/2), TypeScript + Vite build & full Playwright E2E suite (1366x900 & 390x844) — 38/38 passed (3.4m, exit 0)
 Set-Location web
+npm run test:unit
 npm run check
 npm run build
 $env:TWIGGY_URL="http://127.0.0.1:8787"
