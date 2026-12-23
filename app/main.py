@@ -44,8 +44,8 @@ mcp = FastMCP(
 @mcp.tool()
 def get_menu(restaurant_id: str, ctx: Context) -> Menu:
     """All dishes at one in-city restaurant. Inspect restrictions before selecting a dish."""
-    profile = ctx.request_context.request.state.profile
-    menus = read(profile, restaurant_id=restaurant_id,limits=ctx.request_context.request.state.limits)
+    state = ctx.request_context.request.state
+    menus = read(state.profile, restaurant_id=restaurant_id, limits=getattr(state, "limits", None))
     if not menus:
         raise ValueError("No such restaurant in this profile's city")
     return menus[0]
@@ -63,6 +63,7 @@ def search_restaurants(
     time_preference: bool = False,
 ) -> Search:
     """Open restaurants and eligible dishes. Price cap is inclusive, rating is for the store."""
+    state = ctx.request_context.request.state
     filters = Filters(
         query=query,
         cuisine=cuisine,
@@ -72,7 +73,7 @@ def search_restaurants(
         spice_min=spice_min,
         time_preference=time_preference,
     )
-    return search(ctx.request_context.request.state.profile, filters,limits=ctx.request_context.request.state.limits)
+    return search(state.profile, filters, limits=getattr(state, "limits", None))
 
 
 commerce.register(mcp)
@@ -103,12 +104,26 @@ async def bad_input(request, exc):
     return JSONResponse({"detail":"Check the input fields and try again."},422)
 
 
-@app.middleware("http")
-async def private(request, call_next):
-    response = await call_next(request)
-    if request.url.path.startswith(("/api/", "/mcp")):
-        response.headers.setdefault("Cache-Control", "no-store")
-    return response
+class PrivateNoStoreMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope.get("path", "").startswith(("/api/", "/mcp")):
+            return await self.app(scope, receive, send)
+
+        async def send_with_header(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                if not any(k.lower() == b"cache-control" for k, _ in headers):
+                    headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_header)
+
+
+app.add_middleware(PrivateNoStoreMiddleware)
 
 
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)

@@ -19,9 +19,9 @@ from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from . import auth
-from .intent import intent, targets, normalized, command, words
+from .intent import analyze_utterance, intent, targets, normalized, command, words
 from .commerce import Limits
-from .migrations import chats, turns, transaction, users
+from .migrations import chats, invalidate_reviews, turns, transaction, users
 from .translate import LANGUAGES, LanguageCode, TranslationError, bhashini_configured, resolve_input_language, translate
 
 PROMPT_VERSION = "twiggy-v2"
@@ -46,6 +46,90 @@ A quantity follow-up sets a previously selected line, never guess between multip
 When the user explicitly asks to unlock a dish line in the cart, call edit_cart with action="unlock" and the matching dish_id.
 Do not change anything in response to a decline. Show only verified results. A preview requires a separate human decision.
 Never interpret consent yourself. Stop after a preview. No real money or delivery. Keep questions short."""
+
+
+class SemanticConstraints(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    budget: int | None = Field(None, ge=1, le=100000)
+    diet: Literal["nonveg", "eggetarian", "veg", "jain"] | None = None
+    allergens: list[str] = Field(default_factory=list, max_length=12)
+    spice_min: int | None = Field(None, ge=0, le=5)
+    spice_max: int | None = Field(None, ge=0, le=5)
+
+
+_SLANG_CUES = re.compile(
+    r"\b(lactose|celiac|intolerant|intolerance|throat|stomach|acidity|ulcer|gala|pet|hurts?|bland|gentle|soothing|broke|pocket|tight|upset|sensitive|mess|fasting|upvas|vrat)\b",
+    re.I,
+)
+
+
+def _needs_semantic_extraction(text: str, analyzed: dict) -> bool:
+    """Invoke Layer 2 semantic extractor only when configured and indirect/slang phrasing needs it."""
+    if not configured():
+        return False
+    toks = words(text)
+    if len(toks) < 3 or (toks & {"unlock", "swap"}):
+        return False
+    if _SLANG_CUES.search(text):
+        return True
+    lim = analyzed["limits"]
+    if re.search(r"\b(cheap|sasta|affordable)\b", text, re.I) and "budget" not in lim:
+        return True
+    if re.search(r"\baf\b", text, re.I) and "spice_min" not in lim and "spice_max" not in lim:
+        return True
+    return False
+
+
+def _merge_semantic_constraints(
+    current: dict,
+    l1_limits: dict,
+    sem: SemanticConstraints | None,
+    profile_budget: int,
+    allowed_allergens: set[str],
+) -> dict:
+    """Deterministic safety gate: never loosen allergens/diet or exceed profile budget from LLM output."""
+    if sem is None:
+        return current
+    merged = Limits.model_validate(current).model_dump()
+    if allowed_allergens and sem.allergens:
+        valid = [a for a in sem.allergens if a in allowed_allergens]
+        merged["allergens"] = sorted(set(merged["allergens"]) | set(valid))
+    if sem.diet:
+        rank = [None, "nonveg", "eggetarian", "veg", "jain"]
+        merged["diet"] = max((merged["diet"], sem.diet), key=rank.index)
+    if sem.budget is not None:
+        cap = min(sem.budget, profile_budget)
+        merged["budget"] = cap if merged["budget"] is None else min(merged["budget"], cap)
+    # Apply LLM spice bounds only when Layer 1 did not already detect an explicit spice bound.
+    if "spice_min" not in l1_limits and "spice_max" not in l1_limits:
+        smin = sem.spice_min
+        smax = sem.spice_max
+        if smin is not None and smax is not None and smin > smax:
+            smin, smax = None, None
+        if smax is not None:
+            merged["spice_max"] = min(merged["spice_max"], smax)
+            if merged["spice_min"] > merged["spice_max"]:
+                merged["spice_min"] = 0
+        if smin is not None:
+            merged["spice_min"] = max(merged["spice_min"], smin)
+            if merged["spice_max"] < merged["spice_min"]:
+                merged["spice_max"] = 5
+    return merged
+
+
+def _extract_json_object(raw: str) -> dict | None:
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.S).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        obj = json.loads(text[start : end + 1])
+        return obj if isinstance(obj, dict) else None
+    except ValueError:
+        return None
 
 
 class Turn(BaseModel):
@@ -228,7 +312,16 @@ class Session:
     def no_match(self,cart,scope):
         exclusions=", ".join(cart["allergens"]) or "none"
         target=scope.cuisine or "requested"
-        return self.say(f"No eligible {target} dishes match in {cart['city']} with a ₹{cart['budget']} limit, "
+        extra=[]
+        lim=cart.get("limits") or {}
+        if lim.get("spice_min",0)>0:
+            extra.append(f"spice >= {lim['spice_min']}")
+        if lim.get("spice_max",5)<5:
+            extra.append(f"spice <= {lim['spice_max']}")
+        if lim.get("max_eta_min") is not None:
+            extra.append(f"ETA <= {lim['max_eta_min']} min")
+        suffix=f" ({', '.join(extra)})" if extra else ""
+        return self.say(f"No eligible {target} dishes match in {cart['city']} with a ₹{cart['budget']} limit{suffix}, "
                         f"{cart['diet']} diet and excluded allergens ({exclusions}). No items changed. Try another cuisine?")
 
     async def invoke(self,name,args):
@@ -321,6 +414,72 @@ class Session:
         calls=[o for o in final["output"] if o["type"]=="function_call"]
         return calls,None,streamed
 
+    async def _extract_constraints_llm(self, text: str, allowed_allergens: list[str]) -> SemanticConstraints | None:
+        """Bounded Layer 2 semantic extractor on raw user text only (never sees restaurant descriptions)."""
+        allergen_csv = ", ".join(sorted(allowed_allergens)) or "soy, peanut, tree_nut, gluten, dairy, egg, shellfish"
+        prompt = (
+            "Extract ONLY implicit food ordering constraints from the user message as a single JSON object with keys: "
+            "budget (integer INR or null; strict under N means N-1, up to/max N means N), "
+            "diet (one of 'nonveg','eggetarian','veg','jain', or null), "
+            f"allergens (array using only [{allergen_csv}]; lactose intolerance -> ['dairy'], celiac -> ['gluten']), "
+            "spice_min (integer 0..5 or null), spice_max (integer 0..5 or null; throat hurts/mild/gentle -> 2). "
+            "Return ONLY valid JSON, no prose."
+        )
+        providers = [_primary_provider()]
+        fb = _fallback_provider()
+        if fb:
+            providers.append(fb)
+        msgs = [{"role": "system", "content": prompt}, {"role": "user", "content": text}]
+        async with httpx.AsyncClient(timeout=6, trust_env=False) as http:
+            for idx, prov in enumerate(providers):
+                headers = {"Authorization": "Bearer " + prov["api_key"]}
+                base = prov["base_url"]
+                model = prov["model"]
+                for attempt in range(2):
+                    try:
+                        if prov["format"] == "chat_completions":
+                            payload = {"model": model, "messages": msgs, "max_tokens": 160, "temperature": 0}
+                            resp = await http.post(base + "/chat/completions", headers=headers, json=payload)
+                            resp.raise_for_status()
+                            raw = resp.json()["choices"][0]["message"].get("content") or ""
+                        else:
+                            resp_msgs = [{"role": "developer", "content": prompt}, {"role": "user", "content": text}]
+                            payload = {"model": model, "input": resp_msgs, "max_output_tokens": 160, "store": False, "stream": False}
+                            resp = await http.post(base + "/responses", headers=headers, json=payload)
+                            resp.raise_for_status()
+                            ctype = resp.headers.get("content-type", "")
+                            raw = ""
+                            if "text/event-stream" in ctype:
+                                for line in resp.text.splitlines():
+                                    if not line.startswith("data: ") or line == "data: [DONE]":
+                                        continue
+                                    ev = json.loads(line[6:])
+                                    if ev.get("type") == "response.output_text.delta":
+                                        raw += ev.get("delta", "")
+                                    elif ev.get("type") == "response.completed":
+                                        for item in ev.get("response", {}).get("output", []):
+                                            if item.get("type") == "message":
+                                                raw = raw or "".join(p.get("text", "") for p in item.get("content", []) if isinstance(p, dict))
+                            else:
+                                body = resp.json()
+                                raw = body.get("output_text") or ""
+                                if not raw:
+                                    for item in body.get("output", []):
+                                        if item.get("type") == "message":
+                                            raw += "".join(p.get("text", "") for p in item.get("content", []) if isinstance(p, dict))
+                        parsed = _extract_json_object(raw)
+                        if parsed is not None:
+                            return SemanticConstraints.model_validate(parsed)
+                        break
+                    except Exception as exc:
+                        if attempt == 0 and _is_retryable_llm_error(exc):
+                            await asyncio.sleep(float(os.getenv("LLM_RETRY_BACKOFF_S", "0.2")))
+                            continue
+                        if idx == 0 and fb and _is_retryable_llm_error(exc):
+                            break
+                        return None
+        return None
+
     async def _llm_step(self,http,messages,tools,defer_text):
         backoff=float(os.getenv("LLM_RETRY_BACKOFF_S","0.35"))
         try:
@@ -398,11 +557,18 @@ class Session:
         cart=self.result
         text=normalized(effective_text)
         now=datetime.now(IST)
-        changes,ambiguous=targets(text,now)
+        analyzed=analyze_utterance(text,now)
+        changes,ambiguous=dict(analyzed["limits"]),bool(analyzed["ambiguous"])
+        remove_allergens=set(analyzed["remove_allergens"])
+        clear_all_allergens=bool(analyzed["clear_all_allergens"])
+        budget_relax=bool(analyzed["budget_relax"])
         if effective_text!=turn.text:
-            native,uncertain=targets(normalized(turn.text),now)
-            changes=restrict(changes,native)
-            ambiguous |= uncertain
+            native_an=analyze_utterance(normalized(turn.text),now)
+            changes=restrict(changes,native_an["limits"])
+            ambiguous |= bool(native_an["ambiguous"])
+            remove_allergens |= set(native_an["remove_allergens"])
+            clear_all_allergens |= bool(native_an["clear_all_allergens"])
+            budget_relax |= bool(native_an["budget_relax"])
         options={**self.options,"city":cart["city"]}
         scoped=intent(text,options)
         if effective_text!=turn.text:
@@ -410,17 +576,59 @@ class Session:
             if original.city and original.city!=cart["city"]:
                 scoped.city=original.city
         command_args=command(text,cart)
-        limits=restrict(cart["limits"],changes)
-        if limits!=cart["limits"]:
+
+        old_limits=dict(cart["limits"])
+        base_limits=Limits.model_validate(old_limits).model_dump()
+        user_profile_budget=int(user.profile["budget"])
+        profile_allergens=set(user.profile.get("allergens") or [])
+        had_profile_allergen=bool((profile_allergens & remove_allergens) or (clear_all_allergens and profile_allergens))
+        if clear_all_allergens:
+            base_limits["allergens"]=[]
+        elif remove_allergens:
+            base_limits["allergens"]=[a for a in base_limits["allergens"] if a not in remove_allergens]
+
+        profile_budget_updated=False
+        explicit_budget=changes.get("budget")
+        if explicit_budget is not None:
+            if budget_relax and explicit_budget>user_profile_budget and 1<=explicit_budget<=100000:
+                with transaction() as db:
+                    db.execute(select(users).where(users.c.id==user.id).with_for_update())
+                    invalidate_reviews(db,user.id)
+                    new_profile={**dict(user.profile),"budget":explicit_budget}
+                    db.execute(users.update().where(users.c.id==user.id).values(profile=new_profile))
+                user_profile_budget=explicit_budget
+                profile_budget_updated=True
+            base_limits["budget"]=min(explicit_budget,user_profile_budget)
+
+        if "spice_min" in changes or "spice_max" in changes:
+            smin=changes.get("spice_min")
+            smax=changes.get("spice_max")
+            base_limits["spice_min"]=smin if smin is not None else 0
+            base_limits["spice_max"]=smax if smax is not None else 5
+            if base_limits["spice_min"]>base_limits["spice_max"]:
+                base_limits["spice_min"],base_limits["spice_max"]=0,5
+
+        merge_rest={k:v for k,v in changes.items() if k not in ("budget","spice_min","spice_max")}
+        limits=restrict(base_limits,merge_rest)
+        if _needs_semantic_extraction(text,analyzed):
+            allowed_tags=set(self.options.get("allergens") or [])
+            sem=await self._extract_constraints_llm(effective_text,list(allowed_tags))
+            limits=_merge_semantic_constraints(limits,changes,sem,user_profile_budget,allowed_tags)
+
+        constraints_changed=(limits!=old_limits) or profile_budget_updated
+        if constraints_changed:
             async for event in self.invoke("edit_cart",{"action":"limits","limits":limits,"expected_version":cart["version"]}):
                 yield event
             cart=self.result
             if cart["limits"]!=limits:
                 yield self.say(cart["message"] or "Review your targets before continuing.")
                 return
+        if had_profile_allergen:
+            yield frame("notice",message="Saved Profile allergen exclusions remain active; update them in Profile.")
         self.state["language"]=reply_lang
         yield frame("constraints",city=cart["city"],requested_city=scoped.city,diet=cart["diet"],
-                    allergens=cart["allergens"],budget=cart["budget"],deadline=cart["limits"]["deadline"],language=reply_lang)
+                    allergens=cart["allergens"],budget=cart["budget"],deadline=cart["limits"]["deadline"],
+                    spice_min=cart["limits"]["spice_min"],spice_max=cart["limits"]["spice_max"],language=reply_lang)
         if translation_error:
             yield frame("error",message=translation_error)
             return
@@ -459,11 +667,25 @@ class Session:
             yield self.say(f"Your cart still contains {len(cart['lines'])} line(s). Clear it first or explicitly ask to add to it.")
             return
         if not configured():
+            if constraints_changed:
+                if verified is None:
+                    async for event in self.invoke("search_restaurants",{"cuisine":scoped.cuisine,"time_preference":True}):
+                        yield event
+                    verified=self.result
+                if not verified["matches"]:
+                    yield self.no_match(cart,scoped)
+                else:
+                    exclusions=", ".join(cart["allergens"]) or "none"
+                    yield self.say(f"Updated constraints in {cart['city']} (budget ₹{cart['budget']}, {cart['diet']} diet, exclusions: {exclusions}). "
+                                   f"Found {verified['matches']} eligible dish(es) across {verified['restaurant_count']} store(s). Choose from menus or ask Genie.")
+                return
             yield frame("error",message="Genie is offline. You can still use menus and your cart.")
             return
         profile={k:cart[k] for k in ("diet","city","budget","allergens")}
         context={"profile":profile,"cart":cart,"local_time":now.isoformat(),
                  "selected":self.state.get("selected"),"pending_question":self.state.get("question")}
+        if analyzed["quantity"] is not None:
+            context["requested_quantity"]=analyzed["quantity"]
         if verified:
             context["eligible_candidates"]=list(candidates.values())[:15]
             context["instruction"]="Use these already searched candidates. Do not repeat the search."
@@ -539,7 +761,7 @@ class Session:
                         messages.append(tool_msg({"code":"USE_ACTIVE_LIMITS","limits":cart["limits"]}))
                         continue
                     if action in {"set","remove","clear","lock","unlock"}:
-                        permitted={"set":r"\b(make|set|change|quantity|increase|decrease|double|reduce)\b",
+                        permitted={"set":r"\b(make|set|change|quantity|increase|decrease|double|reduce|only|sirf|keep|qty)\b",
                                    "lock":r"\block\b","unlock":r"\bunlock\b"}
                         if scoped.browse or action not in permitted or not re.search(permitted[action],text):
                             yield self.say("No items changed. Use a specific cart command to make an edit.")

@@ -1,6 +1,22 @@
 # Current checkpoint
 
-## 23 December 2026 · Complete Automated Audit, Render Live Verification & README Finalized
+## 23 December 2026 · Hybrid Hinglish/Gen-Z Extraction, Algorithmic Voice Chips, Playbook Audit & ASGI Stream Fix
+
+See [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md) and [docs/PRODUCTION-AUDIT.md](docs/PRODUCTION-AUDIT.md) for the complete Playbook (`M1–M6`, `G1–G3`), E2E checklist (`1.1`–`10.2`), exact commands, and proofs.
+
+- Key engineering additions (zero hardcoded intent/dish/typo rules):
+  - **Layer 1 & 2 Constraint Extraction (`app/intent.py`, `app/genie.py`, `app/main.py`):** Added elongation collapse, compositional Hindi/English numerals with verb guards (`bhej do`, `badha do`), clock/duration/spice/quantity disambiguation, clause-scoped allergens without food false positives, explicit allergen removal, explicit chat budget relaxation (`99 -> 449` and `budget ... badha do` `500 -> 620`), spice polarity flipping, and bounded Layer 2 `SemanticConstraints` extraction + deterministic non-weakening safety gate.
+  - **Pure ASGI No-Store Middleware (`app/main.py`):** Replaced `@app.middleware("http")` (`BaseHTTPMiddleware`) with `PrivateNoStoreMiddleware`, eliminating Starlette `RuntimeError: Attempted to exit a cancel scope` `500` crashes on aborted SSE/NDJSON streams while keeping `Cache-Control: no-cache` on streaming endpoints.
+  - **Algorithmic Voice Mishearing Correction Chips (`web/src/voiceNormalize.ts`, `web/src/useVoiceGenie.ts`, `web/src/Checkout.tsx`, `web/src/shop.css`):** Added Damerau-Levenshtein + consonant-skeleton matching against dynamic cities/allergens/diets with stopword guards (`0` false positives), one-tap `[Use ...]` / `[Keep "..."]` chips (never auto-sending), pre-send voice check, and immediate `Budget`/`Spice` pill sync.
+- Verified locally after final code/test edits:
+  - `cd web && npm.cmd run test:unit && npm.cmd run check && npm.cmd run build`: `2/2` unit tests + typecheck + Vite build (`index-DhvLrpeG.js` 429.18 kB, `index-D57vzN-u.css` 74.94 kB, exit `0`)
+  - `.\.venv\Scripts\python.exe start.py test` (SQLite): `55/55` passed (`75.772s`, exit `0`)
+  - `.\.venv\Scripts\python.exe scripts\evaluate_deadlines.py`: `59/59` passed (`OFFER_SWAP=10`, `NO_SINGLE_SWAP=9`, `KEEP_CART=40`, `failures=[]`, exit `0`)
+  - `$env:PG_BIN="C:\Program Files\PostgreSQL\17\bin"; .\.venv\Scripts\python.exe scripts\test_postgres.py` (PostgreSQL 17): `55/55` passed (`82.930s`, exit `0`)
+  - Isolated local server (`http://127.0.0.1:8787`, `PYTHON_DOTENV_DISABLED=1`): `audit.py --require-eight`: `21/21` PASS checks (`exit 0`); `python -m tests.live_checkout 8787`: `PASS` (`exit 0`); `npx playwright test --workers=1 --reporter=line`: `38/38` passed (`3.4m`, `1366×900` & `390×844`, `exit 0`)
+- External/hardware boundaries accurately marked `SKIPPED`: physical mic/speaker capture in headless CI, unconfigured `BHASHINI_*` live keys, and post-patch paid 40-intent AI rerun. Pending after push: Render auto-deploy confirmation -> `audit.py --require-eight https://twiggy-19eq.onrender.com` -> finalize `README.md`.
+
+## Earlier checkpoint · 23 December 2026 · Complete Automated Audit, Render Live Verification & README Finalized
 
 See [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md) and [docs/PRODUCTION-AUDIT.md](docs/PRODUCTION-AUDIT.md) for the full checklist (`1.1`–`10.2`), exact commands, and proofs.
 

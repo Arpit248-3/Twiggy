@@ -117,6 +117,7 @@ export function useVoiceGenie({
   const [muted, setMutedState] = useState(false);
   const [voiceNote, setVoiceNote] = useState("");
   const [safetyWarning, setSafetyWarning] = useState<string | null>(null);
+  const [fromVoice, setFromVoice] = useState(false);
 
   const fromVoiceRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
@@ -138,6 +139,7 @@ export function useVoiceGenie({
   const syncTranscriptCheck = useCallback((nextText: string) => {
     if (!nextText.trim()) {
       fromVoiceRef.current = false;
+      setFromVoice(false);
       setSafetyWarning(null);
       return;
     }
@@ -148,6 +150,7 @@ export function useVoiceGenie({
 
   const clearVoiceState = useCallback(() => {
     fromVoiceRef.current = false;
+    setFromVoice(false);
     setSafetyWarning(null);
     setVoiceNote("");
   }, []);
@@ -227,6 +230,7 @@ export function useVoiceGenie({
           )
           .then((res) => {
             fromVoiceRef.current = true;
+            setFromVoice(true);
             onTranscript(res.text);
             setSafetyWarning(reviewTranscriptSafety(res.text));
             setVoiceNote("Review the transcribed prompt below before sending.");
@@ -280,6 +284,7 @@ export function useVoiceGenie({
         const transcript = parts.join(" ").trim();
         if (!transcript) return;
         fromVoiceRef.current = true;
+        setFromVoice(true);
         onTranscript(transcript);
         setSafetyWarning(reviewTranscriptSafety(transcript));
       };
@@ -377,6 +382,7 @@ export function useVoiceGenie({
     listening,
     speaking,
     muted,
+    fromVoice,
     setMuted,
     voiceNote,
     safetyWarning,

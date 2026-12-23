@@ -3,6 +3,7 @@ import {useState,useEffect,useRef} from "react";
 import {Mic,MicOff,Volume2,VolumeX} from "lucide-react";
 import {api,tool,type Shop,type Cart,type Options} from "./Shop";
 import {useVoiceGenie} from "./useVoiceGenie";
+import {analyzeTranscript,applyCorrection} from "./voiceNormalize";
 
 type Review={id:string,kind:"second"|"quote"|"swap",expires:number,cart:Cart};
 type Chat={role:string,content:string};
@@ -97,6 +98,7 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
   const [notice,setNotice]=useState("");
   const [now,setNow]=useState(Date.now()/1000);
   const [editingConstraints,setEditingConstraints]=useState(false);
+  const [ignoredRaws,setIgnoredRaws]=useState<string[]>([]);
   const controller=useRef<AbortController|null>(null);
   const langSelectRef=useRef<HTMLSelectElement|null>(null);
   const cart=shop.cart;
@@ -122,7 +124,7 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
     if(voice.listening)voice.stopListening();
     void shop.run(async()=>{
       const abort=new AbortController();controller.current=abort;
-      setTrace([]);setNotice("");setReview(null);voice.clearVoiceState();
+      setTrace([]);setNotice("");setReview(null);setIgnoredRaws([]);voice.clearVoiceState();
       if(text){setMessages(m=>[...m,{role:"user",content:text}]);setDraft("")}
       let finished=false,ordered=false,reply="",outcome="";
       let latestReview:Review|null=null;
@@ -148,7 +150,23 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
               case "review":latestReview=event;setReview(event);setNow(Date.now()/1000);break;
               case "order":ordered=true;break;
               case "cart":shop.setCart(event.cart);break;
-              case "constraints":setDetected(event.language);break;
+              case "constraints":
+                setDetected(event.language);
+                shop.setCart(prev=>prev?{
+                  ...prev,
+                  city:event.city??prev.city,
+                  diet:event.diet??prev.diet,
+                  allergens:Array.isArray(event.allergens)?event.allergens:prev.allergens,
+                  budget:typeof event.budget==="number"?event.budget:prev.budget,
+                  limits:{
+                    ...prev.limits,
+                    budget:typeof event.budget==="number"?event.budget:prev.limits.budget,
+                    deadline:event.deadline!==undefined?event.deadline:prev.limits.deadline,
+                    spice_min:typeof event.spice_min==="number"?event.spice_min:prev.limits.spice_min,
+                    spice_max:typeof event.spice_max==="number"?event.spice_max:prev.limits.spice_max,
+                  },
+                }:prev);
+                break;
               case "translated":if(event.direction==="in")setTrace(t=>[...t,`Bhashini ${event.source_lang}→en`]);break;
               case "notice":outcome=event.message;setNotice(outcome);break;
               case "error":outcome=event.message;setNotice(outcome);if(text)setDraft(text);break;
@@ -194,7 +212,20 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
   const activeBudget=cart?.budget??shop.account?.profile.budget??500;
   const activeDeadline=cart?.limits?.deadline?Number(cart.limits.deadline):0;
   const activeMaxEta=cart?.limits?.max_eta_min?Number(cart.limits.max_eta_min):0;
+  const activeSpiceMin=cart?.limits?.spice_min!==undefined?Number(cart.limits.spice_min):0;
+  const activeSpiceMax=cart?.limits?.spice_max!==undefined?Number(cart.limits.spice_max):5;
+  const spiceLabel=activeSpiceMin>0&&activeSpiceMax<5?`${activeSpiceMin}-${activeSpiceMax}/5`:activeSpiceMin>0?`≥${activeSpiceMin}/5`:activeSpiceMax<5?`≤${activeSpiceMax}/5`:"";
   const activeLangLabel=lang==="auto"?(detected?translation?.languages?.[detected]||detected:"Auto"):translation?.languages?.[lang]||lang;
+  const voiceAnalysis=voice.fromVoice&&draft.trim()
+    ?analyzeTranscript(draft,{cities:opts?.cities,allergens:opts?.allergens,ignoredRaws:new Set(ignoredRaws)})
+    :null;
+  const summaryParts=voiceAnalysis?[
+    voiceAnalysis.summary.cities.length?`City ${voiceAnalysis.summary.cities.join("/")}`:"",
+    voiceAnalysis.summary.diets.length?`Diet ${voiceAnalysis.summary.diets.join("/")}`:"",
+    voiceAnalysis.summary.allergens.length?`Allergens ${voiceAnalysis.summary.allergens.join(", ")}`:"",
+    voiceAnalysis.summary.budgets.length?`Budget ${voiceAnalysis.summary.budgets.join(", ")}`:"",
+    voiceAnalysis.summary.quantities.length?`Qty ${voiceAnalysis.summary.quantities.join(", ")}`:"",
+  ].filter(Boolean):[];
   return <section>
     {chat&&<>
       {cart&&<div className="miniBasket"><button onClick={()=>shop.open("Cart")}>Cart · ₹{cart.total}</button>
@@ -213,6 +244,7 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
             Allergens · {activeAllergens.length?activeAllergens.join(", "):"none"}
           </button>
           <button type="button" className="chipBtn" data-chip="budget" onClick={()=>setEditingConstraints(x=>!x)}>Budget · ₹{activeBudget}</button>
+          {spiceLabel&&<button type="button" className="chipBtn" data-chip="spice" onClick={()=>setEditingConstraints(x=>!x)}>Spice · {spiceLabel}</button>}
           <button type="button" className="chipBtn" data-chip="deadline" onClick={()=>setEditingConstraints(x=>!x)}>
             Deadline · {activeDeadline?dateInput(activeDeadline).slice(11,16)+" IST":activeMaxEta?activeMaxEta+" min":"Any time"}
           </button>
@@ -257,7 +289,7 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
           <div className="pair">
             <button className="solid" disabled={shop.busy}>Save constraints</button>
             <button type="button" disabled={shop.busy} onClick={()=>{
-              shop.edit({action:"limits",limits:{budget:null,max_eta_min:null,deadline:null,diet:null,allergens:[]}});
+              shop.edit({action:"limits",limits:{budget:null,max_eta_min:null,deadline:null,diet:null,allergens:[],spice_min:0,spice_max:5}});
               setEditingConstraints(false);
             }}>Clear targets</button>
             <button type="button" onClick={()=>shop.open("Profile")}>City / Profile</button>
@@ -286,6 +318,22 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
           {voice.listening&&<small className="recBadge" role="status">Recording…</small>}
         </div>
         <label>Ask Genie<input value={draft} onChange={e=>{setDraft(e.target.value);voice.syncTranscriptCheck(e.target.value)}} maxLength={1000} placeholder="What would you like to eat?"/></label>
+        {voiceAnalysis&&voiceAnalysis.corrections.length>0&&<div className="voiceCorrections" role="region" aria-label="Voice transcript suggestions">
+          {voiceAnalysis.corrections.map(c=><div className="voiceCorrectionRow" key={c.id}>
+            <span>Did you mean <b>{c.canonical}</b> instead of “{c.raw}”?</span>
+            <div className="voiceCorrectionActions">
+              <button type="button" className="chipBtn solid" onClick={()=>{
+                const next=applyCorrection(draft,c);
+                setDraft(next);
+                voice.syncTranscriptCheck(next);
+              }}>Use {c.canonical}</button>
+              <button type="button" className="chipBtn" onClick={()=>setIgnoredRaws(prev=>[...prev,c.raw.toLowerCase()])}>
+                Keep “{c.raw}”
+              </button>
+            </div>
+          </div>)}
+        </div>}
+        {summaryParts.length>0&&<div className="voiceSummary" role="status"><small>Voice check: {summaryParts.join(" · ")}</small></div>}
         {voice.safetyWarning&&<p role="status" className="voiceReview">{voice.safetyWarning}</p>}
         {voice.voiceNote&&<small role="status">{voice.voiceNote}</small>}
         <small>{translation?.configured?"Bhashini Indic translation active. ":""}Keep addresses and payment details out of chat.</small>

@@ -52,3 +52,7 @@
 .shop .micBtn.listening {border-color:var(--brand);box-shadow:0 0 0 2px color-mix(in srgb,var(--brand) 30%,transparent)}
 .shop .recBadge {color:var(--brand);font-weight:700}
 .shop .voiceReview {padding:10px 12px;background:var(--quiet,var(--surface));border-left:3px solid var(--gold,var(--brand));border-radius:10px;font-size:13.5px}
+.shop .voiceCorrections {display:flex;flex-direction:column;gap:8px;margin:8px 0;padding:10px 12px;background:var(--quiet,var(--surface));border:1px solid var(--line);border-radius:12px}
+.shop .voiceCorrectionRow {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:13.5px}
+.shop .voiceCorrectionActions {display:flex;flex-wrap:wrap;gap:6px}
+.shop .voiceSummary {margin:6px 0;padding:6px 10px;border-radius:10px;background:var(--quiet,var(--surface));border:1px solid var(--line)}

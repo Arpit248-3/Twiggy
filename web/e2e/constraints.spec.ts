@@ -110,9 +110,11 @@ test("incognito auth, Dr. AIT pin, bina soya persistence across checkout, and Ed
   await sheet.getByLabel("Ask Genie").fill("bina soya");
   await sheet.getByRole("button",{name:"Send",exact:true}).click();
   await expect(sheet.locator('[data-chip="allergens"]')).toContainText("soy");
+  await expect(sheet.locator(".chatLog p").nth(1)).toContainText("Genie ·",{timeout:10000});
 
   await sheet.getByLabel("Ask Genie").fill("show me veg desserts in Bengaluru");
   await sheet.getByRole("button",{name:"Send",exact:true}).click();
+  await expect(sheet.locator(".chatLog p").nth(3).or(sheet.locator(".genieNotice"))).toBeVisible({timeout:10000});
   await expect(sheet.locator(".miniBasket")).toContainText("Empty basket");
 
   const origin=new URL(page.url()).origin;
@@ -137,6 +139,81 @@ test("incognito auth, Dr. AIT pin, bina soya persistence across checkout, and Ed
   await sheet.locator(".constraintsEdit").getByLabel("soy",{exact:true}).uncheck();
   await sheet.getByRole("button",{name:"Save constraints"}).click();
   await expect(sheet.locator('[data-chip="allergens"]')).toContainText("none");
+  expect(pageErrors).toEqual([]);
+  expect(unexpectedConsoleErrors).toEqual([]);
+});
+
+test("voice mishearing one-tap correction chip and Hinglish 100 rupee budget sync",async({page})=>{
+  test.setTimeout(90000);
+  const pageErrors:string[]=[];
+  const unexpectedConsoleErrors:string[]=[];
+  page.on("pageerror",err=>pageErrors.push(err.message));
+  page.on("console",msg=>{
+    if(msg.type()!=="error")return;
+    const txt=msg.text();
+    if(txt.includes("401 (Unauthorized)"))return;
+    unexpectedConsoleErrors.push(txt);
+  });
+  await page.addInitScript(()=>{
+    let calls=0;
+    class FakeSpeech{
+      lang="en-IN";interimResults=true;continuous=false;maxAlternatives=1;
+      onstart:(()=>void)|null=null;onresult:((ev:any)=>void)|null=null;onerror:((ev:any)=>void)|null=null;onend:(()=>void)|null=null;
+      start(){
+        calls+=1;
+        this.onstart?.();
+        const phrase=calls===1?"veg lunch in Mangalore under 300":"veg dinner in Hydrabad under 400";
+        this.onresult?.({results:{length:1,0:{isFinal:true,length:1,0:{transcript:phrase}}}});
+        this.onend?.();
+      }
+      stop(){this.onend?.()}
+      abort(){this.onend?.()}
+    }
+    (window as any).SpeechRecognition=FakeSpeech;
+  });
+
+  await page.goto("/#explore");
+  await page.getByRole("button",{name:"Sign in",exact:true}).click();
+  const sheet=page.locator(".drawer");
+  await sheet.getByRole("button",{name:"Create account"}).click();
+  await sheet.getByLabel("Email").fill(`voice_${randomUUID()}@example.test`);
+  await sheet.getByLabel(/Password/).fill("VoiceSafePass#2026");
+  await sheet.getByLabel("Delivery address").fill("Indiranagar Pin, Bengaluru");
+  await sheet.getByLabel("Latitude").fill("12.963");
+  await sheet.getByLabel("Longitude").fill("77.507");
+  await sheet.getByLabel("Basket limit").fill("500");
+  await sheet.getByRole("button",{name:"Create account"}).click();
+  await expect(sheet).toHaveCount(0,{timeout:15000});
+
+  await page.locator(".shopBar").getByRole("button",{name:"Genie"}).click();
+  await expect(sheet.locator('[data-chip="budget"]')).toContainText("₹500");
+
+  await sheet.getByRole("button",{name:"Start voice input"}).click();
+  const input=sheet.getByLabel("Ask Genie");
+  await expect(input).toHaveValue("veg lunch in Mangalore under 300");
+  await expect(sheet.locator(".chatLog p")).toHaveCount(0);
+  await expect(sheet.locator(".voiceCorrections")).toContainText("Did you mean Bengaluru");
+  await sheet.getByRole("button",{name:"Use Bengaluru"}).click();
+  await expect(input).toHaveValue("veg lunch in Bengaluru under 300");
+  await expect(sheet.locator(".chatLog p")).toHaveCount(0);
+  await expect(sheet.locator(".voiceCorrections")).toHaveCount(0);
+
+  await sheet.getByRole("button",{name:"Start voice input"}).click();
+  await expect(input).toHaveValue("veg dinner in Hydrabad under 400");
+  await sheet.getByRole("button",{name:/Keep “Hydrabad”/}).click();
+  await expect(input).toHaveValue("veg dinner in Hydrabad under 400");
+  await expect(sheet.locator(".voiceCorrections")).toHaveCount(0);
+
+  await input.fill("mujhe spicy khana h 100 rupees k under");
+  await sheet.getByRole("button",{name:"Send",exact:true}).click();
+  await expect(sheet.locator('[data-chip="budget"]')).toContainText("₹99",{timeout:10000});
+  await expect(sheet.locator('[data-chip="spice"]')).toContainText("≥4/5");
+  await expect(sheet.locator(".chatLog p").last()).toContainText("No eligible");
+
+  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+1);
+  const drawerOverflow=await sheet.evaluate(el=>el.scrollWidth>el.clientWidth+1);
+  expect(overflow).toBe(false);
+  expect(drawerOverflow).toBe(false);
   expect(pageErrors).toEqual([]);
   expect(unexpectedConsoleErrors).toEqual([]);
 });

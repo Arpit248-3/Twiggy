@@ -5,6 +5,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "check": "tsc --noEmit",
+    "test:unit": "node --test e2e/voiceNormalize.test.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {
