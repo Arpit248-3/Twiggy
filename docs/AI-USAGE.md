@@ -15,3 +15,6 @@ This is a starting record. Add your own real decisions, commands, failures and c
 
 
 - 23 Dec 2026 · Codex · Read master, reproduced P0, fixed chooser CSS and enabled discovery. Inspector, HTTP, Python and browser results in VERIFICATION.md.
+
+
+- 23 Dec 2026 · Codex · Implemented and tested transactional carts and identity. Added frontend controls, real MCP calls, disposable PostgreSQL checks and deployment scaffold. Failures retained in verification notes.

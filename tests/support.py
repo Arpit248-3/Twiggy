@@ -1,0 +1,73 @@
+"""Set an isolated database before importing any application module."""
+import atexit
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+import uuid
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+
+if "app.data" in sys.modules:
+    raise RuntimeError("Run tests in a fresh process to isolate the database.")
+tmp = tempfile.TemporaryDirectory()
+pg = os.getenv("TWIGGY_TEST_PG")
+if pg:
+    url = make_url(pg)
+    if url.host != "127.0.0.1" or url.username != "twiggy" or url.database != "postgres":
+        raise RuntimeError("Use scripts/test_postgres.py with a new loopback cluster.")
+    namespace = "qa_" + uuid.uuid4().hex
+    setup = create_engine(url)
+    with setup.begin() as conn:
+        conn.execute(text("CREATE SCHEMA " + namespace))
+    setup.dispose()
+    url = url.set(query={"options": "-csearch_path=" + namespace})
+    os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
+else:
+    os.environ["DATABASE_URL"] = "sqlite:///" + str(Path(tmp.name) / "test.db")
+
+os.environ.pop("MODEL_API_KEY", None)
+from app.data import engine
+from app.main import app
+
+atexit.register(engine.dispose)
+BASE = "http://127.0.0.1"
+PROFILE = dict(city="Bengaluru", diet="veg", budget=500, allergens=["peanut"])
+
+
+class RealService(unittest.TestCase):
+    engine = engine
+
+    client = TestClient(app, base_url=BASE)
+    client.__enter__()
+    atexit.register(client.__exit__,None,None,None)
+
+    def account(self, **edits):
+        client = TestClient(app, base_url=BASE, headers={"Origin": BASE})
+        client.portal = self.client.portal
+        self.addCleanup(client.close)
+        credentials = dict(email=uuid.uuid4().hex+"@example.test", password=uuid.uuid4().hex)
+        profile = dict(PROFILE, address="Test pin", lat=12.9716, lng=77.5946)
+        profile.update(edits)
+        r = client.post("/api/signup", json={**credentials,"profile":profile})
+        self.assertEqual(r.status_code, 200)
+        return client, credentials
+
+    def tool(self, c, name, **args):
+        r = c.post("/api/tools/"+name, json=args)
+        self.assertEqual(r.status_code, 200)
+        return r.json()
+
+    def change(self, table, key, **values):
+        from sqlalchemy import select
+        where = table.c.id == key
+        with engine.begin() as conn:
+            original = conn.execute(select(table).where(where)).mappings().one()
+            conn.execute(table.update().where(where).values(**values))
+        def restore():
+            with engine.begin() as conn:
+                conn.execute(table.update().where(where).values(**{k:original[k] for k in values}))
+        self.addCleanup(restore)

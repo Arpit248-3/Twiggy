@@ -86,6 +86,16 @@ class Profile(BaseModel):
     budget: int = Field(default=500, ge=0, strict=True)
 
 
+class Delivery(Profile):
+    address: str = Field(min_length=3,max_length=240,pattern=r"\S")
+    lat: float = Field(ge=-90,le=90)
+    lng: float = Field(ge=-180,le=180)
+
+
+def as_profile(value):
+    return (Delivery if "address" in value else Profile).model_validate(value)
+
+
 def catalogue():
     with zipfile.ZipFile(ZIP) as z:
         return tuple(
@@ -95,13 +105,14 @@ def catalogue():
 
 
 def seed():
-    schema.create_all(engine)
+    from .migrations import migrate, transaction
     stores, items = catalogue()
     ids = {r["id"] for r in stores}
     counts = Counter(d["restaurant_id"] for d in items)
-    if len(ids) != 120 or set(counts) != ids or set(counts.values()) != {25}:
+    if len(stores)!=120 or ids!={f"R{i:03d}" for i in range(1,121)} or {d["id"] for d in items}!={f"D{i:04d}" for i in range(1,3001)} or set(counts) != ids or set(counts.values()) != {25}:
         raise ValueError("Check v1 seed relationship counts")
-    with engine.begin() as conn:
+    with transaction() as conn:
+        migrate(conn)
         current = tuple(
             conn.scalar(select(func.count()).select_from(t))
             for t in (restaurants, dishes)
@@ -109,7 +120,8 @@ def seed():
         if current == (0, 0):
             conn.execute(restaurants.insert(), stores)
             conn.execute(dishes.insert(), items)
-        elif current != (len(stores), len(items)):
+        elif (current != (len(stores), len(items)) or set(conn.scalars(select(restaurants.c.id))) != ids
+              or dict(conn.execute(select(dishes.c.id,dishes.c.restaurant_id)).all()) != {d["id"]:d["restaurant_id"] for d in items}):
             raise RuntimeError(
                 "Existing database has unexpected row counts. Inspect before continuing."
             )
@@ -124,40 +136,23 @@ def choices():
         return {"cities": cities, "allergens": tags, "diets": list(Diet.__args__)}
 
 
-def new_guest(p: Profile) -> str:
+def normalize(p: Profile):
     options = choices()
     p.city = next(
         (c for c in options["cities"] if c.casefold() == p.city.strip().casefold()), ""
     )
     p.allergens = sorted({s.strip().casefold().replace(" ", "_") for s in p.allergens})
     if not p.city or not set(p.allergens).issubset(options["allergens"]):
-        raise ValueError("Unsupported city or allergen. Check the catalogue options.")
-    token = secrets.token_urlsafe(32)
-    with engine.begin() as conn:
-        conn.execute(delete(guests).where(guests.c.expires <= int(time.time())))
-        conn.execute(
-            guests.insert().values(
-                id=uuid.uuid4().hex,
-                profile=p.model_dump(),
-                token_hash=hashlib.sha256(token.encode()).hexdigest(),
-                expires=int(time.time()) + 7200,
-            )
-        )
-    return token
+        from fastapi import HTTPException
+        raise HTTPException(422,"Unsupported city or allergen. Check the catalogue options.")
+    return p
 
 
-def resolve(auth: str):
-    scheme, _, token = auth.partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        return None
-    with engine.connect() as conn:
-        return (
-            conn.execute(
-                select(guests.c.id, guests.c.profile).where(
-                    guests.c.token_hash == hashlib.sha256(token.encode()).hexdigest(),
-                    guests.c.expires > int(time.time()),
-                )
-            )
-            .mappings()
-            .first()
-        )
+def new_guest(p):
+    from .auth import create
+    return create(normalize(p))
+
+
+def resolve(auth):
+    from .auth import resolve as lookup
+    return lookup(auth)

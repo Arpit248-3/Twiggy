@@ -1,0 +1,29 @@
+.shop {color:var(--ink);font-size:15px;line-height:1.45}
+.shop .pair {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block:12px}
+.shop .shopBar {justify-content:flex-end; margin-bottom:24px}
+.shop .shopBar span {color:var(--muted);margin-right:auto}
+.shop button,.shop input,.shop select {font:inherit;border:1px solid var(--line);border-radius:14px;padding:9px 13px;min-height:42px;background:var(--quiet,var(--surface));color:var(--ink);max-width:100%}
+.shop button {display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:bold;cursor:pointer}
+.shop button.solid {background:var(--brand);color:var(--accentInk,#150e18)}
+.shop button:hover,.shop :focus-visible {outline:2px solid var(--hot,var(--gold));outline-offset:2px}
+.shop button:disabled {opacity:.55;cursor:default}
+.shop input:not([type=checkbox]),.shop select {width:100%;display:block;margin-top:4px}
+.shop input.qty {width:65px}
+.shop .drawer {width:min(466px,100%);max-width:100vw;max-height:100dvh;height:100dvh;inset:0 0 0 auto;margin:0;border:0;border-radius:25px 0 0 25px;padding:0 24px 32px;background:var(--panel,#211a27);color:var(--ink);overflow:auto}
+.shop .drawerHead {position:sticky;top:0;z-index:2;justify-content:space-between;margin:0 0 12px;padding:16px 0;background:inherit;border-bottom:1px solid var(--line)}
+.shop h2 {font-size:1.85rem;font-family:var(--fontTitle)}
+.shop form>label {display:block;margin:12px 0}
+.shop .pair label {flex:1;min-width:110px}
+.shop fieldset {border:1px solid var(--line);border-radius:15px;margin:18px 0 24px}
+.shop fieldset label {display:inline-flex;align-items:center;gap:5px;margin-right:12px}
+.shop fieldset input {accent-color:var(--brand);width:18px;min-height:28px}
+.shop article {padding:10px 0 18px;border-bottom:1px solid var(--line);margin-bottom:18px}
+.shop strong {margin-left:auto}
+.shop p {margin:12px 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.shop [role=alert] {padding:10px 12px;background:var(--quiet,var(--surface));border-left:3px solid var(--brand)}
+.shop small {display:block;color:var(--muted);font-size:13px;margin:6px 0}
+@media(max-width:600px){
+  .shop .drawer {inset:auto 0 0;width:100vw;height:auto;max-height:90dvh;border-radius:22px 22px 0 0;padding-inline:16px}
+  .shop .shopBar {justify-content:flex-start}
+  .shop .shopBar span {width:100%}
+}

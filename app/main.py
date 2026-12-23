@@ -1,4 +1,4 @@
-"""Local read-only milestone. Website calls the same MCP tools as a real client."""
+"""Twiggy Genie. Website calls the same MCP tools as a real client."""
 
 import os
 from contextlib import asynccontextmanager
@@ -15,7 +15,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .catalogue import Filters, Menu, Search, read, search
-from .data import ROOT, Profile, choices, new_guest, resolve, seed
+from . import auth, commerce
+from .data import ROOT, as_profile, Profile, choices, new_guest, resolve, seed
 
 web = ROOT / "web" / "dist"
 hosts = ["localhost", "127.0.0.1"] + [
@@ -67,6 +68,7 @@ def search_restaurants(
     return search(ctx.request_context.request.state.profile, filters)
 
 
+commerce.register(mcp)
 transport = mcp.streamable_http_app()
 
 
@@ -78,6 +80,25 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(auth.router)
+
+
+from fastapi.exceptions import RequestValidationError
+
+
+@app.exception_handler(RequestValidationError)
+async def bad_input(request, exc):
+    return JSONResponse({"detail":"Check the input fields and try again."},422)
+
+
+@app.middleware("http")
+async def private(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith(("/api/", "/mcp")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
 
 
@@ -87,7 +108,8 @@ def health():
 
 
 @app.post("/api/eval/token")
-def issue(p: Profile):
+def issue(request: Request, p: Profile):
+    auth.rate(request,"eval",120)
     try:
         return JSONResponse(
             {"token": new_guest(p)}, headers={"Cache-Control": "no-store"}
@@ -103,13 +125,13 @@ def options():
 
 async def via_mcp(request: Request, name: str, arguments: dict):
     # Same deployment, via the official SDK. No traffic or credentials sent to a third party.
-    auth = request.headers.get("authorization", "")
-    if not await run_in_threadpool(resolve, auth):
+    credential = auth.authorization(request)
+    if not await run_in_threadpool(resolve, credential):
         raise HTTPException(401, "Refresh to start a new catalogue session")
     async with (
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
-            headers={"Authorization": auth},
+            headers={"Authorization": credential},
             timeout=15,
         ) as http,
         streamable_http_client("http://127.0.0.1/mcp", http_client=http) as (
@@ -138,6 +160,13 @@ async def menu(request: Request, restaurant_id: str):
     return await via_mcp(request, "get_menu", {"restaurant_id": restaurant_id})
 
 
+@app.post("/api/tools/{name}")
+async def gateway(request: Request, name: str, arguments: dict):
+    if name not in {"add_to_cart","view_cart","edit_cart"}:
+        raise HTTPException(404,"Unknown tool")
+    return await via_mcp(request,name,arguments)
+
+
 @app.get("/")
 def home():
     return FileResponse(web / "index.html")
@@ -163,7 +192,7 @@ async def gated_mcp(scope, receive, send):
             401,
             headers={"WWW-Authenticate": "Bearer"},
         )(scope, receive, send)
-    request.state.profile = Profile.model_validate(row["profile"])
+    request.state.profile = as_profile(row["profile"])
     request.state.user_id = row["id"]
     await transport(scope, receive, send)
 

@@ -5,7 +5,7 @@ import math
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .data import Profile, dishes, engine, restaurants
+from .data import Delivery, Profile, dishes, engine, restaurants
 
 
 class Dish(BaseModel):
@@ -82,6 +82,14 @@ def travel(r, pin):
     return math.ceil(km * 60 / 20)
 
 
+def location(p,stores):
+    if isinstance(p, Delivery):
+        return p.lat, p.lng
+    if p.city == "Bengaluru":
+        return (12.9716, 77.5946)
+    return tuple(sum(s[key] for s in stores)/len(stores) for key in ("lat","lng"))
+
+
 def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None = None):
     with engine.connect() as conn:
         stores = (
@@ -89,14 +97,7 @@ def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None =
             .mappings()
             .all()
         )
-        # This city-only demo uses the playbook pin and calculated centroids elsewhere.
-        pin = (
-            (12.9716, 77.5946)
-            if p.city == "Bengaluru"
-            else tuple(
-                sum(s[key] for s in stores) / len(stores) for key in ("lat", "lng")
-            )
-        )
+        pin = location(p,stores)
         if restaurant_id is not None:
             stores = [s for s in stores if s["id"] == restaurant_id]
         if filters:

@@ -1,38 +1,10 @@
-"""This process creates its own disposable SQLite database before importing the app."""
+"""This process creates a disposable test database before importing the app."""
 
-import os
-import tempfile
 import unittest
-from pathlib import Path
-
-from fastapi.testclient import TestClient
-from sqlalchemy import update
+from tests.support import RealService
 
 
-class RealDataTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        import sys
-
-        if "app.data" in sys.modules:
-            raise RuntimeError(
-                "Run tests.test_change in a fresh process to isolate the database."
-            )
-        cls.tmp = tempfile.TemporaryDirectory()
-        os.environ["DATABASE_URL"] = "sqlite:///" + str(Path(cls.tmp.name) / "test.db")
-        from app.data import engine
-        from app.main import app
-
-        cls.engine = engine
-        cls.client = TestClient(app, base_url="http://127.0.0.1")
-        cls.client.__enter__()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.client.__exit__(None, None, None)
-        cls.engine.dispose()
-        cls.tmp.cleanup()
-
+class RealDataTests(RealService):
     def token(self):
         response = self.client.post(
             "/api/eval/token",
@@ -71,18 +43,10 @@ class RealDataTests(unittest.TestCase):
 
         self.assertEqual(browse()["matches"], 1)
         price = single()["price"]
-        with self.engine.begin() as c:
-            c.execute(
-                update(dishes).where(dishes.c.id == "D2114").values(price=price + 13)
-            )
+        self.change(dishes, "D2114", price=price + 13)
         self.assertEqual(single()["price"], price + 13)
         self.assertEqual(browse()["cheapest"], price + 13)
-        with self.engine.begin() as c:
-            c.execute(
-                update(restaurants)
-                .where(restaurants.c.id == "R085")
-                .values(is_open=False)
-            )
+        self.change(restaurants, "R085", is_open=False)
         self.assertEqual(browse()["matches"], 0)
         self.assertIn("Closed", single()["restrictions"])
 

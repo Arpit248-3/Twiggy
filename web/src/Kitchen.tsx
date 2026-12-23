@@ -259,11 +259,13 @@ function Ingredients({ dish }: { dish: Dish }) {
   );
 }
 export function Kitchen({
+  action,
   menu,
   startId,
   paused,
 }: {
   menu: Menu;
+  action?: (d:Dish)=>React.ReactNode;
   startId: string;
   paused: boolean;
 }) {
@@ -331,6 +333,7 @@ export function Kitchen({
             </small>
             <Ingredients dish={dish} />
           </div>
+          {action?.(dish)}
           <div className="galleryNav">
             <button
               className="round"

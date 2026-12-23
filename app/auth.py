@@ -1,0 +1,167 @@
+"""Owner resolution and same-origin browser sessions. MCP always requires a bearer."""
+import hashlib
+import os
+import secrets
+import threading
+import time
+import uuid
+from collections import deque
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, delete
+from sqlalchemy.exc import IntegrityError
+
+from .data import engine, Profile, Delivery, normalize
+from .migrations import sessions, users, carts, transaction
+
+router = APIRouter()
+COOKIE = "twiggy_session"
+LIFETIME = 7200
+lock = threading.Lock()
+attempts = {}
+
+
+def rate(request, group, limit):
+    now = time.monotonic()
+    key = (group, request.client.host)
+    with lock:
+        for k in list(attempts):
+            if attempts[k][-1] <= now-60:
+                del attempts[k]
+        queue = attempts.setdefault(key, deque())
+        while queue and queue[0] <= now-60:
+            queue.popleft()
+        if len(queue) >= limit:
+            raise HTTPException(429, "Too many attempts. Wait a minute and retry.")
+        queue.append(now)
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def password_hash(password, salt=None):
+    salt = salt or secrets.token_hex(16)
+    key = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**15, r=8, p=3, maxmem=67108864)
+    return salt + "." + key.hex()
+
+
+def issue_session(conn, uid):
+    token = secrets.token_urlsafe(32)
+    conn.execute(sessions.insert().values(user_id=uid, token_hash=digest(token), expires=int(time.time())+LIFETIME))
+    return token
+
+
+def create(p, email=None, password=None):
+    uid = uuid.uuid4().hex
+    hashed = password_hash(password) if password else None
+    with transaction() as conn:
+        conn.execute(users.insert().values(id=uid, email=email, password_hash=hashed,
+                                            profile=p.model_dump(), created=int(time.time())))
+        conn.execute(carts.insert().values(user_id=uid))
+        return issue_session(conn,uid)
+
+
+def resolve(auth):
+    scheme, _, value = auth.partition(" ")
+    if scheme.lower() != "bearer" or not value or len(value)>128:
+        return None
+    with engine.connect() as conn:
+        return conn.execute(select(users.c.id, users.c.email, users.c.profile)
+            .join(sessions).where(sessions.c.token_hash==digest(value),
+                                  sessions.c.expires>int(time.time()))).mappings().first()
+
+
+def same_origin(request):
+    host = request.headers.get("host","")
+    scheme = "https" if os.getenv("PUBLIC_HOSTS") else request.url.scheme
+    if request.headers.get("origin") != f"{scheme}://{host}":
+        raise HTTPException(403,"Use the app from its own site.")
+
+
+def authorization(request):
+    bearer = request.headers.get("authorization")
+    if bearer is not None:
+        return bearer
+    if request.method!="GET":
+        same_origin(request)
+    return "Bearer "+request.cookies.get(COOKIE,"")
+
+
+def owner(request):
+    user = resolve(authorization(request))
+    if not user:
+        raise HTTPException(401,"Session expired. Sign in again.")
+    return user
+
+
+class Credentials(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+    password: str = Field(min_length=10, max_length=128)
+
+
+class Signup(Credentials):
+    profile: Delivery
+
+
+def signed(token):
+    response = JSONResponse({"ok": True})
+    response.set_cookie(COOKIE,token, max_age=LIFETIME, httponly=True, samesite="strict",
+                        secure=bool(os.getenv("PUBLIC_HOSTS")), path="/api")
+    return response
+
+
+@router.post("/api/signup")
+def signup(request: Request, data: Signup):
+    same_origin(request)
+    rate(request,"signup",30)
+    try:
+        return signed(create(normalize(data.profile),data.email.casefold(),data.password))
+    except IntegrityError:
+        raise HTTPException(409,"Email unavailable. Try signing in.")
+
+
+@router.post("/api/login")
+def login(request: Request, data: Credentials):
+    same_origin(request)
+    rate(request,"login",20)
+    with engine.connect() as conn:
+        user=conn.execute(select(users).where(users.c.email==data.email.casefold())).mappings().first()
+    saved=user.password_hash if user else ""
+    if not secrets.compare_digest(password_hash(data.password,saved.partition(".")[0]),saved):
+        raise HTTPException(401,"Check your email and password.")
+    with transaction() as conn:
+        return signed(issue_session(conn,user.id))
+
+
+@router.post("/api/logout")
+def logout(request: Request):
+    token=authorization(request).partition(" ")[2]
+    with transaction() as conn:
+        conn.execute(delete(sessions).where(sessions.c.token_hash==digest(token)))
+    response=JSONResponse({"ok":True})
+    response.delete_cookie(COOKIE,path="/api")
+    return response
+
+
+@router.get("/api/profile")
+def profile(request: Request):
+    user=owner(request)
+    return {"profile":user.profile,"email":user.email}
+
+
+@router.post("/api/profile")
+def save(request: Request, p: Delivery):
+    user=owner(request)
+    if not user.email:
+        raise HTTPException(403,"Sign in to save a delivery address.")
+    normalize(p)
+    with transaction() as conn:
+        conn.execute(select(users).where(users.c.id==user.id).with_for_update())
+        conn.execute(users.update().where(users.c.id==user.id).values(profile=p.model_dump()))
+        conn.execute(carts.update().where(carts.c.user_id==user.id).values(
+            version=carts.c.version+1,updated=int(time.time())))
+    return {"profile":p,"email":user.email}

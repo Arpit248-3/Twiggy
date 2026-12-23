@@ -1,3 +1,4 @@
+import { Add, ShopBar, useShop } from "./Shop";
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { MotionConfig, motion } from "motion/react";
@@ -356,6 +357,8 @@ function App() {
     applyTheme(theme);
   }, [theme]);
   const [opts, setOpts] = useState<Options | null>(null);
+  const shop = useShop();
+  const saved = shop.account?.profile;
   const [city, setCity] = useState("");
   const [diet, setDiet] = useState("veg");
   const [avoid, setAvoid] = useState("");
@@ -373,7 +376,7 @@ function App() {
   const [message, setMessage] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const seq = useRef(0);
-  const profile = JSON.stringify({
+  const profile = JSON.stringify(saved ?? {
     diet,
     allergens: avoid ? [avoid] : [],
     city,
@@ -391,12 +394,17 @@ function App() {
     request<Options>("/api/options")
       .then((o) => {
         setOpts(o);
-        setCity(o.cities[0]);
+        setCity(current=>current||o.cities[0]);
       })
       .catch(() => setError("The menu is unavailable."));
   }, []);
   useEffect(() => {
-    if (!city) return;
+    if (!saved) return;
+    setCity(saved.city); setDiet(saved.diet); setAvoid(""); setBudget(String(saved.budget));
+  }, [JSON.stringify(saved)]);
+  useEffect(()=>{
+    if (!city || shop.account===undefined) return;
+    if(saved){setSession({key:profile,token:""});return}
     setError("");
     let live = true;
     const timer = setTimeout(() => {
@@ -412,7 +420,7 @@ function App() {
       live = false;
       clearTimeout(timer);
     };
-  }, [profile]);
+  }, [profile,shop.account===undefined]);
   useEffect(() => {
     if (session.key !== profile || !city) return;
     let live = true;
@@ -508,7 +516,7 @@ function App() {
       <Header
         cities={opts?.cities || []}
         city={city}
-        choose={setCity}
+        choose={saved?()=>shop.open("Profile"):setCity}
         about={() => openMenu()}
         paused={paused}
         toggle={toggleMotion}
@@ -523,6 +531,7 @@ function App() {
           about={() => openMenu()}
         />
         <section id="explore" className="shell">
+          {opts&&<ShopBar shop={shop} opts={opts}/>}
           <div className="sectionHead">
             <h2>
               On the <em>menu</em>
@@ -547,7 +556,7 @@ function App() {
             </label>
             <label className="pick">
               <select
-                aria-label="Diet"
+                aria-label="Diet" disabled={!!saved}
                 value={diet}
                 onChange={(e) => setDiet(e.target.value)}
               >
@@ -561,11 +570,11 @@ function App() {
             </label>
             <label className="pick">
               <select
-                aria-label="Exclude allergen"
+                aria-label="Exclude allergen" disabled={!!saved}
                 value={avoid}
                 onChange={(e) => setAvoid(e.target.value)}
               >
-                <option value="">Allergens</option>
+                <option value="">{saved?saved.allergens.join(", ")||"No exclusions":"Allergens"}</option>
                 {opts?.allergens.map((a) => (
                   <option key={a} value={a}>
                     No {a.replaceAll("_", " ")}
@@ -643,7 +652,7 @@ function App() {
         <footer className="shell">
           <Info size={17} />
           <span>
-            Read-only preview · Dish prices in rupees · ETA uses a demo location
+            Dish prices in rupees · ETA uses your saved pin or a guest demo pin
             · Illustrations represent dish types and may differ from actual
             portions. Allergen labels come from the sample data. Kitchen
             cross-contact is unknown.
@@ -685,7 +694,7 @@ function App() {
           {message ? (
             <p role="status">{message}</p>
           ) : detail ? (
-            <Kitchen menu={detail} startId={selected} paused={paused} />
+            <Kitchen menu={detail} startId={selected} paused={paused} action={saved?(d)=><Add key={d.id} dish={d} shop={shop}/>:undefined} />
           ) : (
             <div className="about">
               <div {...tiltEvents}>
@@ -713,9 +722,9 @@ function App() {
                 </p>
               </div>
               <p>
-                This catalogue uses two real MCP tools. Changing city, diet,
-                allergen or budget creates a fresh temporary profile. AI chat
-                and ordering are still in development.
+                Guest browsing uses temporary profiles. Sign in to save multiple
+                exclusions, a delivery address and a basket limit. The price filter
+                applies per dish.
               </p>
               <a
                 className="cta"
