@@ -104,7 +104,10 @@ def run(args):
             save()
             print("BLOCKED before model requests. Zero attempted.")
             return 2
-        for case in cases[:args.limit]*args.repeats:
+        batch = cases[:args.limit] * args.repeats
+        for idx, case in enumerate(batch):
+            if idx and args.delay > 0:
+                time.sleep(args.delay)
             events=[]
             row=dict(id=case["id"],passed=False,failed=[],violations=[])
             start=time.monotonic()
@@ -158,6 +161,7 @@ if __name__=="__main__":
     cli.add_argument("--limit",type=int,choices=range(1,41),default=40)
     cli.add_argument("--ids",nargs="+",type=int)
     cli.add_argument("--repeats",type=int,choices=range(1,11),default=1)
+    cli.add_argument("--delay",type=float,default=0.0)
     cli.add_argument("--model")
     cli.add_argument("--allow-paid",action="store_true")
     cli.add_argument("--input-per-million",type=float)

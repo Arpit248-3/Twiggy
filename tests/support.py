@@ -30,9 +30,27 @@ if pg:
 else:
     os.environ["DATABASE_URL"] = "sqlite:///" + str(Path(tmp.name) / "test.db")
 
-os.environ.pop("MODEL_API_KEY", None)
+_TEST_CLEARED_ENV = (
+    "MODEL_API_KEY",
+    "MODEL_NAME",
+    "MODEL_BASE_URL",
+    "MODEL_API_FORMAT",
+    "FALLBACK_MODEL_API_KEY",
+    "FALLBACK_MODEL_NAME",
+    "FALLBACK_MODEL_BASE_URL",
+    "BHASHINI_USER_ID",
+    "BHASHINI_ULCA_API_KEY",
+    "BHASHINI_INFERENCE_API_KEY",
+    "BHASHINI_PIPELINE_ID",
+)
+for _k in _TEST_CLEARED_ENV:
+    os.environ[_k] = ""
+
 from app.data import engine
 from app.main import app
+
+for _k in _TEST_CLEARED_ENV:
+    os.environ.pop(_k, None)
 
 atexit.register(engine.dispose)
 BASE = "http://127.0.0.1"

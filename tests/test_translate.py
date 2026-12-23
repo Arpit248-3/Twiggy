@@ -275,3 +275,72 @@ class MultilingualTests(RealService):
             self.assertTrue(any(e["type"] == "error" for e in evs))
             self.assertEqual(c.get("/api/orders").json(), [])
             self.assertEqual(self.tool(c, "view_cart")["total"], 343)
+
+    def test_voice_endpoints_unconfigured_and_bhashini_asr_tts(self):
+        import base64
+
+        sample_b64 = base64.b64encode(b"RIFFtestwav").decode()
+        self.assertEqual(
+            self.client.post("/api/voice/transcribe", json={"audio_base64": sample_b64}).status_code, 403
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/voice/speak", headers={"Origin": BASE}, json={"text": "hello"}
+            ).status_code,
+            401,
+        )
+        c, _ = self.account()
+        self.assertEqual(
+            c.post("/api/voice/transcribe", json={"audio_base64": sample_b64, "source_lang": "hi"}).status_code,
+            503,
+        )
+        self.assertEqual(
+            c.post("/api/voice/speak", json={"text": "Order ready", "source_lang": "en"}).status_code,
+            503,
+        )
+
+        # Controlled Bhashini ULCA double covering asr + tts pipeline discovery & compute.
+        def handler(request):
+            url = str(request.url)
+            body = json.loads(request.content)
+            task_type = body["pipelineTasks"][0]["taskType"]
+            if url.endswith("getModelsPipeline"):
+                lang = body["pipelineTasks"][0]["config"]["language"]
+                return httpx.Response(
+                    200,
+                    json={
+                        "pipelineResponseConfig": [
+                            {"taskType": task_type, "config": [{"serviceId": "svc-" + task_type, "language": lang}]}
+                        ],
+                        "pipelineInferenceAPIEndPoint": {
+                            "callbackUrl": "https://dhruva.invalid/infer",
+                            "inferenceApiKey": {"name": "Authorization", "value": "inf-secret"},
+                        },
+                    },
+                )
+            if task_type == "asr":
+                return httpx.Response(
+                    200,
+                    json={"pipelineResponse": [{"taskType": "asr", "output": [{"source": "दो प्लेट पनीर"}]}]},
+                )
+            return httpx.Response(
+                200,
+                json={"pipelineResponse": [{"taskType": "tts", "audio": [{"audioContent": sample_b64}]}]},
+            )
+
+        real_client = httpx.AsyncClient
+
+        def make_client(**kw):
+            if "transport" in kw:
+                return real_client(**kw)
+            return real_client(transport=httpx.MockTransport(handler))
+
+        with patch.dict(
+            "os.environ", {"BHASHINI_USER_ID": "u-test", "BHASHINI_ULCA_API_KEY": "k-test"}
+        ), patch("app.translate.httpx.AsyncClient", side_effect=make_client):
+            asr = c.post("/api/voice/transcribe", json={"audio_base64": sample_b64, "source_lang": "hi"})
+            self.assertEqual(asr.status_code, 200)
+            self.assertEqual(asr.json()["text"], "दो प्लेट पनीर")
+            tts = c.post("/api/voice/speak", json={"text": "Total ₹343", "source_lang": "en"})
+            self.assertEqual(tts.status_code, 200)
+            self.assertEqual(tts.json()["audio_base64"], sample_b64)

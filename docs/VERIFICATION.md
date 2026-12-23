@@ -78,3 +78,36 @@ Commands actually executed and exit codes:
 - Secret scan -> `SECRET_HITS 0`.
 Unresolved / blocked items:
 - Live Bhashini (`BHASHINI_USER_ID`/`BHASHINI_ULCA_API_KEY` or `BHASHINI_INFERENCE_API_KEY`), live LLM (`MODEL_API_KEY`/`MODEL_NAME`), and public HTTPS deployment remain pending credentials and owner hosting setup.
+
+
+## P5D Voice, Failover, UX & Proxy Streaming Upgrade · 23 Dec 2026 · Windows, main
+
+Implemented/verified:
+- Deliverable 1 (`.env` & Restart-Safe Secrets): Added `python-dotenv==1.2.4` (`requirements.txt`, `.venv`), `load_dotenv(..., override=False)` at the top of `start.py` and `app/main.py`, deterministic Fernet `preview_cipher` derived from `PREVIEW_SECRET` (or SHA-256 fallback from `SESSION_SECRET`) in `app/auth.py`, `.env.example` template with all 16 env vars, and `.env` leakage protection in `tests/support.py`.
+- Deliverable 2 (Failover & Eval Pacing): Added `FALLBACK_MODEL_API_KEY`, `FALLBACK_MODEL_BASE_URL`, `FALLBACK_MODEL_NAME` failover on HTTP 429, 503, timeout, or connect error after one short backoff retry (`_llm_step`, `_call_provider`, `_to_chat_messages`) in `app/genie.py`, updated general `SYSTEM` prompt rules (empty-cart ambiguity, strict vs inclusive budgets, empty-result honesty, restaurant mismatch clarification, no invented nutrition/calorie claims), and added `--delay` CLI flag in `scripts/evaluate.py`.
+- Deliverable 3 (Proxy-Safe Streaming & `/mcp` Routing): Added `{"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}` to `/api/events` (`app/tracking.py`) and `/api/chat` (`app/genie.py`), fixed `app/main.py` `private` middleware to use `setdefault("Cache-Control", "no-store")` so streaming `no-cache` is preserved, added SSE `retry: 500`, and verified exact non-redirecting `POST /mcp` routing before static/root mounts.
+- Deliverable 4 (Genie UX & Unlock): Added theme-aware Hero **"Ask Genie"** prompt bar + mic control (`web/src/Hero.tsx`, `web/src/main.tsx`, `web/src/Shop.tsx`, `web/src/style.css`, `web/src/themes.css`) with `Explore menus` kept secondary, added pre-cart **Interpreted Constraints Bar** (City, Diet, Allergens, Budget, Deadline, Language) with inline target editor even when `cart.lines.length === 0` (`web/src/Checkout.tsx`, `web/src/shop.css`), and allowed `edit_cart(action="unlock")` in chat (`app/genie.py`).
+- Deliverable 5 (Bidirectional Voice Agent P5D + Bhashini Voice Fallback): Created `web/src/useVoiceGenie.ts` (Web Speech API STT mapped to `en-IN`, `hi-IN`, `kn-IN`, `ta-IN`, `te-IN`, `bn-IN`, `mr-IN`, `gu-IN`, `ml-IN`, `pa-IN`, plus `speechSynthesis` TTS readback of reply/total/ETA/approval question with Mute/Stop toggle, editable transcript safety highlight with zero auto-ordering, and graceful unsupported/denied mic fallback), wired into Hero and Genie (`web/src/Hero.tsx`, `web/src/Checkout.tsx`), and added Bhashini ULCA `asr` / `tts` endpoints `POST /api/voice/transcribe` and `POST /api/voice/speak` (`app/translate.py`) returning `503` when unconfigured.
+
+Changed files:
+- `.env.example`, `requirements.txt`, `start.py`, `app/auth.py`, `app/genie.py`, `app/main.py`, `app/tracking.py`, `app/translate.py`, `scripts/evaluate.py`
+- `tests/support.py`, `tests/test_genie.py`, `tests/test_restart.py`, `tests/test_safety.py`, `tests/test_translate.py`
+- `web/src/useVoiceGenie.ts` (new), `web/src/Hero.tsx`, `web/src/Shop.tsx`, `web/src/Checkout.tsx`, `web/src/main.tsx`, `web/src/shop.css`, `web/src/style.css`, `web/src/themes.css`, `web/e2e/shop.spec.ts`
+- `HANDOFF.md`, `docs/VERIFICATION.md`, `docs/AI-USAGE.md`
+
+Commands executed on final code & exact results:
+- `cd web && npm.cmd run build` -> exit `0` (`✓ 2130 modules transformed`, `dist/assets/index-WIVz9O0B.js` 419.53 kB, `dist/assets/index-soVykXXQ.css` 73.89 kB, built in `4.50s`).
+- `.\.venv\Scripts\python.exe start.py test` (SQLite) -> exit `0` (`38/38` tests passed in `43.023s`, including `.env` override + restart guest token persistence, LLM 429 failover + `unlock`, exact `/mcp` non-307 + streaming headers, and `/api/voice/*` 503 fallback & ULCA `asr`/`tts` doubles).
+- `.\.venv\Scripts\python.exe scripts\evaluate_deadlines.py` -> exit `0` (`Synthetic clock only {'OFFER_SWAP': 10, 'NO_SINGLE_SWAP': 9, 'KEEP_CART': 40} failures []` — `59/59`).
+- `$env:PG_BIN="C:\Program Files\PostgreSQL\17\bin"; .\.venv\Scripts\python.exe scripts\test_postgres.py` (PostgreSQL 17) -> exit `0` (`38/38` tests passed in `45.640s`).
+- `.\.venv\Scripts\python.exe audit.py --require-eight http://127.0.0.1:8772` (isolated temp SQLite server) -> exit `0` (`21` PASS lines, all 8 typed tools).
+- `cd web && npx.cmd playwright test --workers=1 --reporter=line` (`TWIGGY_URL=http://127.0.0.1:8772`, `CHROME_BIN=...\chromium_headless_shell-1259\chrome-headless-shell.exe`) -> exit `0` (`32/32` passed in `2.2m` across `laptop` 1366×900 and `phone` 390×844, including SSE `Last-Event-ID` reconnect deduplication, voice unsupported/denied/transcript-edit checks, and Hero Ask Genie + pre-cart constraint chips).
+- Secret scan -> `0` secret hits, `.env` absent from workspace/git.
+
+Real failures caught & resolved while verifying:
+1. `tests/test_restart.py`: bare `load_dotenv(override=False)` inside `app/main.py` walked up from `app/main.py` rather than current working directory; updated `start.py` and `app/main.py` to use `find_dotenv(usecwd=True) or <root>/.env`.
+2. `app/main.py`: `private` HTTP middleware unconditionally overwrote `Cache-Control` to `no-store`, masking `Cache-Control: no-cache` on `/api/events` and `/api/chat`; updated to `response.headers.setdefault("Cache-Control", "no-store")`.
+3. `web/e2e/shop.spec.ts`: Playwright `page.route` `request.headerValue("last-event-id")` does not reflect browser-managed `Last-Event-ID` headers added at the network layer; switched test assertion to CDP `Network.requestWillBeSentExtraInfo` on the resumed wire connection while aborting stream #2 cleanly.
+
+Unresolved / blocked items:
+- Live model evaluation (`MODEL_API_KEY`, `FALLBACK_MODEL_API_KEY`) and live Bhashini API calls (`BHASHINI_*`) remain pending owner credentials; public HTTPS deployment pending owner hosting setup.

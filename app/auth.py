@@ -1,4 +1,5 @@
 """Owner resolution and same-origin browser sessions. MCP always requires a bearer."""
+import base64
 import hashlib
 import os
 import secrets
@@ -174,8 +175,23 @@ def save(request: Request, p: Delivery):
             version=carts.c.version+1,updated=int(time.time())))
     return {"profile":p,"email":user.email}
 
-# Process-local, expiring read-only guest filters. No evaluator or cart is allocated.
-preview_cipher=Fernet(Fernet.generate_key())
+# Expiring read-only guest filters. Uses PREVIEW_SECRET (or SESSION_SECRET SHA-256 fallback)
+# so guest tokens survive restarts whenever a secret env var is configured.
+def _preview_key() -> bytes:
+    secret = os.getenv("PREVIEW_SECRET", "").strip()
+    if secret:
+        try:
+            Fernet(secret.encode())
+            return secret.encode()
+        except Exception:
+            return base64.urlsafe_b64encode(hashlib.sha256(f"preview/v1/{secret}".encode()).digest())
+    session_secret = os.getenv("SESSION_SECRET", "").strip()
+    if session_secret:
+        return base64.urlsafe_b64encode(hashlib.sha256(f"preview/v1/{session_secret}".encode()).digest())
+    return Fernet.generate_key()
+
+
+preview_cipher = Fernet(_preview_key())
 
 
 @router.post("/api/guest")

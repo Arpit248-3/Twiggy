@@ -30,11 +30,12 @@ async def stream(request:Request):
     user=await run_in_threadpool(auth.owner,request)
     credential=auth.authorization(request)
     try:
-        last=int(request.headers.get("last-event-id","0"))
+        last=int(request.headers.get("last-event-id") or "0")
     except ValueError:
         raise HTTPException(400,"Invalid event cursor.")
     async def feed():
         nonlocal last
+        yield "retry: 500\n\n"
         while not await request.is_disconnected():
             principal=await run_in_threadpool(auth.resolve,credential)
             if not principal or principal.id!=user.id:
@@ -44,7 +45,15 @@ async def stream(request:Request):
                 yield f"id: {last}\ndata: {json.dumps(item)}\n\n"
             yield ": connected\n\n"
             await asyncio.sleep(5)
-    return StreamingResponse(feed(),media_type="text/event-stream",headers={"X-Accel-Buffering":"no"})
+    return StreamingResponse(
+        feed(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 class Preference(BaseModel):

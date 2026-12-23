@@ -2,6 +2,11 @@
 
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
+
+from dotenv import find_dotenv, load_dotenv
+
+load_dotenv(find_dotenv(usecwd=True) or (Path(__file__).resolve().parents[1] / ".env"), override=False)
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -101,7 +106,7 @@ async def bad_input(request, exc):
 async def private(request, call_next):
     response = await call_next(request)
     if request.url.path.startswith(("/api/", "/mcp")):
-        response.headers["Cache-Control"] = "no-store"
+        response.headers.setdefault("Cache-Control", "no-store")
     return response
 
 

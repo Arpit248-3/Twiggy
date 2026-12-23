@@ -123,3 +123,74 @@ class Consent(RealService):
         evs3=[json.loads(l) for l in r3.text.splitlines()]
         self.assertTrue(any(e["type"]=="order" for e in evs3))
         self.assertEqual(len(c.get("/api/orders").json()),1)
+
+    def test_llm_429_failover_and_unlock_tool(self):
+        # Controlled HTTP double clearly isolated to app.genie HTTP transport.
+        c,_=self.account(budget=500)
+        self.tool(c,"add_to_cart",dish_id="D0001")
+        locked=self.tool(c,"edit_cart",action="lock",dish_id="D0001")
+        self.assertTrue(locked["lines"][0]["locked"])
+
+        primary_calls={"count":0}
+        fallback_calls={"count":0,"saw_tools":False,"saw_context":False}
+
+        def handler(request):
+            url=str(request.url)
+            body=json.loads(request.content)
+            if url.startswith("https://primary.invalid"):
+                primary_calls["count"]+=1
+                if primary_calls["count"]<=2:
+                    return httpx.Response(429,json={"error":"rate limited"},request=request)
+                raise AssertionError("Primary should fail over after 1 retry")
+            if url.startswith("https://fallback.invalid/v1/chat/completions"):
+                fallback_calls["count"]+=1
+                tool_names={t["function"]["name"] for t in body.get("tools",[])}
+                fallback_calls["saw_tools"]={"view_cart","edit_cart","search_restaurants","preview_order"}.issubset(tool_names)
+                fallback_calls["saw_context"]=any("Bengaluru" in str(m.get("content","")) for m in body.get("messages",[]))
+                msgs=body["messages"]
+                if msgs[-1]["role"]!="tool":
+                    return httpx.Response(200,json={
+                        "choices":[{"message":{"role":"assistant","content":None,"tool_calls":[
+                            {"id":"fb_1","type":"function","function":{"name":"edit_cart",
+                                "arguments":json.dumps({"action":"unlock","dish_id":"D0001"})}}
+                        ]}}],
+                        "usage":{"prompt_tokens":15,"completion_tokens":6},
+                    })
+                tool_out=json.loads(msgs[-1]["content"])
+                self.assertEqual(tool_out["code"],"OK")
+                self.assertFalse(tool_out["lines"][0]["locked"])
+                return httpx.Response(200,json={
+                    "choices":[{"message":{"role":"assistant","content":"Unlocked Mysore Masala Dosa in your cart."}}],
+                    "usage":{"prompt_tokens":22,"completion_tokens":9},
+                })
+            raise AssertionError("Unexpected URL: "+url)
+
+        real_client=httpx.AsyncClient
+        def make_client(**kw):
+            if "transport" in kw:
+                return real_client(**kw)
+            return real_client(transport=httpx.MockTransport(handler))
+
+        env={
+            "MODEL_API_KEY":"primary-key",
+            "MODEL_NAME":"primary-model",
+            "MODEL_BASE_URL":"https://primary.invalid/v1",
+            "FALLBACK_MODEL_API_KEY":"fallback-key",
+            "FALLBACK_MODEL_NAME":"fallback-model",
+            "FALLBACK_MODEL_BASE_URL":"https://fallback.invalid/v1",
+            "LLM_RETRY_BACKOFF_S":"0.01",
+        }
+        with patch.dict("os.environ",env), patch("app.genie.httpx.AsyncClient",side_effect=make_client):
+            self.assertTrue(c.get("/api/genie").json()["fallback_configured"])
+            res=c.post("/api/chat",json={"request_id":str(uuid.uuid4()),"text":"unlock dosa"})
+        self.assertEqual(res.status_code,200)
+        self.assertEqual(res.headers.get("cache-control"),"no-cache")
+        self.assertEqual(res.headers.get("x-accel-buffering"),"no")
+        events=[json.loads(line) for line in res.text.splitlines()]
+        self.assertEqual(events[-1]["type"],"done")
+        self.assertEqual(primary_calls["count"],2)
+        self.assertEqual(fallback_calls["count"],2)
+        self.assertTrue(fallback_calls["saw_tools"])
+        self.assertTrue(fallback_calls["saw_context"])
+        self.assertIn("Unlocked", "".join(e["delta"] for e in events if e["type"]=="text"))
+        self.assertFalse(self.tool(c,"view_cart")["lines"][0]["locked"])

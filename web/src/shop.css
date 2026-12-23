@@ -36,3 +36,14 @@
 .shop .timeline li:last-child {font-weight:bold;color:var(--hot,var(--gold))}
 .shop .miniBasket {position:sticky;top:80px;background:var(--panel,#211a27);padding:10px 0}
 .shop summary {cursor:pointer;font-weight:bold}
+.shop .constraintsBar {margin:10px 0 14px;padding:12px;background:var(--quiet,var(--surface));border:1px solid var(--line);border-radius:16px}
+.shop .constraintsHead {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.shop .constraintsHead small {margin:0}
+.shop .chipEditBtn {min-height:30px;padding:4px 10px;font-size:12px;border-radius:999px}
+.shop .constraintsChips {display:flex;flex-wrap:wrap;gap:6px}
+.shop .chipBtn {min-height:32px;padding:5px 10px;border-radius:999px;font-size:12.5px;font-weight:600;background:var(--panel,#211a27)}
+.shop .constraintsEdit {margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.shop .voiceTools {margin:8px 0 4px}
+.shop .micBtn.listening {border-color:var(--brand);box-shadow:0 0 0 2px color-mix(in srgb,var(--brand) 30%,transparent)}
+.shop .recBadge {color:var(--brand);font-weight:700}
+.shop .voiceReview {padding:10px 12px;background:var(--quiet,var(--surface));border-left:3px solid var(--gold,var(--brand));border-radius:10px;font-size:13.5px}

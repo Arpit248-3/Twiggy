@@ -96,3 +96,37 @@ class Safety(RealService):
                 viewed=await ev.call_tool("view_cart",{})
                 self.assertEqual(viewed.structuredContent["total"],343)
         self.client.portal.call(probe)
+
+    def test_mcp_exact_no_redirect_and_stream_headers(self):
+        unauth = self.client.post("/mcp", json={}, follow_redirects=False)
+        self.assertEqual(unauth.status_code, 401)
+        self.assertNotIn(unauth.status_code, (307, 308))
+        eval_token = "Bearer " + self.client.post("/api/eval/token", json=PROFILE).json()["token"]
+        init_req = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "qa", "version": "1.0"},
+            },
+        }
+        res = self.client.post(
+            "/mcp",
+            headers={
+                "Authorization": eval_token,
+                "Accept": "application/json, text/event-stream",
+            },
+            json=init_req,
+            follow_redirects=False,
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertNotIn(res.status_code, (307, 308))
+
+        c, _ = self.account()
+        sse = self.client.stream("GET", "/api/events", cookies=c.cookies)
+        with sse as stream_resp:
+            self.assertEqual(stream_resp.status_code, 200)
+            self.assertEqual(stream_resp.headers.get("cache-control"), "no-cache")
+            self.assertEqual(stream_resp.headers.get("x-accel-buffering"), "no")

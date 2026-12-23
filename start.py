@@ -7,6 +7,13 @@ import sys
 import venv
 from pathlib import Path
 
+try:
+    from dotenv import find_dotenv, load_dotenv
+
+    load_dotenv(find_dotenv(usecwd=True) or (Path(__file__).resolve().parent / ".env"), override=False)
+except ImportError:
+    pass
+
 ROOT = Path(__file__).resolve().parent
 
 

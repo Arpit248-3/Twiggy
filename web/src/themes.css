@@ -1575,3 +1575,19 @@ html[data-theme="dosa"] {
     rotate: 4deg;
   }
 }
+html[data-theme] .heroActions .cta.secondary {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  transform: none;
+}
+html[data-theme] .heroActions .cta.secondary:hover {
+  border-color: var(--brand);
+  background: var(--quiet);
+  translate: 0 -2px;
+  box-shadow: none;
+}
+html[data-theme] .heroSubmit {
+  font-family: var(--fontTitle), DM, sans-serif;
+}

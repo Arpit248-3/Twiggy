@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import {
   ArrowDownRight,
   ChevronDown,
   MapPin,
+  Mic,
+  MicOff,
   Mouse,
   Pause,
   Play,
+  Sparkles,
 } from "lucide-react";
 import { ThemeControl, angleURL, styles, type Theme } from "./themes";
+import { useVoiceGenie } from "./useVoiceGenie";
 export const art = (asset: string) => "/assets/feast/" + asset + ".webp";
 const limit = (n: number) => Math.max(0, Math.min(1, n));
 
@@ -133,12 +137,26 @@ export function Hero({
   theme,
   paused,
   about,
+  onAskGenie,
 }: {
   theme: Theme;
   paused: boolean;
   about: () => void;
+  onAskGenie: (prompt: string) => void;
 }) {
   const identity = styles[theme];
+  const [heroDraft, setHeroDraft] = useState("");
+  const heroVoice = useVoiceGenie({
+    lang: "auto",
+    onTranscript: (text) => setHeroDraft(text),
+  });
+  function submitHero(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (heroVoice.listening) heroVoice.stopListening();
+    const prompt = heroDraft.trim();
+    heroVoice.clearVoiceState();
+    onAskGenie(prompt);
+  }
   const scene = useRef<HTMLElement>(null);
   const poster = useRef<HTMLImageElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -301,8 +319,46 @@ export function Hero({
               </svg>
             </h1>
             <p>{identity.tag}</p>
+            <form className="heroAsk" onSubmit={submitHero}>
+              <div className="heroAskBar">
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={heroDraft}
+                  onChange={(e) => {
+                    setHeroDraft(e.target.value);
+                    heroVoice.syncTranscriptCheck(e.target.value);
+                  }}
+                  placeholder="Ask Genie for meals, budget, diet or deadline…"
+                  aria-label="Hero Ask Genie prompt"
+                />
+                <button
+                  type="button"
+                  className={heroVoice.listening ? "heroMic listening" : "heroMic"}
+                  aria-label={heroVoice.listening ? "Stop voice prompt" : "Voice prompt"}
+                  aria-pressed={heroVoice.listening}
+                  onClick={heroVoice.listening ? heroVoice.stopListening : heroVoice.startListening}
+                  title={heroVoice.listening ? "Stop recording" : "Speak to Genie"}
+                >
+                  {heroVoice.listening ? <MicOff size={18} /> : <Mic size={18} />}
+                </button>
+                <button type="submit" className="heroSubmit">
+                  <Sparkles size={17} /> Ask Genie
+                </button>
+              </div>
+              {heroVoice.listening && (
+                <small className="heroAskNote" role="status">
+                  Listening… speak your meal request
+                </small>
+              )}
+              {!heroVoice.listening && (heroVoice.safetyWarning || heroVoice.voiceNote) && (
+                <small className="heroAskNote" role="status">
+                  {heroVoice.safetyWarning || heroVoice.voiceNote}
+                </small>
+              )}
+            </form>
             <div className="heroActions">
-              <a href="#explore" className="cta">
+              <a href="#explore" className="cta secondary">
                 Explore menus <ArrowDownRight size={21} strokeWidth={2.5} />
               </a>
               <button className="how" onClick={about}>

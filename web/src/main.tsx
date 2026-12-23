@@ -535,6 +535,7 @@ function App() {
           key={theme}
           paused={paused}
           about={() => openMenu()}
+          onAskGenie={(prompt) => shop.askGenie(prompt)}
         />
         <section id="explore" className="shell">
           {opts&&<ShopBar shop={shop} opts={opts}/>}

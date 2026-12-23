@@ -1,6 +1,8 @@
 import {Guardian} from "./Guardian";
 import {useState,useEffect,useRef} from "react";
-import {api,tool,type Shop,type Cart} from "./Shop";
+import {Mic,MicOff,Volume2,VolumeX} from "lucide-react";
+import {api,tool,type Shop,type Cart,type Options} from "./Shop";
+import {useVoiceGenie} from "./useVoiceGenie";
 
 type Review={id:string,kind:"second"|"quote"|"swap",expires:number,cart:Cart};
 type Chat={role:string,content:string};
@@ -9,6 +11,13 @@ type Status={configured:boolean,review:Review|null,history:Chat[],translation?:T
 type Order={order_id:string,status:string,created:number,cart:Cart,can_cancel:boolean,events:{id:number,status:string,at:number}[]};
 type Memory={enabled:boolean,cart?:Cart,previous?:number,fingerprint?:string};
 const clock=(at:number)=>new Date(at*1000).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+const dateInput=(n:number)=>new Date((n+19800)*1000).toISOString().slice(0,16);
+const parseDeadline=(value:FormDataEntryValue|null)=>{
+  if(typeof value!=="string"||!value)return null;
+  const iso=value.length===16?value+":00+05:30":value+"+05:30";
+  const ms=Date.parse(iso);
+  return Number.isFinite(ms)?Math.round(ms/1000):null;
+};
 const statusName=(s:string)=>s.replaceAll("_"," ").toLowerCase();
 
 function Receipt({cart}:{cart:Cart}){
@@ -73,7 +82,7 @@ export function Usual({shop}:{shop:Shop}){
   </section>
 }
 
-export function Checkout({shop,chat=false}:{shop:Shop,chat?:boolean}){
+export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:boolean}){
   const [enabled,setEnabled]=useState<boolean>();
   const [translation,setTranslation]=useState<TranslationInfo>();
   const [lang,setLang]=useState("auto");
@@ -83,8 +92,15 @@ export function Checkout({shop,chat=false}:{shop:Shop,chat?:boolean}){
   const [draft,setDraft]=useState("");
   const [notice,setNotice]=useState("");
   const [now,setNow]=useState(Date.now()/1000);
+  const [editingConstraints,setEditingConstraints]=useState(false);
   const controller=useRef<AbortController|null>(null);
+  const langSelectRef=useRef<HTMLSelectElement|null>(null);
   const cart=shop.cart;
+  const voice=useVoiceGenie({
+    lang,
+    bhashiniConfigured:Boolean(translation?.configured),
+    onTranscript:(text)=>setDraft(text),
+  });
   useEffect(()=>{
     let live=true;
     api<Status>("genie").then(x=>{
@@ -97,13 +113,15 @@ export function Checkout({shop,chat=false}:{shop:Shop,chat?:boolean}){
     const timer=setInterval(()=>setNow(Date.now()/1000),1000);
     return ()=>clearInterval(timer)
   },[review]);
-  function send(action:string){
-    const text=action==="message"?draft.trim():"";
+  function send(action:string,overrideText?:string){
+    const text=action==="message"?(overrideText??draft).trim():"";
+    if(voice.listening)voice.stopListening();
     void shop.run(async()=>{
       const abort=new AbortController();controller.current=abort;
-      setTrace([]);setNotice("");setReview(null);
+      setTrace([]);setNotice("");setReview(null);voice.clearVoiceState();
       if(text){setMessages(m=>[...m,{role:"user",content:text}]);setDraft("")}
       let finished=false,ordered=false,reply="";
+      let latestReview:Review|null=null;
       try{
         const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
           body:JSON.stringify({request_id:crypto.randomUUID(),action,text,review_id:review?.id||"",lang}),signal:abort.signal});
@@ -123,7 +141,7 @@ export function Checkout({shop,chat=false}:{shop:Shop,chat?:boolean}){
               case "start":setTrace(t=>[...t,event.name+" …"]);break;
               case "finish":setTrace(t=>[...t.slice(0,-1),event.name+" · "+event.code+" · "+event.ms+" ms"]);break;
               case "swap":setNotice("Replace "+event.original+" with "+event.replacement.name+" · ₹"+event.replacement.price+" each?");break;
-              case "review":setReview(event);setNow(Date.now()/1000);break;
+              case "review":latestReview=event;setReview(event);setNow(Date.now()/1000);break;
               case "order":ordered=true;break;
               case "cart":shop.setCart(event.cart);break;
               case "translated":if(event.direction==="in")setTrace(t=>[...t,`Bhashini ${event.source_lang}→en: ${event.text}`]);break;
@@ -133,7 +151,18 @@ export function Checkout({shop,chat=false}:{shop:Shop,chat?:boolean}){
             }
           }
         }
-        if(!finished)throw Error("Stream interrupted. Review the saved basket before retrying.")
+        if(!finished)throw Error("Stream interrupted. Review the saved basket before retrying.");
+        if(latestReview){
+          const rc=latestReview.cart;
+          const q=latestReview.kind==="second"
+            ?"Above 2000 rupees, second confirmation required. Approve or decline on screen."
+            :latestReview.kind==="swap"
+              ?"Review proposed swap on screen and approve or decline."
+              :"Approve or decline this simulated order on screen.";
+          voice.speak(`${reply?reply+" ":""}Total ₹${rc.total}, about ${rc.eta_min} minutes. ${q}`);
+        }else if(reply){
+          voice.speak(reply);
+        }
       }finally{
         controller.current=null;
         await shop.refresh();
@@ -141,25 +170,124 @@ export function Checkout({shop,chat=false}:{shop:Shop,chat?:boolean}){
       }
     })
   }
+  useEffect(()=>{
+    if(!chat||!shop.pendingPrompt||enabled===undefined)return;
+    const prompt=shop.pendingPrompt;
+    shop.clearPrompt();
+    if(!prompt.text)return;
+    setDraft(prompt.text);
+    if(enabled)send("message",prompt.text);
+  },[chat,shop.pendingPrompt,enabled]);
   const expired=review&&(now>=review.expires||cart?.version!==review.cart.version||cart?.total!==review.cart.total||
     cart?.code!=="OK"||(!!cart?.limits.deadline&&now+cart.eta_min*60>Number(cart.limits.deadline)));
+  const activeCity=cart?.city||shop.account?.profile.city||"";
+  const activeDiet=String(cart?.limits?.diet||shop.account?.profile.diet||"");
+  const profileAllergens=shop.account?.profile.allergens||[];
+  const extraAllergens=Array.isArray(cart?.limits?.allergens)?cart.limits.allergens.map(String):[];
+  const activeAllergens=Array.from(new Set([...profileAllergens,...extraAllergens])).sort();
+  const activeBudget=cart?.budget??shop.account?.profile.budget??500;
+  const activeDeadline=cart?.limits?.deadline?Number(cart.limits.deadline):0;
+  const activeMaxEta=cart?.limits?.max_eta_min?Number(cart.limits.max_eta_min):0;
+  const activeLangLabel=lang==="auto"?"Auto":translation?.languages?.[lang]||lang;
   return <section>
     {chat&&<>
       {cart&&<div className="miniBasket"><button onClick={()=>shop.open("Cart")}>Cart · ₹{cart.total}</button>
         <small>{cart.lines.map(l=>l.quantity+" × "+l.name).join(", ")||"Empty basket"}</small></div>}
+      {shop.account&&<section className="constraintsBar" aria-label="Interpreted constraints">
+        <div className="constraintsHead">
+          <small>Interpreted constraints</small>
+          <button type="button" className="chipEditBtn" onClick={()=>setEditingConstraints(x=>!x)}>
+            {editingConstraints?"Done":"Edit targets"}
+          </button>
+        </div>
+        <div className="constraintsChips">
+          <button type="button" className="chipBtn" data-chip="city" onClick={()=>shop.open("Profile")}>City · {activeCity}</button>
+          <button type="button" className="chipBtn" data-chip="diet" onClick={()=>setEditingConstraints(x=>!x)}>Diet · {activeDiet}</button>
+          <button type="button" className="chipBtn" data-chip="allergens" onClick={()=>setEditingConstraints(x=>!x)}>
+            Allergens · {activeAllergens.length?activeAllergens.join(", "):"none"}
+          </button>
+          <button type="button" className="chipBtn" data-chip="budget" onClick={()=>setEditingConstraints(x=>!x)}>Budget · ₹{activeBudget}</button>
+          <button type="button" className="chipBtn" data-chip="deadline" onClick={()=>setEditingConstraints(x=>!x)}>
+            Deadline · {activeDeadline?clock(activeDeadline).slice(0,5)+" IST":activeMaxEta?activeMaxEta+" min":"Any time"}
+          </button>
+          <button type="button" className="chipBtn" data-chip="language" onClick={()=>langSelectRef.current?.focus()}>
+            Language · {activeLangLabel}
+          </button>
+        </div>
+        {editingConstraints&&cart&&<form className="constraintsEdit" key={`${cart.version}-${editingConstraints}`} onSubmit={e=>{
+          e.preventDefault();
+          const fd=new FormData(e.currentTarget);
+          const cap=fd.get("cap"),eta=fd.get("eta"),dt=fd.get("diet");
+          const pickedAllergens=fd.getAll("extra_allergen").map(String);
+          shop.edit({action:"limits",limits:{...cart.limits,
+            budget:cap?Number(cap):null,
+            max_eta_min:eta?Number(eta):null,
+            deadline:parseDeadline(fd.get("deadline")),
+            diet:typeof dt==="string"&&dt?dt:null,
+            allergens:pickedAllergens}});
+          setEditingConstraints(false);
+        }}>
+          <div className="pair">
+            <label>Session budget ₹<input type="number" min={0} name="cap" defaultValue={String(cart.limits.budget??"")}/></label>
+            <label>Target minutes<input type="number" min={0} name="eta" defaultValue={String(cart.limits.max_eta_min??"")}/></label>
+          </div>
+          <div className="pair">
+            <label>Deliver by · IST<input name="deadline" type="datetime-local" defaultValue={activeDeadline?dateInput(activeDeadline):""}/></label>
+            <label>Stricter diet<select name="diet" defaultValue={String(cart.limits.diet??"")}>
+              <option value="">Profile ({shop.account.profile.diet})</option>
+              {(opts?.diets||["veg","jain","eggetarian","nonveg"]).map(d=><option key={d} value={d}>{d}</option>)}
+            </select></label>
+          </div>
+          {opts?.allergens&&opts.allergens.length>0&&<fieldset>
+            <legend>Additional session allergens</legend>
+            {opts.allergens.map(a=>{
+              const fromProfile=profileAllergens.includes(a);
+              return <label key={a}>
+                <input type="checkbox" name="extra_allergen" value={a} disabled={fromProfile}
+                  defaultChecked={fromProfile||extraAllergens.includes(a)}/>{a.replaceAll("_"," ")}
+              </label>;
+            })}
+          </fieldset>}
+          <div className="pair">
+            <button className="solid" disabled={shop.busy}>Save constraints</button>
+            <button type="button" disabled={shop.busy} onClick={()=>{
+              shop.edit({action:"limits",limits:{budget:null,max_eta_min:null,deadline:null,diet:null,allergens:[]}});
+              setEditingConstraints(false);
+            }}>Clear targets</button>
+            <button type="button" onClick={()=>shop.open("Profile")}>City / Profile</button>
+          </div>
+        </form>}
+      </section>}
       <div aria-live="polite">{messages.map((m,i)=><p key={i}><b>{m.role==="user"?"You":"Genie"} · </b>{m.content}</p>)}</div>
-      {enabled===false&&<p role="status">Genie is offline. You can still browse, edit your cart and review an order.</p>}
-      {enabled&&<form onSubmit={e=>{e.preventDefault();send("message")}}>
-        <label>Language<select value={lang} onChange={e=>setLang(e.target.value)}>
+      {enabled===false&&<p role="status">Genie is offline. You can still draft requests, browse, edit your cart and review an order.</p>}
+      <form onSubmit={e=>{e.preventDefault();if(enabled)send("message")}}>
+        <label>Language<select ref={langSelectRef} value={lang} onChange={e=>setLang(e.target.value)}>
           <option value="auto">Auto (English / Hinglish / Indic script)</option>
           {Object.entries(translation?.languages||{en:"English",hi:"हिन्दी (Hindi)"}).map(([code,label])=>
             <option key={code} value={code}>{label}</option>)}
         </select></label>
-        <label>Ask Genie<input value={draft} onChange={e=>setDraft(e.target.value)} maxLength={1000} required placeholder="What would you like to eat?"/></label>
+        <div className="pair voiceTools">
+          <button type="button" className={voice.listening?"micBtn listening":"micBtn"}
+            aria-label={voice.listening?"Stop voice input":"Start voice input"}
+            aria-pressed={voice.listening}
+            onClick={voice.listening?voice.stopListening:voice.startListening}>
+            {voice.listening?<MicOff size={16}/>:<Mic size={16}/>}{voice.listening?"Stop listening":"Voice input"}
+          </button>
+          <button type="button" aria-pressed={voice.muted} onClick={()=>voice.setMuted(!voice.muted)}>
+            {voice.muted?<VolumeX size={16}/>:<Volume2 size={16}/>}{voice.muted?"Unmute voice":"Mute voice"}
+          </button>
+          {voice.speaking&&<button type="button" onClick={voice.stopSpeaking}>Stop speaking</button>}
+          {voice.listening&&<small className="recBadge" role="status">Recording…</small>}
+        </div>
+        <label>Ask Genie<input value={draft} onChange={e=>{setDraft(e.target.value);voice.syncTranscriptCheck(e.target.value)}} maxLength={1000} placeholder="What would you like to eat?"/></label>
+        {voice.safetyWarning&&<p role="status" className="voiceReview">{voice.safetyWarning}</p>}
+        {voice.voiceNote&&<small role="status">{voice.voiceNote}</small>}
         <small>{translation?.configured?"Bhashini Indic translation active. ":""}Keep addresses and payment details out of chat.</small>
-        <button className="solid" disabled={shop.busy||!draft.trim()}>Send</button>
-        {controller.current&&<button type="button" onClick={()=>controller.current?.abort()}>Stop</button>}
-      </form>}
+        <div className="pair">
+          <button className="solid" disabled={enabled!==true||shop.busy||!draft.trim()}>Send</button>
+          {controller.current&&<button type="button" onClick={()=>controller.current?.abort()}>Stop</button>}
+        </div>
+      </form>
     </>}
     {!!cart?.lines.length&&<Guardian shop={shop} onAccepted={()=>send("review")}/>}
     {trace.length>0&&<details open><summary>Tool activity</summary>{trace.map((x,i)=><small key={i}>{x}</small>)}</details>}

@@ -4,8 +4,9 @@ import { ShoppingBag, UserRound, X, Lock, Unlock } from "lucide-react";
 import type { Dish, Menu } from "./main";
 import "./shop.css";
 
-type Options = {cities:string[],diets:string[],allergens:string[]};
+export type Options = {cities:string[],diets:string[],allergens:string[]};
 export type Profile = {city:string,diet:string,allergens:string[],budget:number,address:string,lat:number,lng:number};
+export type PromptRequest = {id:number,text:string};
 type Account = {email:string,profile:Profile};
 type Line = Dish & {quantity:number,locked:boolean};
 export type Cart = {version:number, code:string,message:string,lines:Line[],total:number,
@@ -23,6 +24,8 @@ export function useShop(){
   const [account,setAccount]=useState<Account|null>();
   const [cart,setCart]=useState<Cart>();
   const [panel,setPanel]=useState("");
+  const [pendingPrompt,setPendingPrompt]=useState<PromptRequest|null>(null);
+  const promptSeq=useRef(0);
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
   const active=useRef(false);
@@ -60,6 +63,14 @@ export function useShop(){
     setError("");setPanel(name);
     if(account && name==="Cart")void run(sync)
   }
+  function askGenie(text:string){
+    setError("");
+    setPendingPrompt({id:++promptSeq.current,text:text.trim()});
+    setPanel(account?"Genie":"Sign in");
+  }
+  function clearPrompt(){
+    setPendingPrompt(null);
+  }
   function edit(args:Record<string,unknown>,add=false){
     void run(async()=>{
       const result=await tool<Cart>(add?"add_to_cart":"edit_cart",{...args,expected_version:cart?.version});
@@ -68,7 +79,7 @@ export function useShop(){
       await refresh();
     });
   }
-  return {account,setAccount,cart,setCart,panel,setPanel,error,busy,run,refresh,open,edit,sync};
+  return {account,setAccount,cart,setCart,panel,setPanel,pendingPrompt,askGenie,clearPrompt,error,busy,run,refresh,open,edit,sync};
 }
 export type Shop = ReturnType<typeof useShop>;
 
@@ -98,7 +109,7 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
       if(p)await api("profile",profile);
       else if(panel==="Sign in")await api("login",login);
       else await api("signup",{...login,profile});
-      await sync();setPanel("");
+      await sync();setPanel(shop.pendingPrompt?"Genie":"");
     })
   }
   return <form onSubmit={submit}>
@@ -116,6 +127,7 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
       <fieldset><legend>Exclude allergens</legend>{opts.allergens.map(x=><label key={x}>
         <input type="checkbox" name="exclude" value={x} defaultChecked={p?.allergens.includes(x)}/>{x.replaceAll("_"," ")}</label>)}</fieldset>
     </>}
+    {p?null:shop.pendingPrompt&&<p role="status">Sign in or create an account to send your prompt to Genie.</p>}
     <div className="pair"><button className="solid" disabled={busy}>{p?"Save profile":panel}</button>
     {p?<button type="button" onClick={()=>run(async()=>{await api("logout",{});location.reload()})}>Sign out</button>:
       <button type="button" onClick={()=>shop.open(panel==="Sign in"?"Create account":"Sign in")}>
@@ -176,7 +188,7 @@ export function ShopBar({shop,opts}:{shop:Shop,opts:Options}){
       <div className="pair drawerHead"><h2>{panel}</h2><button aria-label="Close panel" onClick={()=>setPanel("")}><X size={18}/></button></div>
       {shop.error&&<p role="alert">{shop.error}</p>}
       {shop.busy&&<small role="status">Updating…</small>}
-      {panel==="Orders"?<><Usual shop={shop}/><Live shop={shop} history/></>:panel==="Genie"?<Checkout chat shop={shop}/>:panel==="Cart"?<Basket shop={shop}/>:<AccountForm shop={shop} opts={opts}/>}
+      {panel==="Orders"?<><Usual shop={shop}/><Live shop={shop} history/></>:panel==="Genie"?<Checkout chat shop={shop} opts={opts}/>:panel==="Cart"?<Basket shop={shop}/>:<AccountForm shop={shop} opts={opts}/>}
     </dialog>}
   </div>
 }

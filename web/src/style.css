@@ -378,10 +378,94 @@ h1 em span {
   font-size: clamp(17px, 1.43vw, 22px);
   line-height: 1.54;
   max-width: 22em;
-  margin: clamp(30px, 3.2vw, 52px) 0 30px;
+  margin: clamp(22px, 2.5vw, 40px) 0 18px;
+}
+.heroAsk {
+  max-width: min(100%, 490px);
+  margin: 0 0 16px;
+}
+.heroAskBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 999px;
+  background: var(--panel, #211a27);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 30px var(--cardShadow, #00000033);
+  max-width: 100%;
+}
+.heroAskBar:focus-within {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.heroAskBar input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14.5px;
+  padding: 8px 12px;
+  outline: none;
+}
+.heroAskBar input::placeholder {
+  color: var(--muted);
+}
+.heroMic {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--quiet, var(--surface));
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.heroMic.listening {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+.heroSubmit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 999px;
+  padding: 11px 18px;
+  background: var(--brand, #ff733d);
+  color: var(--accentInk, #241018);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.heroAskNote {
+  display: block;
+  margin-top: 8px;
+  color: var(--gold, var(--brand));
+  font-size: 13px;
 }
 .heroActions {
-  gap: 26px;
+  gap: 20px;
+}
+.heroActions .cta.secondary {
+  background: var(--panel, transparent);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  padding: 12px 20px;
+  font-size: 14.5px;
+}
+.heroActions .cta.secondary:hover {
+  border-color: var(--brand);
+  box-shadow: none;
+  transform: translateY(-2px);
 }
 .cta {
   gap: 25px;
@@ -1338,7 +1422,27 @@ dialog::backdrop {
     font-size: 16px;
     max-width: 320px;
     line-height: 1.45;
-    margin: 22px auto 19px;
+    margin: 14px auto 14px;
+  }
+  .heroAsk {
+    margin: 0 auto 14px;
+    width: min(100%, 400px);
+  }
+  .heroAskBar {
+    padding: 5px;
+    gap: 4px;
+  }
+  .heroAskBar input {
+    font-size: 13.5px;
+    padding: 7px 9px;
+  }
+  .heroMic {
+    width: 36px;
+    height: 36px;
+  }
+  .heroSubmit {
+    padding: 9px 13px;
+    font-size: 13.5px;
   }
   .eyebrow {
     font-size: 10px;
