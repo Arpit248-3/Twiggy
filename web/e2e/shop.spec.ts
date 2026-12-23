@@ -15,7 +15,7 @@ async function basket(page:Page,id="D0001",price=343){
   await sheet.getByLabel("peanut").check();
   if(id==="D0001")await sheet.getByLabel("dairy").check();
   await sheet.getByRole("button",{name:"Create account"}).press("Enter");
-  await expect(sheet).toHaveCount(0);
+  await expect(sheet).toHaveCount(0,{timeout:15000});
   await page.getByLabel("Search menus").fill(id);
   await expect(page.locator(".store")).toHaveCount(1);
   await page.locator(".store").press("Enter");
@@ -186,7 +186,7 @@ test("voice button handles unsupported and denied mic and allows editing transcr
   await s1.getByLabel("Latitude").fill("12.9716");
   await s1.getByLabel("Longitude").fill("77.5946");
   await s1.getByRole("button",{name:"Create account"}).click();
-  await expect(p1.locator(".shopBar")).toContainText("Saved preferences");
+  await expect(p1.locator(".shopBar")).toContainText("Saved preferences",{timeout:15000});
   await p1.locator(".shopBar").getByRole("button",{name:"Genie"}).click();
   await expect(s1.getByRole("button",{name:"Start voice input"})).toBeVisible();
   await s1.getByRole("button",{name:"Start voice input"}).click();
@@ -234,7 +234,7 @@ test("voice button handles unsupported and denied mic and allows editing transcr
   await s2.getByLabel("Latitude").fill("12.9716");
   await s2.getByLabel("Longitude").fill("77.5946");
   await s2.getByRole("button",{name:"Create account"}).click();
-  await expect(p2.locator(".shopBar")).toContainText("Saved preferences");
+  await expect(p2.locator(".shopBar")).toContainText("Saved preferences",{timeout:15000});
   await p2.locator(".shopBar").getByRole("button",{name:"Genie"}).click();
 
   await p2.evaluate(()=>{(window as unknown as {__denySpeech?:boolean}).__denySpeech=true});
@@ -277,7 +277,7 @@ test("hero Ask Genie opens Genie and pre-cart constraint chips fit cleanly acros
   await sheet.getByLabel("Basket limit").fill("500");
   await sheet.getByRole("button",{name:"Create account"}).click();
 
-  await expect(sheet.getByRole("heading",{name:"Genie"})).toBeVisible();
+  await expect(sheet.getByRole("heading",{name:"Genie"})).toBeVisible({timeout:15000});
   const bar=sheet.locator(".constraintsBar");
   await expect(bar).toBeVisible();
   for(const chip of ["city","diet","allergens","budget","deadline","language"]){

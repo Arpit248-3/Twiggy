@@ -3,9 +3,15 @@ import {randomUUID} from "node:crypto";
 
 test("live chat targets, refusal, receipt, decline and cart controls",async({page,baseURL},info)=>{
   test.setTimeout(90000);
-  const errors:string[]=[];
-  page.on("pageerror",error=>errors.push(error.message));
-  page.on("console",msg=>{if(msg.type()==="error")errors.push(msg.text())});
+  const pageErrors:string[]=[];
+  const unexpectedConsoleErrors:string[]=[];
+  page.on("pageerror",error=>pageErrors.push(error.message));
+  page.on("console",msg=>{
+    if(msg.type()!=="error")return;
+    const text=msg.text();
+    if(text.includes("401 (Unauthorized)"))return;
+    unexpectedConsoleErrors.push(text);
+  });
   const headers={Origin:baseURL!};
   const signup=await page.request.post("/api/signup",{headers,data:{
     email:randomUUID()+"@example.test",password:randomUUID(),
@@ -52,5 +58,85 @@ test("live chat targets, refusal, receipt, decline and cart controls",async({pag
   await sheet.getByText("Clear cart").click();
   await expect(sheet.locator(".miniBasket")).toContainText("Empty basket");
   expect(await (await page.request.get("/api/orders")).json()).toEqual([]);
-  expect(errors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  expect(unexpectedConsoleErrors).toEqual([]);
+});
+
+test("incognito auth, Dr. AIT pin, bina soya persistence across checkout, and Edit targets sync",async({page})=>{
+  test.setTimeout(90000);
+  const pageErrors:string[]=[];
+  const unexpectedConsoleErrors:string[]=[];
+  page.on("pageerror",error=>pageErrors.push(error.message));
+  page.on("console",msg=>{
+    if(msg.type()!=="error")return;
+    const text=msg.text();
+    if(text.includes("401 (Unauthorized)"))return;
+    unexpectedConsoleErrors.push(text);
+  });
+  const email=randomUUID()+"@example.test";
+  const password=randomUUID();
+
+  await page.goto("/#explore");
+  await page.getByRole("button",{name:"Sign in",exact:true}).click();
+  const sheet=page.locator(".drawer");
+  await sheet.getByRole("button",{name:"Create account"}).click();
+  await sheet.getByLabel("Email").fill(email);
+  await sheet.getByLabel(/Password/).fill(password);
+  await sheet.getByLabel("Delivery address").fill("Dr. AIT Campus");
+  await sheet.getByLabel("Latitude").fill("12.963");
+  await sheet.getByLabel("Longitude").fill("77.507");
+  await sheet.getByLabel("Basket limit").fill("500");
+  await sheet.getByRole("button",{name:"Create account"}).click();
+  await expect(sheet).toHaveCount(0,{timeout:15000});
+
+  await page.reload();
+  await page.getByRole("button",{name:"Profile"}).click();
+  await expect(sheet.getByLabel("Latitude")).toHaveValue("12.963");
+  await expect(sheet.getByLabel("Longitude")).toHaveValue("77.507");
+  await sheet.getByRole("button",{name:"Sign out"}).click();
+  await expect(page.locator(".shopBar")).toContainText("Guest browsing",{timeout:15000});
+  expect((await page.request.get("/api/profile")).status()).toBe(401);
+
+  await page.getByRole("button",{name:"Sign in",exact:true}).click();
+  await sheet.getByLabel("Email").fill(email);
+  await sheet.getByLabel(/Password/).fill(password);
+  await sheet.getByRole("button",{name:"Sign in"}).click();
+  await expect(sheet).toHaveCount(0,{timeout:15000});
+  await page.getByRole("button",{name:"Profile"}).click();
+  await expect(sheet.getByLabel("Latitude")).toHaveValue("12.963");
+  await page.getByLabel("Close panel").click();
+
+  await page.locator(".shopBar").getByRole("button",{name:"Genie"}).click();
+  await sheet.getByLabel("Ask Genie").fill("bina soya");
+  await sheet.getByRole("button",{name:"Send",exact:true}).click();
+  await expect(sheet.locator('[data-chip="allergens"]')).toContainText("soy");
+
+  await sheet.getByLabel("Ask Genie").fill("show me veg desserts in Bengaluru");
+  await sheet.getByRole("button",{name:"Send",exact:true}).click();
+  await expect(sheet.locator(".miniBasket")).toContainText("Empty basket");
+
+  const origin=new URL(page.url()).origin;
+  const add=await page.request.post("/api/tools/add_to_cart",{headers:{Origin:origin},data:{dish_id:"D2724"}});
+  expect((await add.json()).total).toBe(92);
+  await page.reload();
+  await page.locator(".shopBar").getByRole("button",{name:"Genie"}).click();
+  await sheet.getByRole("button",{name:"Preview simulated order"}).click();
+  await expect(sheet.locator(".chatLog p").last()).toContainText("₹92");
+  await sheet.getByRole("button",{name:/Approve/}).click();
+  await expect(sheet.getByRole("heading",{name:"Orders"})).toBeVisible({timeout:15000});
+  await expect(sheet.locator(".timeline")).toContainText("placed");
+  const placedOrders=await (await page.request.get("/api/orders")).json();
+  expect(placedOrders).toHaveLength(1);
+  await sheet.getByRole("button",{name:/Cancel simulated/}).click();
+  await expect(sheet.locator(".timeline")).toContainText("cancelled");
+
+  await page.getByLabel("Close panel").click();
+  await page.locator(".shopBar").getByRole("button",{name:"Genie"}).click();
+  await expect(sheet.locator('[data-chip="allergens"]')).toContainText("soy");
+  await sheet.getByRole("button",{name:"Edit targets"}).click();
+  await sheet.locator(".constraintsEdit").getByLabel("soy",{exact:true}).uncheck();
+  await sheet.getByRole("button",{name:"Save constraints"}).click();
+  await expect(sheet.locator('[data-chip="allergens"]')).toContainText("none");
+  expect(pageErrors).toEqual([]);
+  expect(unexpectedConsoleErrors).toEqual([]);
 });

@@ -154,3 +154,86 @@ class ProductionAudit(RealService):
         for status in (429,500,502,503,504,401):
             error=httpx.HTTPStatusError("status",request=httpx.Request("GET","https://test.invalid"),response=httpx.Response(status))
             self.assertEqual(_is_retryable_llm_error(error),status!=401)
+
+    def test_https_cookie_attributes_and_host_enforcement(self):
+        from fastapi import Request
+        from fastapi.testclient import TestClient
+        from app.auth import is_https
+        from app.main import app
+
+        bad_host = TestClient(app, base_url="https://evil.invalid")
+        self.assertEqual(bad_host.get("/health").status_code, 400)
+        https_client = TestClient(app, base_url="https://127.0.0.1")
+        res = https_client.post(
+            "/api/signup",
+            headers={"Origin": "https://127.0.0.1"},
+            json={
+                "email": f"{uuid.uuid4()}@example.test",
+                "password": "StrongPassword123",
+                "profile": {"city": "Bengaluru", "diet": "veg", "allergens": [], "budget": 500, "address": "Dr AIT", "lat": 12.963, "lng": 77.507},
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        cookie_hdr = res.headers.get("set-cookie", "").lower()
+        self.assertIn("httponly", cookie_hdr)
+        self.assertIn("samesite=strict", cookie_hdr)
+        self.assertIn("secure", cookie_hdr)
+        with patch.dict("os.environ", {"PUBLIC_HOSTS": "twiggy-19eq.onrender.com"}):
+            req = Request({"type": "http", "scheme": "http", "headers": [(b"host", b"twiggy-19eq.onrender.com"), (b"x-forwarded-proto", b"https")]})
+            self.assertTrue(is_https(req))
+
+    def test_browse_block_meal_staging_search_cap_and_total_outage(self):
+        def make_transport(mode):
+            calls = {"n": 0}
+            def handler(request):
+                calls["n"] += 1
+                if mode == "outage":
+                    return httpx.Response(503, json={"error": "down"}, request=request)
+                if mode == "browse_try_add":
+                    events = [{"type": "response.completed", "response": {"output": [{"type": "function_call", "call_id": "a1", "name": "add_to_cart", "arguments": json.dumps({"dish_id": "D0001"})}], "usage": {"input_tokens": 10, "output_tokens": 5}}}]
+                elif mode == "loop_search":
+                    events = [{"type": "response.completed", "response": {"output": [{"type": "function_call", "call_id": f"s{calls['n']}", "name": "search_restaurants", "arguments": json.dumps({"cuisine": "Desserts"})}], "usage": {"input_tokens": 10, "output_tokens": 5}}}]
+                else:
+                    body = json.loads(request.content)
+                    candidates = json.loads(body["input"][1]["content"])["eligible_candidates"]
+                    pick = candidates[0]["id"]
+                    events = [{"type": "response.completed", "response": {"output": [{"type": "function_call", "call_id": "m1", "name": "add_to_cart", "arguments": json.dumps({"dish_id": pick, "quantity": 1})}], "usage": {"input_tokens": 12, "output_tokens": 6}}}]
+                raw = "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
+                return httpx.Response(200, content=raw.encode(), headers={"content-type": "text/event-stream"})
+            real_client = httpx.AsyncClient
+            return lambda **kw: real_client(**kw) if "transport" in kw else real_client(transport=httpx.MockTransport(handler))
+
+        env = {"MODEL_API_KEY": "k1", "MODEL_NAME": "m1", "FALLBACK_MODEL_API_KEY": "k2", "FALLBACK_MODEL_NAME": "m2", "LLM_RETRY_BACKOFF_S": "0.01"}
+        with patch.dict("os.environ", env):
+            with patch("app.genie.httpx.AsyncClient", side_effect=make_transport("browse_try_add")):
+                evs = self.ask("show me veg desserts in Bengaluru")
+            self.assertEqual(self.tool(self.a, "view_cart")["total"], 0)
+            self.assertIn("No items changed", "".join(e.get("delta", "") for e in evs if e["type"] == "text"))
+
+            with patch("app.genie.httpx.AsyncClient", side_effect=make_transport("loop_search")):
+                evs_loop = self.ask("show me veg desserts in Bengaluru")
+            self.assertLessEqual(sum(e["type"] == "start" and e["name"] == "search_restaurants" for e in evs_loop), 2)
+
+            with patch("app.genie.httpx.AsyncClient", side_effect=make_transport("meal_stage")):
+                evs_stage = self.ask("Bengaluru mein ek veg meal bhej do under 400")
+            self.assertEqual(self.tool(self.a, "view_cart")["budget"], 399)
+            self.assertTrue(any(e["type"] == "review" and e["kind"] == "quote" for e in evs_stage))
+            self.assertTrue(any(e["type"] == "text" and "₹" in e["delta"] for e in evs_stage))
+            self.assertEqual(self.a.get("/api/orders").json(), [])
+            self.tool(self.a, "edit_cart", action="clear")
+
+            with patch("app.genie.httpx.AsyncClient", side_effect=make_transport("outage")):
+                evs_err = self.ask("show me breakfast")
+            self.assertTrue(any(e["type"] == "error" for e in evs_err))
+
+    def test_dr_ait_pin_eta_and_six_cities(self):
+        c1, _ = self.account(lat=12.9716, lng=77.5946)
+        c2, _ = self.account(lat=12.963, lng=77.507)
+        b1 = {d["id"]: d["eta_min"] for m in c1.post("/api/browse", json={}).json()["restaurants"] for d in m["dishes"]}
+        b2 = {d["id"]: d["eta_min"] for m in c2.post("/api/browse", json={}).json()["restaurants"] for d in m["dishes"]}
+        self.assertTrue(any(b1[k] != b2[k] for k in b1 if k in b2))
+        for city in ("Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"):
+            tok = "Bearer " + self.client.post("/api/guest", json={"city": city, "diet": "veg", "allergens": []}).json()["token"]
+            res = self.client.post("/api/browse", headers={"Authorization": tok}, json={}).json()
+            self.assertGreater(res["matches"], 0, city)
+            self.assertTrue(all(m["city"] == city for m in res["restaurants"]))
