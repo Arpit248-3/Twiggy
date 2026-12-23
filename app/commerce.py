@@ -6,8 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy import select, delete
 
 from .auth import owner_id
-from .catalogue import Dish, restrictions, location, travel
-from .data import dishes, restaurants, as_profile, Diet
+from .catalogue import Dish, restrictions, location, travel, unverified_custom_terms
+from .data import dishes, normalize_custom_term, partition_allergens, restaurants, as_profile, Diet
 from .migrations import invalidate_reviews, carts, lines, users, transaction
 
 
@@ -16,6 +16,7 @@ class Limits(BaseModel):
     budget: StrictInt | None = Field(None,ge=0)
     diet: Diet | None = None
     allergens: list[str] = Field(default_factory=list,max_length=24)
+    custom_allergens: list[str] = Field(default_factory=list,max_length=24)
     max_eta_min: StrictInt | None = Field(None,ge=0)
     spice_min: StrictInt = Field(0,ge=0,le=5)
     spice_max: StrictInt = Field(5,ge=0,le=5)
@@ -24,10 +25,13 @@ class Limits(BaseModel):
 
     def profile(self,p):
         diets = ("nonveg","eggetarian","veg","jain")
+        folded_self, custom_self = partition_allergens(self.custom_allergens)
+        folded_prof, custom_prof = partition_allergens(getattr(p, "custom_allergens", []) or [])
         return p.model_copy(update={
             "diet":max(p.diet,self.diet or p.diet,key=diets.index),
             "budget":min(p.budget,self.budget) if self.budget is not None else p.budget,
-            "allergens":sorted(set(p.allergens+self.allergens)),
+            "allergens":sorted(set(p.allergens+self.allergens+folded_self+folded_prof)),
+            "custom_allergens":sorted(set(custom_prof+custom_self)),
         })
 
 
@@ -51,6 +55,8 @@ class Cart(BaseModel):
     city: str
     diet: Diet | None = None
     allergens: list[str] = []
+    custom_allergens: list[str] = []
+    unverified_custom_allergens: list[str] = []
     limits: Limits
     restrictions: list[str] = []
     over_by: int = 0
@@ -58,6 +64,7 @@ class Cart(BaseModel):
 
 CODES = {"Outside selected city":"OUTSIDE_CITY","Closed":"CLOSED","Diet conflict":"DIET_CONFLICT",
          "Missing allergen data":"UNKNOWN_ALLERGENS","Excluded allergen":"ALLERGEN_CONFLICT",
+         "Excluded custom allergen":"ALLERGEN_CONFLICT",
          "Above profile budget":"BUDGET_EXCEEDED","Spice outside requested range":"SPICE_CONFLICT"}
 Action = Literal["set","remove","clear","swap","lock","unlock","limits"]
 
@@ -86,7 +93,13 @@ class Basket:
         p, lim = self.profile, limits or self.limits
         active = lim.profile(p)
         cap = active.budget
-        cart = Cart(version=self.version,budget=cap,city=p.city,limits=lim,diet=active.diet,allergens=active.allergens)
+        custom_list = list(getattr(active, "custom_allergens", []) or [])
+        unverified = unverified_custom_terms(custom_list)
+        cart = Cart(
+            version=self.version,budget=cap,city=p.city,limits=lim,diet=active.diet,
+            allergens=active.allergens,custom_allergens=custom_list,
+            unverified_custom_allergens=unverified,
+        )
         if not items:
             return cart
         rows = self.conn.execute(select(dishes).where(dishes.c.id.in_(items))
@@ -149,10 +162,20 @@ class Basket:
             from .data import choices
             if not set(limits.allergens).issubset(choices()["allergens"]):
                 return deny(before,"UNKNOWN_ALLERGENS","Check the exclusions.")
-            lim = limits
+            cleaned_custom = []
+            for raw in limits.custom_allergens:
+                term = normalize_custom_term(raw)
+                if not term or len(term) > 40:
+                    return deny(before,"UNKNOWN_ALLERGENS","Check custom exclusions (1-40 alphabetic chars).")
+                cleaned_custom.append(term)
+            folded_core, unlisted = partition_allergens(cleaned_custom)
+            lim = limits.model_copy(update={
+                "allergens": sorted(set(limits.allergens) | set(folded_core)),
+                "custom_allergens": unlisted,
+            })
         elif action=="clear":
             candidate = {}
-            lim = Limits(allergens=self.limits.allergens,diet=self.limits.diet)
+            lim = Limits(allergens=self.limits.allergens,custom_allergens=self.limits.custom_allergens,diet=self.limits.diet)
         elif action=="remove":
             del candidate[dish_id]
         elif action=="swap":

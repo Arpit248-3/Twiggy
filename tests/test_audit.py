@@ -455,3 +455,89 @@ class ProductionAudit(RealService):
         self.assertEqual(usual["cart"]["code"], "ALLERGEN_CONFLICT")
         self.assertEqual(c_us.post("/api/usual", json={"fingerprint": usual["fingerprint"]}).status_code, 409)
         self.assertEqual(len(c_us.get("/api/orders").json()), 1)
+
+    def test_custom_allergens_stale_deadline_and_kuchh_tikha(self):
+        # 1. Exact unseen Hinglish check: "kuchh tikha khana 100 rupees k under ho paega kya"
+        c_hi, _ = self.account(budget=500, allergens=[])
+        r_hi = c_hi.post(
+            "/api/chat",
+            json={"request_id": str(uuid.uuid4()), "text": "kuchh tikha khana 100 rupees k under ho paega kya"},
+        )
+        self.assertEqual(r_hi.status_code, 200)
+        evs_hi = [json.loads(line) for line in r_hi.text.splitlines()]
+        c_evt = next(e for e in evs_hi if e["type"] == "constraints")
+        self.assertEqual(c_evt["budget"], 99)
+        self.assertEqual(c_evt["spice_min"], 4)
+        self.assertEqual(self.tool(c_hi, "view_cart")["budget"], 99)
+        self.assertEqual(self.tool(c_hi, "view_cart")["limits"]["spice_min"], 4)
+
+        # 2. Custom allergens: synonym folding (cashew -> tree_nut), Jain enforcement (onion),
+        # deterministic dish-name block (mushroom), and unverified_custom_allergens warning.
+        c_cust, cred = self.account(budget=1000, allergens=[])
+        prof = c_cust.get("/api/profile").json()["profile"]
+        updated_prof = {**prof, "custom_allergens": ["cashew", "mushroom", "onion"]}
+        self.assertEqual(c_cust.post("/api/profile", json=updated_prof).status_code, 200)
+        stored = c_cust.get("/api/profile").json()["profile"]
+        self.assertEqual(stored["allergens"], ["tree_nut"])
+        self.assertEqual(stored["custom_allergens"], ["mushroom", "onion"])
+
+        # Find a non-Jain dish and a tree_nut dish in Bengaluru to verify deterministic blocking.
+        with engine.connect() as conn:
+            non_jain_dish = conn.execute(
+                select(dishes.c.id, dishes.c.restaurant_id)
+                .join(restaurants, restaurants.c.id == dishes.c.restaurant_id)
+                .where(
+                    restaurants.c.city == "Bengaluru",
+                    restaurants.c.is_open.is_(True),
+                    dishes.c.veg_type == "veg",
+                    dishes.c.jain_friendly.is_(False),
+                )
+            ).mappings().first()
+            eligible_jain = conn.execute(
+                select(dishes.c.id, dishes.c.restaurant_id)
+                .join(restaurants, restaurants.c.id == dishes.c.restaurant_id)
+                .where(
+                    restaurants.c.city == "Bengaluru",
+                    restaurants.c.is_open.is_(True),
+                    dishes.c.veg_type == "veg",
+                    dishes.c.jain_friendly.is_(True),
+                )
+            ).mappings().first()
+        self.assertIsNotNone(non_jain_dish)
+        self.assertIsNotNone(eligible_jain)
+        self.assertEqual(self.tool(c_cust, "add_to_cart", dish_id=non_jain_dish["id"])["code"], "ALLERGEN_CONFLICT")
+
+        # Temporarily check a mushroom dish name block and unverified preview warning.
+        c_mush, _ = self.account(budget=1000, allergens=[])
+        r_chat = c_mush.post("/api/chat", json={"request_id": str(uuid.uuid4()), "text": "I'm allergic to sesame"})
+        evs_mush = [json.loads(line) for line in r_chat.text.splitlines()]
+        self.assertIn("sesame", self.tool(c_mush, "view_cart")["unverified_custom_allergens"])
+        self.assertTrue(any(e["type"] == "notice" and "unverified" in e["message"].lower() for e in evs_mush))
+        with engine.connect() as conn:
+            orig_name = conn.scalar(select(dishes.c.name).where(dishes.c.id == "D0001"))
+        with transaction() as db:
+            db.execute(dishes.update().where(dishes.c.id == "D0001").values(name="Sesame Masala Dosa"))
+        try:
+            self.assertEqual(self.tool(c_mush, "add_to_cart", dish_id="D0001")["code"], "ALLERGEN_CONFLICT")
+        finally:
+            with transaction() as db:
+                db.execute(dishes.update().where(dishes.c.id == "D0001").values(name=orig_name))
+
+        # Previewing an eligible dish with unlisted custom exclusion includes honesty notice; clear via chat works.
+        self.assertEqual(self.tool(c_mush, "add_to_cart", dish_id="D0001")["code"], "OK")
+        prev = self.tool(c_mush, "preview_order")
+        self.assertIn("sesame", prev["unverified_custom_allergens"] if "unverified_custom_allergens" in prev else prev["cart"]["unverified_custom_allergens"])
+        self.assertIn("cross-contact", prev["message"].lower())
+        c_mush.post("/api/chat", json={"request_id": str(uuid.uuid4()), "text": "remove sesame allergy"})
+        self.assertEqual(self.tool(c_mush, "view_cart")["custom_allergens"], [])
+
+        # 3. Stale past deadline auto-clears gracefully on new Genie turn without deadlocking menus.
+        c_dl, _ = self.account(budget=500, allergens=[])
+        past_dl = int(time.time()) - 3600
+        self.tool(c_dl, "edit_cart", action="limits", limits={"deadline": past_dl})
+        self.assertEqual(c_dl.post("/api/browse", json={}).json()["matches"], 0)
+        r_dl = c_dl.post("/api/chat", json={"request_id": str(uuid.uuid4()), "text": "veg meal"})
+        evs_dl = [json.loads(line) for line in r_dl.text.splitlines()]
+        self.assertTrue(any(e["type"] == "notice" and "expired deadline" in e["message"].lower() for e in evs_dl))
+        self.assertIsNone(self.tool(c_dl, "view_cart")["limits"]["deadline"])
+        self.assertGreater(c_dl.post("/api/browse", json={}).json()["matches"], 0)

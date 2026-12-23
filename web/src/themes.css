@@ -1591,3 +1591,407 @@ html[data-theme] .heroActions .cta.secondary:hover {
 html[data-theme] .heroSubmit {
   font-family: var(--fontTitle), DM, sans-serif;
 }
+
+/* =====================================================================
+   Part 1-3 Design Differentiation, Animated Assets & Custom Listboxes
+   ===================================================================== */
+:root {
+  --shell: #17101f;
+  --panel: #211a27;
+  --quiet: #2b2135;
+  --soft: #31243f;
+  --accentInk: #170e1a;
+  --radiusUi: 18px;
+  --radiusPill: 999px;
+  --surfaceShadow: 0 22px 58px #08041080, inset 0 1px 0 #ffbd6018;
+  --borderEffect: 1px solid color-mix(in srgb, var(--brand) 22%, var(--line));
+  --bubbleUserBg: linear-gradient(135deg, #ff733d29, #ffbd6019);
+  --bubbleBotBg: #282032;
+  --bubbleRadius: 16px;
+}
+html[data-theme="candy"] {
+  --radiusUi: 26px;
+  --radiusPill: 999px;
+  --surfaceShadow: 0 18px 42px #bf22581d, inset 0 1px 0 #ffffffde;
+  --borderEffect: 1.5px solid #e78aaa66;
+  --bubbleUserBg: linear-gradient(135deg, #c2225920, #fa92bd2c);
+  --bubbleBotBg: #fff9f6;
+  --bubbleRadius: 22px;
+}
+html[data-theme="garden"] {
+  --radiusUi: 22px 8px;
+  --radiusPill: 999px;
+  --surfaceShadow: 0 22px 46px #001b1766, inset 0 1px 0 #c5ee8122;
+  --borderEffect: 1px solid #c5ee813d;
+  --bubbleUserBg: linear-gradient(135deg, #1b4c38, #143d2d);
+  --bubbleBotBg: #0e3329;
+  --bubbleRadius: 18px 4px;
+}
+html[data-theme="wok"] {
+  --radiusUi: 6px;
+  --radiusPill: 6px;
+  --surfaceShadow: 0 0 0 1px #59dcff3d, 0 20px 54px #030a4088;
+  --borderEffect: 1px solid #59dcff66;
+  --bubbleUserBg: linear-gradient(135deg, #2043c8, #192c94);
+  --bubbleBotBg: #14267a;
+  --bubbleRadius: 6px;
+}
+html[data-theme="dosa"] {
+  --radiusUi: 8px;
+  --radiusPill: 4px;
+  --surfaceShadow: 0 16px 36px #832d161b, inset 0 0 0 1px #a9341920;
+  --borderEffect: 1px solid #ad622e66;
+  --bubbleUserBg: linear-gradient(135deg, #ffda9048, #ffe5ac88);
+  --bubbleBotBg: #fffaf0;
+  --bubbleRadius: 8px;
+}
+
+/* Custom Accessible Listbox (ThemedSelect) */
+.tSelectWrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.city .tSelectWrap,
+.filters .pick .tSelectWrap {
+  height: 100%;
+}
+.tSelectBtn {
+  width: 100%;
+  height: 100%;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: inherit;
+  text-align: left;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.city .tSelectBtn {
+  padding: 0 13px;
+}
+.filters .pick .tSelectBtn {
+  padding: 0 14px;
+}
+.tSelectBtn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.city .tSelectBtn svg,
+.filters .pick .tSelectBtn svg {
+  position: static;
+  left: auto;
+  right: auto;
+  pointer-events: auto;
+}
+.tSelectIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--brand);
+  flex: none;
+}
+.tSelectText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tSelectCaret {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.2s ease;
+}
+.tSelectWrap[data-open="true"] .tSelectCaret {
+  transform: rotate(180deg);
+  color: var(--brand);
+}
+.tSelectMenu {
+  position: absolute;
+  z-index: 95;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: min(280px, 52dvh);
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  border: var(--borderEffect);
+  border-radius: var(--radiusUi);
+  box-shadow: var(--surfaceShadow);
+  overscroll-behavior: contain;
+}
+.tSelectMenu.right {
+  left: auto;
+  right: 0;
+}
+.tSelectOpt {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: calc(var(--radiusUi) * 0.62);
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  border: 1px solid transparent;
+  transition: background 0.14s, border-color 0.14s;
+}
+.tSelectOpt.active,
+.tSelectOpt:hover {
+  background: var(--quiet);
+  border-color: var(--line);
+}
+.tSelectOpt.selected {
+  color: var(--hot, var(--brand));
+  background: color-mix(in srgb, var(--brand) 12%, var(--quiet));
+}
+.tSelectOpt.disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.tSelectOptIcon {
+  display: inline-flex;
+  color: var(--brand);
+  flex: none;
+}
+.tSelectOptBody {
+  flex: 1;
+  min-width: 0;
+}
+.tSelectOptLabel {
+  display: block;
+}
+.tSelectOptDesc {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.tSelectCheck {
+  color: var(--brand);
+  flex: none;
+}
+@media (max-width: 580px) {
+  .city .tSelectBtn {
+    padding: 0 9px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .filters .pick .tSelectBtn {
+    padding: 0 10px;
+    font-size: 12.5px;
+    gap: 5px;
+  }
+}
+
+/* Pick containers without double chevrons */
+.city,
+.filters .pick {
+  display: block;
+}
+
+/* Upgraded 4 Executive KPI Cards */
+.metric {
+  border-radius: var(--radiusUi);
+  border: var(--borderEffect);
+  box-shadow: var(--surfaceShadow);
+}
+.metricSub {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 500;
+  margin-top: 2px;
+}
+.metricTop > span:not(.icon):not(.switch) {
+  min-width: 0;
+}
+.metricAccentBar {
+  display: block;
+  height: 3px;
+  width: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone) 18%, transparent);
+  overflow: hidden;
+  margin-top: 2px;
+}
+.metricAccentFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--tone), var(--brand));
+  transition: width 0.35s ease;
+}
+html[data-theme="candy"] .metric {
+  background: linear-gradient(145deg, #ffffffea, var(--quiet));
+}
+html[data-theme="garden"] .metric {
+  background: linear-gradient(145deg, var(--soft), var(--shell));
+}
+html[data-theme="wok"] .metric {
+  background: linear-gradient(145deg, #213ea9, #101d6a);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tone) 32%, transparent), 0 16px 36px #030a407a;
+}
+html[data-theme="dosa"] .metric {
+  background: linear-gradient(145deg, #fffdf5, var(--quiet));
+}
+
+/* Animated Scooter + Voice Equalizer + Theme Non-Food Assets */
+.liveScooter {
+  display: inline-flex;
+  width: 116px;
+  height: 68px;
+  color: var(--gold);
+  flex: none;
+}
+.liveScooter.compact {
+  width: 58px;
+  height: 36px;
+}
+.liveScooter svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.scooterBody {
+  animation: scooterBob 0.72s ease-in-out infinite;
+}
+.scooterWheel {
+  animation: wheelSpin 1.1s linear infinite;
+}
+.scooterRoad {
+  animation: roadScroll 0.85s linear infinite;
+}
+.scooterExhaust circle {
+  animation: exhaustPuff 1.35s ease-out infinite;
+}
+.scooterExhaust circle:nth-child(2) {
+  animation-delay: 0.28s;
+}
+.scooterExhaust circle:nth-child(3) {
+  animation-delay: 0.56s;
+}
+.scooterBeam {
+  animation: beamPulse 1.8s ease-in-out infinite;
+}
+.heroScooterAnim {
+  animation: scooterBob 0.78s ease-in-out infinite;
+}
+.heroScooterExhaust {
+  animation: exhaustPuff 1.25s ease-out infinite;
+}
+.heroScooterBeam {
+  animation: beamPulse 1.6s ease-in-out infinite;
+}
+@keyframes scooterBob {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-1.8px); }
+}
+@keyframes wheelSpin {
+  to { transform: rotate(360deg); }
+}
+@keyframes roadScroll {
+  from { transform: translateX(6px); opacity: 0.9; }
+  to { transform: translateX(-14px); opacity: 0.45; }
+}
+@keyframes exhaustPuff {
+  0% { transform: translate(0, 0) scale(0.75); opacity: 0.55; }
+  100% { transform: translate(-12px, -6px) scale(1.45); opacity: 0; }
+}
+@keyframes beamPulse {
+  0%, 100% { opacity: 0.75; }
+  50% { opacity: 0.35; }
+}
+
+.voiceEq {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 15px;
+}
+.voiceEq i {
+  display: block;
+  width: 2.5px;
+  height: 5px;
+  border-radius: 99px;
+  background: currentColor;
+}
+.voiceEq.active i {
+  animation: eqBar 0.55s ease-in-out infinite alternate;
+}
+.voiceEq.active i:nth-child(2) { animation-delay: 0.14s; }
+.voiceEq.active i:nth-child(3) { animation-delay: 0.28s; }
+.voiceEq.active i:nth-child(4) { animation-delay: 0.08s; }
+@keyframes eqBar {
+  from { height: 4px; }
+  to { height: 15px; }
+}
+
+.chefSteamSvg {
+  width: 58px;
+  height: 50px;
+  flex: none;
+}
+.chefSteamSvg .steamLines path {
+  animation: steamRise 2.4s ease-in-out infinite;
+}
+.chefSteamSvg .steamLines path:nth-child(2) { animation-delay: 0.4s; }
+.chefSteamSvg .steamLines path:nth-child(3) { animation-delay: 0.8s; }
+@keyframes steamRise {
+  0%, 100% { transform: translateY(2px); opacity: 0.4; }
+  50% { transform: translateY(-4px); opacity: 1; }
+}
+
+.themeFx {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.themeFx .fxPattern,
+.themeFx .fxCompass {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  width: 155px;
+  height: 155px;
+  opacity: 0.65;
+}
+.themeFx .fxCompass {
+  color: var(--gold);
+  opacity: 0.18;
+  animation: wheelSpin 36s linear infinite;
+}
+.themeFx .lanternFloat {
+  transform-origin: 186px 0px;
+  animation: lanternSway 4.8s ease-in-out infinite;
+}
+.themeFx .firefly {
+  animation: beamPulse 2.8s ease-in-out infinite alternate;
+}
+.themeFx .firefly.f2 {
+  animation-delay: 1.1s;
+}
+@keyframes lanternSway {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(3deg); }
+}
+
+/* Custom backdrop animation polish for native dialogs */
+dialog::backdrop {
+  background: color-mix(in srgb, var(--bg) 68%, #000000b8);
+  backdrop-filter: blur(7px);
+}
+

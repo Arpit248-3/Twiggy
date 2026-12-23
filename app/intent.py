@@ -4,6 +4,8 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import timedelta
 
+from .data import partition_allergens
+
 # Lexical aliases only. SQL supplies all supported locations, cuisines and candidate IDs.
 ALLERGENS = {
     "soy": "soy|soya|soybeans?|सोया|सोयाबीन|சோயா|ಸೋಯಾ|সয়া|సోయా",
@@ -32,11 +34,20 @@ CITY_ALIASES = {
 
 AVOID = r"allerg\w*|intoleran\w*|avoid|exclude|without|no|free|hold|skip|nhi|nahi|nahin|nai|na|mat|zero|bina|parhez|issue|problem|hate|can'?t eat|don'?t put|dont put|daalna|dalna|एलर्जी|नहीं|बिना|வேண்டாம்|ஒவ்வாமை|ಬೇಡ|ಅಲರ್ಜಿ|ছাড়া|వద్దు"
 ORDER = r"order|add|bring|deliver|send|buy|get me|i want|i would like|bhej(?: do)?|mangao|mangwa(?: do)?|lao|chahiye|ऑर्डर|भेजो|भेज दो|மாட்டீர்களா|ஆர்டர்|ಆರ್ಡರ್"
-BROWSE = r"browse|find|suggest|recommend|show|list|search|options?|what|which|can i|don['’]?t|do not|not yet|never|dikhao|batao|दिखाओ|मत|பட்டியல்"
+BROWSE = r"browse|find|suggest|recommend|show|list|search|options?|what|which|can i|don['’]?t|do not|not yet|never|ho paega|ho payega|mil sakta|\bkya\b|dikhao|batao|दिखाओ|मत|பட்டியல்"
 CLEAR = r"(?:please )?(?:clear|empty|reset|khaali|khali) (?:my |the )?(?:basket|cart)(?: please)?|cart (?:khaali|khali|clear) karo|कार्ट खाली करो"
 REMOVE = r"(?:please )?(?:remove|delete|drop|hatao) (.+?)(?: from (?:the |my )?(?:cart|basket))?"
 
-STOP = set("""a an the my from at in for me i am have with please and only some any something meal meals dinner breakfast lunch snack food dish dishes cuisine restaurant kitchen cart basket of to it this that today now one two three four five six ek do teen char chaar paanch panch mujhe mein mai me ka ki ke k h hai hain ko de dena khana khane wala spicy teekha tikha mild kam light under below less than rupees rupay rupaye rupee rs inr bucks up upto within max maximum budget limit cap tak andar niche neeche tight pocket broke cheap sasta lowkey rn bro bhai yaar kuch par bilkul daalna dalna badha badhao raise increase relax allergy allergic without no avoid free exclude intolerant lactose celiac filter clear remove keep qty make sirf not actually only everything anything whatever nice""".split())
+STOP = set("""a an the my from at in for me i am im i'm have with please and only some any something meal meals dinner breakfast lunch snack food dish dishes cuisine restaurant kitchen cart basket of to it this that today now one two three four five six ek do teen char chaar paanch panch mujhe mein mai me ka ki ke k h hai hain ko de dena khana khane wala spicy teekha tikha mild kam light under below less than rupees rupay rupaye rupee rs inr bucks up upto within max maximum budget limit cap tak andar niche neeche tight pocket broke cheap sasta lowkey rn bro bhai yaar kuch kuchh kya ho paega payega milega mil sakta sakti hoga hogi par bilkul daalna dalna badha badhao raise increase relax allergy allergic without no avoid free exclude exclusion exclusions custom intolerant lactose celiac filter clear remove keep qty make sirf not actually only everything anything whatever nice""".split())
+NON_ALLERGEN_WORDS = STOP | {
+    "allergies", "allergens", "veg", "nonveg", "vegetarian", "jain", "eggetarian",
+    "spice", "time", "city", "delivery", "orders", "cancel", "item", "items",
+    "rice", "bread", "curry", "soup", "salad", "dessert", "desserts",
+    "sweet", "hot", "cold", "fresh", "more", "else", "problem", "issue",
+    "minutes", "mins", "minute", "hour", "hours", "all",
+    "bengaluru", "bangalore", "chennai", "madras", "delhi", "hyderabad", "mumbai", "bombay", "pune", "poona",
+    "chinese", "indian", "italian", "continental", "south", "north",
+}
 
 UNITS = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
@@ -194,10 +205,12 @@ def _split_clauses(text: str) -> list[str]:
     return [c.strip() for c in re.split(r"[.;!?]", text) if c.strip()]
 
 
-def _extract_allergen_signals(text: str) -> tuple[list[str], list[str], bool]:
-    """Return (excluded_allergens, remove_allergens, clear_all_allergens)."""
+def _extract_allergen_signals(text: str) -> tuple[list[str], list[str], bool, list[str], list[str]]:
+    """Return (excluded_core, removed_core, clear_all, excluded_custom, removed_custom)."""
     excluded: set[str] = set()
     removed: set[str] = set()
+    excluded_custom: set[str] = set()
+    removed_custom: set[str] = set()
     clear_all = False
 
     # First check explicit allergen removal commands
@@ -215,6 +228,12 @@ def _extract_allergen_signals(text: str) -> tuple[list[str], list[str], bool]:
                     if re.search(pattern(words_rx), seg):
                         removed.add(tag)
                         matched_specific = True
+                cand = [t for t in seg_toks if len(t) >= 3 and t.isascii() and t.isalpha() and t not in REMOVAL_VERBS and t not in NON_ALLERGEN_WORDS]
+                if cand:
+                    c_core, c_cust = partition_allergens(cand)
+                    removed.update(c_core)
+                    removed_custom.update(c_cust)
+                    matched_specific = True
                 if not matched_specific or re.search(r"\b(?:all|any|no allergies)\b", seg):
                     clear_all = True
                 continue
@@ -222,6 +241,11 @@ def _extract_allergen_signals(text: str) -> tuple[list[str], list[str], bool]:
                 for tag, words_rx in ALLERGENS.items():
                     if re.search(pattern(words_rx), seg):
                         removed.add(tag)
+                cand = [t for t in seg_toks if len(t) >= 3 and t.isascii() and t.isalpha() and t not in REMOVAL_VERBS and t not in NON_ALLERGEN_WORDS]
+                if cand:
+                    c_core, c_cust = partition_allergens(cand)
+                    removed.update(c_core)
+                    removed_custom.update(c_cust)
 
     # Next check clause-scoped exclusions/allergies without bleeding into food-order clauses
     sub_splitter = r",|\b(?:want|order|need|get me|give|bring|send|bhej|chahiye|lao|mangao|eat|like|but|par)\b"
@@ -235,16 +259,36 @@ def _extract_allergen_signals(text: str) -> tuple[list[str], list[str], bool]:
                 continue
             if re.search(r"\b(?:no allergies|no more allerg\w*)\b", span):
                 continue
+            matched_span_core = False
             for tag, words_rx in ALLERGENS.items():
                 if re.search(pattern(words_rx), span):
                     excluded.add(tag)
+                    matched_span_core = True
             if re.search(pattern(r"nuts?|नट्स"), re.sub(pattern(ALLERGENS["tree_nut"]), "", span)):
                 excluded.update(("peanut", "tree_nut"))
+                matched_span_core = True
+            # Custom or unlisted exclusions inside AVOID-scoped phrases (never touching SAFE_FOOD_WORDS unless paired with avoid/allergy/no)
+            custom_cands: list[str] = []
+            for m in re.finditer(r"\b(?:allergic\s+to|allergy\s+(?:to|from)|intoleran\w*\s+to|exclude|avoid|without|bina|skip|no)\s+([a-z]{3,28}(?:\s+(?:and|or|aur)\s+[a-z]{3,28})?)", span):
+                for part in re.split(r"\s+(?:and|or|aur)\s+", m.group(1)):
+                    w = part.strip()
+                    if w and w not in NON_ALLERGEN_WORDS:
+                        custom_cands.append(w)
+            for m in re.finditer(r"\b([a-z]{3,28})\s+(?:allergy|allergies|free|nahi|nhi|mat(?:\s+daalna)?)\b", span):
+                w = m.group(1).strip()
+                if w and w not in NON_ALLERGEN_WORDS:
+                    custom_cands.append(w)
+            if custom_cands:
+                c_core, c_cust = partition_allergens(custom_cands)
+                excluded.update(c_core)
+                excluded_custom.update(c_cust)
 
     excluded -= removed
+    excluded_custom -= removed_custom
     if clear_all:
         excluded.clear()
-    return sorted(excluded), sorted(removed), clear_all
+        excluded_custom.clear()
+    return sorted(excluded), sorted(removed), clear_all, sorted(excluded_custom), sorted(removed_custom)
 
 
 def dietary(text: str) -> dict:
@@ -258,9 +302,11 @@ def dietary(text: str) -> dict:
             if re.search(pattern(words_rx), norm):
                 changes["diet"] = diet
                 break
-    excluded, _, _ = _extract_allergen_signals(norm)
+    excluded, _, _, excluded_custom, _ = _extract_allergen_signals(norm)
     if excluded:
         changes["allergens"] = excluded
+    if excluded_custom:
+        changes["custom_allergens"] = excluded_custom
     return changes
 
 
@@ -363,7 +409,7 @@ def analyze_utterance(text: str, now) -> dict:
     """Full composable Layer 1 analysis returning limits, ambiguity, removals, quantity, and relax flags."""
     norm = normalized(text)
     out = dietary(norm)
-    _, removed, clear_all = _extract_allergen_signals(norm)
+    _, removed, clear_all, _, removed_custom = _extract_allergen_signals(norm)
 
     caps: list[int] = []
     spice_min: int | None = None
@@ -424,6 +470,7 @@ def analyze_utterance(text: str, now) -> dict:
         "limits": out,
         "ambiguous": ambiguous,
         "remove_allergens": removed,
+        "remove_custom_allergens": removed_custom,
         "clear_all_allergens": clear_all,
         "budget_relax": budget_relax,
         "quantity": quantity,
@@ -476,6 +523,8 @@ def intent(text, cart):
     if re.search(pattern(AVOID), working):
         for regex in ALLERGENS.values():
             clean = re.sub(pattern(regex), " ", clean)
+        for term in dietary(working).get("custom_allergens", []):
+            clean = re.sub(pattern(re.escape(term)), " ", clean)
     clean = re.sub(r"\b\d+\b|[0-9]+(?:am|pm)|\b(?:am|pm|nuts?)\b", " ", clean)
     terms = words(clean) - STOP
     cuisine = ""
@@ -508,7 +557,7 @@ def command(text, cart):
     removal = re.fullmatch(REMOVE, text)
     if removal:
         wanted = words(removal[1]) - {"the", "my"}
-        if wanted & {"allergy", "allergies", "filter", "exclusions"}:
+        if wanted & {"allergy", "allergies", "filter", "exclusions", "exclusion"}:
             return None
         matches = [d for d in cart["lines"] if wanted and wanted <= words(d["name"] + " " + d["id"])]
         if len(matches) == 1:

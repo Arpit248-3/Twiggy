@@ -2,12 +2,17 @@
 
 from datetime import datetime, timedelta, timezone
 import math
+import re
 import time
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .data import Delivery, Profile, dishes, engine, restaurants
+from .data import Delivery, JAIN_IMPLICIT_EXCLUSIONS, Profile, dishes, engine, restaurants
+
+
+def unverified_custom_terms(terms: list[str]) -> list[str]:
+    return sorted({t for t in terms if t not in JAIN_IMPLICIT_EXCLUSIONS})
 
 
 class Dish(BaseModel):
@@ -32,6 +37,7 @@ class Menu(BaseModel):
     rating: float
     is_open: bool
     dishes: list[Dish]
+    unverified_custom_allergens: list[str] = []
 
 
 class Search(BaseModel):
@@ -42,6 +48,7 @@ class Search(BaseModel):
     restaurant_count: int
     cheapest: int | None
     fastest: int | None
+    unverified_custom_allergens: list[str] = []
 
 
 class Filters(BaseModel):
@@ -71,6 +78,16 @@ def restrictions(d, r, p):
         reasons.append("Missing allergen data")
     elif set(p.allergens).intersection(d["allergens"]):
         reasons.append("Excluded allergen")
+    custom = getattr(p, "custom_allergens", []) or []
+    if custom:
+        if any(t in JAIN_IMPLICIT_EXCLUSIONS for t in custom) and not d["jain_friendly"]:
+            reasons.append("Excluded custom allergen")
+        else:
+            hay = " ".join([str(d["name"]), str(r["cuisine"]), str(r.get("description") or "")]).casefold()
+            for term in custom:
+                if re.search(rf"(?<!\w){re.escape(term)}(?:e?s)?(?!\w)", hay):
+                    reasons.append("Excluded custom allergen")
+                    break
     if d["price"] > p.budget:
         reasons.append("Above profile budget")
     return reasons
@@ -125,6 +142,7 @@ def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None =
         ).mappings()
         for d in rows:
             by_id[d["restaurant_id"]].append(d)
+    unverified = unverified_custom_terms(getattr(p, "custom_allergens", []) or [])
     result = []
     for s in stores:
         minutes = travel(s, pin)
@@ -166,6 +184,7 @@ def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None =
                     rating=s["rating"],
                     is_open=s["is_open"],
                     dishes=items,
+                    unverified_custom_allergens=unverified,
                 )
             )
     return sorted(result, key=lambda x: (-x.rating, x.restaurant_id))
@@ -190,6 +209,8 @@ def recommend(items,hour):
 
 
 def search(p, filters, hour=None, limits=None):
+    eff = limits.profile(p) if limits else p
+    unverified = unverified_custom_terms(getattr(eff, "custom_allergens", []) or [])
     menus = read(p, filters=filters, limits=limits)
     items = [d for m in menus for d in m.dishes]
     if hour is None:
@@ -202,4 +223,5 @@ def search(p, filters, hour=None, limits=None):
         restaurant_count=len(menus),
         cheapest=min((d.price for d in items), default=None),
         fastest=min((d.eta_min for d in items), default=None),
+        unverified_custom_allergens=unverified,
     )

@@ -139,7 +139,8 @@ test("regional and size labels resolve to one illustration without changing the 
   page,
 }) => {
   await page.goto("/#explore");
-  await page.getByLabel("City", { exact: true }).selectOption("Delhi");
+  await page.getByRole("button", { name: "City", exact: true }).click();
+  await page.getByRole("option", { name: "Delhi" }).click();
   await page.getByLabel("Search menus").fill("Veg Thali (Coastal) (");
   const card = page.locator(".store").filter({ hasText: "Veg Thali (Coastal) (" }).first();
   await expect(card).toBeVisible();

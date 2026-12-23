@@ -43,6 +43,7 @@ If `search_restaurants` returns 0 matches for a requested cuisine or dish under 
 Only add when explicitly asked to order or add. Use a dish ID in eligible_candidates matching every requested term.
 Never switch cuisines or substitute. Never stack a new order on existing lines. Browse-only requests and ambiguous choices require a question, no cart changes.
 A quantity follow-up sets a previously selected line, never guess between multiple lines. Use deadline_plan to inspect deadline or budget swaps, and edit_cart swap or accept_swap to PROPOSE a replacement.
+If unverified_custom_allergens is non-empty in context, never auto-add or auto-place silently: warn clearly that the sample catalogue only verifies 7 core allergens while checking dish/kitchen names for custom terms, and require explicit confirmation.
 When the user explicitly asks to unlock a dish line in the cart, call edit_cart with action="unlock" and the matching dish_id.
 Do not change anything in response to a decline. Show only verified results. A preview requires a separate human decision.
 Never interpret consent yourself. Stop after a preview. No real money or delivery. Keep questions short."""
@@ -255,6 +256,7 @@ def restrict(old,changes):
         new[key]=min((v for v in (old[key],new[key]) if v is not None),default=None)
     new["spice_min"]=max(old["spice_min"],new["spice_min"])
     new["allergens"]=sorted(set(old["allergens"]+new["allergens"]))
+    new["custom_allergens"]=sorted(set(old.get("custom_allergens",[])+new.get("custom_allergens",[])))
     rank=[None,"nonveg","eggetarian","veg","jain"]
     new["diet"]=max((new["diet"],old["diet"]),key=rank.index)
     return new
@@ -560,6 +562,7 @@ class Session:
         analyzed=analyze_utterance(text,now)
         changes,ambiguous=dict(analyzed["limits"]),bool(analyzed["ambiguous"])
         remove_allergens=set(analyzed["remove_allergens"])
+        remove_custom=set(analyzed.get("remove_custom_allergens",[]))
         clear_all_allergens=bool(analyzed["clear_all_allergens"])
         budget_relax=bool(analyzed["budget_relax"])
         if effective_text!=turn.text:
@@ -567,6 +570,7 @@ class Session:
             changes=restrict(changes,native_an["limits"])
             ambiguous |= bool(native_an["ambiguous"])
             remove_allergens |= set(native_an["remove_allergens"])
+            remove_custom |= set(native_an.get("remove_custom_allergens",[]))
             clear_all_allergens |= bool(native_an["clear_all_allergens"])
             budget_relax |= bool(native_an["budget_relax"])
         options={**self.options,"city":cart["city"]}
@@ -581,11 +585,22 @@ class Session:
         base_limits=Limits.model_validate(old_limits).model_dump()
         user_profile_budget=int(user.profile["budget"])
         profile_allergens=set(user.profile.get("allergens") or [])
-        had_profile_allergen=bool((profile_allergens & remove_allergens) or (clear_all_allergens and profile_allergens))
+        profile_custom=set(user.profile.get("custom_allergens") or [])
+        had_profile_allergen=bool((profile_allergens & remove_allergens) or (profile_custom & remove_custom) or (clear_all_allergens and (profile_allergens or profile_custom)))
         if clear_all_allergens:
             base_limits["allergens"]=[]
-        elif remove_allergens:
-            base_limits["allergens"]=[a for a in base_limits["allergens"] if a not in remove_allergens]
+            base_limits["custom_allergens"]=[]
+        else:
+            if remove_allergens:
+                base_limits["allergens"]=[a for a in base_limits["allergens"] if a not in remove_allergens]
+            if remove_custom:
+                base_limits["custom_allergens"]=[a for a in base_limits.get("custom_allergens",[]) if a not in remove_custom]
+
+        stale_deadline_cleared=False
+        old_deadline=base_limits.get("deadline")
+        if old_deadline is not None and int(old_deadline)<=int(now.timestamp()) and "deadline" not in changes:
+            base_limits["deadline"]=None
+            stale_deadline_cleared=True
 
         profile_budget_updated=False
         explicit_budget=changes.get("budget")
@@ -623,11 +638,17 @@ class Session:
             if cart["limits"]!=limits:
                 yield self.say(cart["message"] or "Review your targets before continuing.")
                 return
+        if stale_deadline_cleared:
+            yield frame("notice",message="Cleared expired deadline; showing current menu options.")
+        if cart.get("unverified_custom_allergens"):
+            yield frame("notice",message=f"Note: catalogue verifies 7 core allergens only; custom terms ({', '.join(cart['unverified_custom_allergens'])}) check names/descriptions only — cross-contact unverified.")
         if had_profile_allergen:
             yield frame("notice",message="Saved Profile allergen exclusions remain active; update them in Profile.")
         self.state["language"]=reply_lang
         yield frame("constraints",city=cart["city"],requested_city=scoped.city,diet=cart["diet"],
-                    allergens=cart["allergens"],budget=cart["budget"],deadline=cart["limits"]["deadline"],
+                    allergens=cart["allergens"],custom_allergens=cart.get("custom_allergens",[]),
+                    unverified_custom_allergens=cart.get("unverified_custom_allergens",[]),
+                    budget=cart["budget"],deadline=cart["limits"]["deadline"],
                     spice_min=cart["limits"]["spice_min"],spice_max=cart["limits"]["spice_max"],language=reply_lang)
         if translation_error:
             yield frame("error",message=translation_error)
@@ -675,15 +696,18 @@ class Session:
                 if not verified["matches"]:
                     yield self.no_match(cart,scoped)
                 else:
-                    exclusions=", ".join(cart["allergens"]) or "none"
+                    exclusions=", ".join(cart["allergens"]+cart.get("custom_allergens",[])) or "none"
                     yield self.say(f"Updated constraints in {cart['city']} (budget ₹{cart['budget']}, {cart['diet']} diet, exclusions: {exclusions}). "
                                    f"Found {verified['matches']} eligible dish(es) across {verified['restaurant_count']} store(s). Choose from menus or ask Genie.")
                 return
             yield frame("error",message="Genie is offline. You can still use menus and your cart.")
             return
         profile={k:cart[k] for k in ("diet","city","budget","allergens")}
+        profile["custom_allergens"]=cart.get("custom_allergens",[])
         context={"profile":profile,"cart":cart,"local_time":now.isoformat(),
                  "selected":self.state.get("selected"),"pending_question":self.state.get("question")}
+        if cart.get("unverified_custom_allergens"):
+            context["unverified_custom_allergens"]=cart["unverified_custom_allergens"]
         if analyzed["quantity"] is not None:
             context["requested_quantity"]=analyzed["quantity"]
         if verified:

@@ -1,5 +1,21 @@
 # Current checkpoint
 
+## 23 December 2026 · 5-Theme UI/UX Redesign, Custom Allergens, Stale-Deadline Clear & ThemedSelect
+- **UI/UX Redesign (`web/src/`)**:
+  - Replaced every native `<select>` across the entire frontend with accessible custom `ThemedSelect` listboxes (`web/src/ThemedSelect.tsx`: Hero city switcher, Explore filters, Profile delivery city, Cart swap selector, Genie language & stricter diet; verified `0` native `<select>` elements in Playwright).
+  - Created distinct visual languages across all 5 themes (`ember`, `candy`, `garden`, `wok`, `dosa`) in `web/src/themes.css`, `web/src/shop.css`, `web/src/ThemeAccents.tsx` (`ThemeAmbience`, `GenieAvatar`, `AnimatedScooter`, `VoiceEqualizer`, `ChefSteam`), `Hero.tsx`, `main.tsx`, `Shop.tsx`, and `Checkout.tsx`, preserving `prefers-reduced-motion` and the top-bar pause-motion toggle.
+  - Upgraded Genie (header avatar/status pill, icon micro-badge `Interpreted constraints`, 1-click expired deadline reset, visual dish/preview cards, tool timeline, starter prompts, `VoiceEqualizer` dock), KPI metric cards, Orders (5-stage stepper + sliding scooter + `Your usual` spotlight card), Profile (location helper card, visual Diet selector cards, 7 dataset allergens + `Add custom allergen` hub), Cart (animated empty scooter, live Budget Usage Progress Bar), and universal backdrop-click + `Escape` dismissal with focus restoration.
+- **Custom Allergens, Stale-Deadline Clear & Hinglish Question Guard (`app/`)**:
+  - Added `custom_allergens` persistence & deterministic checks across `app/data.py`, `app/catalogue.py`, `app/commerce.py`, `app/orders.py`, `app/intent.py`, and `app/genie.py`: folds known ingredient synonyms (`cashew`/`almond` -> `tree_nut`, `milk`/`paneer`/`ghee` -> `dairy`, `prawn`/`shrimp` -> `shellfish`, etc.), maps `onion`/`garlic` exclusions to `jain_friendly=True`, blocks dishes matching unlisted terms (`mushroom`, `sesame`, etc.) in name/cuisine/description (`ALLERGEN_CONFLICT`), and attaches honest `unverified_custom_allergens` notices in Genie & Checkout preview without auto-ordering.
+  - Auto-clears expired past clock deadlines cleanly (`Cleared expired deadline; showing current menu options.`), adds Hinglish question/modal stopwords (`kuchh`, `kya`, `ho`, `paega`, `milega`) in `app/intent.py`, and covers everything with `test_custom_allergens_stale_deadline_and_kuchh_tikha` (`tests/test_audit.py`) plus `web/e2e/ui-redesign.spec.ts`.
+- **Verified Post-Edit Gate (all clean)**:
+  - `cd web && npm.cmd run test:unit`: `2/2` (`6.3456ms`, `3.6456ms`), exit `0`; `npm.cmd run check && npm.cmd run build`: exit `0` (`dist/assets/index-BhFHG4iy.css` 90.09 kB, `dist/assets/index-prA_wlMn.js` 456.20 kB, `5.64s`).
+  - `.\.venv\Scripts\python.exe start.py test` (SQLite): `56/56` passed (`142.327s`), exit `0`.
+  - `$env:PG_BIN="C:\Program Files\PostgreSQL\17\bin"; .\.venv\Scripts\python.exe scripts\test_postgres.py`: `56/56` passed (`103.754s`), exit `0`.
+  - `.\.venv\Scripts\python.exe scripts\evaluate_deadlines.py`: `59/59` passed (`OFFER_SWAP=10`, `NO_SINGLE_SWAP=9`, `KEEP_CART=40`, `failures []`), exit `0`.
+  - Isolated local server (`http://127.0.0.1:8787`, `PYTHON_DOTENV_DISABLED=1`): `audit.py --require-eight` (`21/21`, exit `0`), `python -m tests.live_checkout 8787` (`PASS`, exit `0`), `npx.cmd playwright test --workers=1 --reporter=line` (`40/40` across `1366×900` & `390×844`, `4.9m`, exit `0`).
+  - Untouched/Skipped: `evidence/local-intents*.json` untouched; physical mic/speaker audio, unconfigured live `BHASHINI_*`, post-patch paid 40-intent eval (`SKIPPED`); Render re-audit needed after pushing this release (`21/21` previously verified at `0f1ac7d`). Note: untracked `Twiggy-Genie-Implementation-Playbook (1).pdf` in repo root is intentionally left untracked.
+
 ## 23 December 2026 · Hybrid Hinglish/Gen-Z Extraction, Algorithmic Voice Chips, Playbook Audit & ASGI Stream Fix
 
 See [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md) and [docs/PRODUCTION-AUDIT.md](docs/PRODUCTION-AUDIT.md) for the complete Playbook (`M1–M6`, `G1–G3`), E2E checklist (`1.1`–`10.2`), exact commands, and proofs.

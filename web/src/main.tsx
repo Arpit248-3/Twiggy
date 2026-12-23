@@ -19,11 +19,15 @@ import {
   ChevronRight,
   SlidersHorizontal,
   Info,
+  Leaf,
+  ShieldAlert,
 } from "lucide-react";
-import { Header, Hero, Starburst, art } from "./Hero";
+import { Header, Hero, Starburst } from "./Hero";
 import { applyTheme, initialTheme, type Theme } from "./themes";
 import { tiltEvents } from "./interactions";
 import { FoodImage, Kitchen } from "./Kitchen";
+import { ThemedSelect } from "./ThemedSelect";
+import { AnimatedScooter } from "./ThemeAccents";
 import "./style.css";
 import "./gallery.css";
 import "./themes.css";
@@ -121,6 +125,7 @@ function Arrival({ dish }: { dish: Dish }) {
 }
 function ResultsPanel({
   data,
+  city,
   openMenu,
   emptyReset,
   mode,
@@ -128,6 +133,7 @@ function ResultsPanel({
   paused,
 }: {
   data: Results;
+  city: string;
   openMenu: (k: Menu, id?: string) => void;
   emptyReset?: () => void;
   mode: number;
@@ -190,6 +196,14 @@ function ResultsPanel({
           const Icon = icons[i],
             vals = charts[i],
             max = Math.max(...vals, 1);
+          const avg = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : 0;
+          const accentPct = Math.max(16, Math.min(100, Math.round((avg * 100) / max)));
+          const subtitles = [
+            `in ${city || "your city"} · live`,
+            "filtered by your rules",
+            "lowest single-dish fit",
+            "fastest to your pin",
+          ];
           return (
             <button
               type="button"
@@ -205,8 +219,14 @@ function ResultsPanel({
                 <span className="icon">
                   <Icon size={21} />
                 </span>
-                <small>{name}</small>
+                <span>
+                  <small>{name}</small>
+                  <span className="metricSub">{subtitles[i]}</span>
+                </span>
                 <ArrowDown className="switch" size={16} />
+              </span>
+              <span className="metricAccentBar" aria-hidden="true">
+                <span className="metricAccentFill" style={{ width: accentPct + "%" }} />
               </span>
               <span className="metricBase">
                 <motion.strong
@@ -254,7 +274,7 @@ function ResultsPanel({
         </div>
         {!results.length ? (
           <div className="empty">
-            <img src={art("scooter")} alt="" />
+            <AnimatedScooter />
             <div>
               <h3>No dishes match these filters</h3>
               <p>
@@ -538,7 +558,7 @@ function App() {
           onAskGenie={(prompt) => shop.askGenie(prompt)}
         />
         <section id="explore" className="shell">
-          {opts&&<ShopBar shop={shop} opts={opts}/>}
+          {opts&&<ShopBar shop={shop} opts={opts} theme={theme}/>}
           <div className="sectionHead">
             <h2>
               On the <em>menu</em>
@@ -561,35 +581,43 @@ function App() {
                 onChange={(e) => setQuery(e.target.value)}
               />
             </label>
-            <label className="pick">
-              <select
-                aria-label="Diet" disabled={!!saved}
+            <div className="pick">
+              <ThemedSelect
+                label="Diet"
+                disabled={!!saved}
                 value={saved ? shop.cart?.diet ?? saved.diet : diet}
-                onChange={(e) => setDiet(e.target.value)}
-              >
-                {opts?.diets.map((d) => (
-                  <option key={d} value={d}>
-                    {dietNames[d] || d}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={15} />
-            </label>
-            <label className="pick">
-              <select
-                aria-label="Exclude allergen" disabled={!!saved}
+                onChange={setDiet}
+                options={(opts?.diets || []).map((d) => ({
+                  value: d,
+                  label: dietNames[d] || d,
+                  icon: <Leaf size={14} />,
+                }))}
+              />
+            </div>
+            <div className="pick">
+              <ThemedSelect
+                label="Exclude allergen"
+                disabled={!!saved}
                 value={avoid}
-                onChange={(e) => setAvoid(e.target.value)}
-              >
-                <option value="">{saved?(shop.cart?.allergens ?? saved.allergens).join(", ")||"No exclusions":"Allergens"}</option>
-                {opts?.allergens.map((a) => (
-                  <option key={a} value={a}>
-                    No {a.replaceAll("_", " ")}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={15} />
-            </label>
+                onChange={setAvoid}
+                options={[
+                  {
+                    value: "",
+                    label: saved
+                      ? [
+                          ...(shop.cart?.allergens ?? saved.allergens),
+                          ...(shop.cart?.custom_allergens ?? saved.custom_allergens ?? []),
+                        ].join(", ") || "No exclusions"
+                      : "Allergens",
+                  },
+                  ...(opts?.allergens || []).map((a) => ({
+                    value: a,
+                    label: "No " + a.replaceAll("_", " "),
+                    icon: <ShieldAlert size={14} />,
+                  })),
+                ]}
+              />
+            </div>
             <label className="price">
               Up to ₹
               <input
@@ -606,21 +634,21 @@ function App() {
                 }}
               />
             </label>
-            <label className="pick">
-              <select
-                aria-label="Maximum ETA"
+            <div className="pick">
+              <ThemedSelect
+                label="Maximum ETA"
                 value={minutes}
-                onChange={(e) => setMinutes(e.target.value)}
-              >
-                <option value="">Any ETA</option>
-                {[15, 20, 25, 30, 40, 45, 60].map((t) => (
-                  <option key={t} value={t}>
-                    ≤ {t} min
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={15} />
-            </label>
+                onChange={setMinutes}
+                options={[
+                  { value: "", label: "Any ETA" },
+                  ...[15, 20, 25, 30, 40, 45, 60].map((t) => ({
+                    value: String(t),
+                    label: `≤ ${t} min`,
+                    icon: <Clock3 size={14} />,
+                  })),
+                ]}
+              />
+            </div>
             <button
               type="button"
               className="heat"
@@ -638,6 +666,7 @@ function App() {
           ) : data ? (
             <ResultsPanel
               data={data}
+              city={city}
               openMenu={openMenu}
               emptyReset={minutes || spicy || query ? clearSearch : undefined}
               mode={mode}

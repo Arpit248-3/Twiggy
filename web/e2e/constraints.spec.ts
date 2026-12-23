@@ -32,7 +32,7 @@ test("live chat targets, refusal, receipt, decline and cart controls",async({pag
   await ask("order Chinese food in Bengaluru I have a soy allergy");
   await expect(sheet.locator('[data-chip="allergens"]')).toContainText("soy");
   await expect(sheet.locator(".chatLog")).toContainText("No eligible Chinese");
-  await expect(page.locator('select[aria-label="Exclude allergen"] option:checked')).toContainText("soy");
+  await expect(page.getByRole("button", { name: "Exclude allergen" })).toContainText("soy");
   await expect(sheet.locator(".miniBasket")).toContainText("Empty basket");
   const add=()=>page.request.post("/api/tools/add_to_cart",{headers,data:{dish_id:"D0001"}});
   expect((await (await add()).json()).total).toBe(343);

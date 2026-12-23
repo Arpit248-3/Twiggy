@@ -61,7 +61,13 @@ def preview(uid):
                        .values(state="INVALID"))
         b.conn.execute(quotes.insert().values(id=digest(token),user_id=uid,created=now,expires=now+300,
                                               snapshot=snapshot(b,cart),state="OPEN"))
-        return Result(cart=cart,confirmation_id=token,expires=now+300,second_approval=cart.total>2000)
+        note = ""
+        if cart.unverified_custom_allergens:
+            note = (
+                f"Notice: sample catalogue verifies 7 core allergens only; unlisted exclusion(s) "
+                f"({', '.join(cart.unverified_custom_allergens)}) check dish/store names & descriptions — cross-contact unverified."
+            )
+        return Result(message=note,cart=cart,confirmation_id=token,expires=now+300,second_approval=cart.total>2000)
 
 
 def place(uid,confirmation_id,challenge_id=None):
@@ -105,7 +111,7 @@ def place(uid,confirmation_id,challenge_id=None):
         db.execute(order_lines.insert(),[dict(order_id=oid,dish_id=line.id,snapshot=line.model_dump()) for line in cart.lines])
         db.execute(events.insert().values(order_id=oid,status="PLACED",at=int(now)))
         db.execute(update.values(state="CONSUMED",challenge=None))
-        b.write({},Limits(allergens=b.limits.allergens,diet=b.limits.diet))
+        b.write({},Limits(allergens=b.limits.allergens,custom_allergens=b.limits.custom_allergens,diet=b.limits.diet))
         result=Result(order=reconcile(db,uid,oid).order)
     return result
 

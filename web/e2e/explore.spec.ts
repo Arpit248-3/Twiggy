@@ -17,11 +17,15 @@ test("read-only menu responds to the filters and exposes no checkout", async ({
       animations: "disabled",
     });
   await page.getByRole("link", { name: "Explore menus" }).click();
-  await page.getByLabel("City").selectOption("Bengaluru");
-  await page.getByLabel("Diet").selectOption("veg");
-  await page.getByLabel("Exclude allergen").selectOption("peanut");
+  await page.getByRole("button", { name: "City" }).click();
+  await page.getByRole("option", { name: "Bengaluru" }).click();
+  await page.getByRole("button", { name: "Diet" }).click();
+  await page.getByRole("option", { name: "Vegetarian" }).click();
+  await page.getByRole("button", { name: "Exclude allergen" }).click();
+  await page.getByRole("option", { name: "No peanut" }).click();
   await page.getByLabel("Maximum price").fill("299");
-  await page.getByLabel("Maximum ETA").selectOption("30");
+  await page.getByRole("button", { name: "Maximum ETA" }).click();
+  await page.getByRole("option", { name: "≤ 30 min" }).click();
   await page.getByRole("button", { name: "Spicy 4+" }).click();
   await expect(page.locator(".metric strong").nth(1)).toHaveText("4");
   await expect(page.locator(".store")).toHaveCount(4);

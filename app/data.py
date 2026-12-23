@@ -81,11 +81,62 @@ guests = Table(
 
 Diet = Literal["veg", "nonveg", "jain", "eggetarian"]
 
+ALLERGEN_FOLD: dict[str, str] = {
+    "soy": "soy", "soya": "soy", "soybean": "soy", "soybeans": "soy",
+    "peanut": "peanut", "peanuts": "peanut", "moongfali": "peanut", "mungfali": "peanut",
+    "groundnut": "peanut", "groundnuts": "peanut",
+    "tree_nut": "tree_nut", "tree_nuts": "tree_nut", "treenut": "tree_nut", "treenuts": "tree_nut",
+    "almond": "tree_nut", "almonds": "tree_nut", "badam": "tree_nut",
+    "cashew": "tree_nut", "cashews": "tree_nut", "kaju": "tree_nut",
+    "walnut": "tree_nut", "walnuts": "tree_nut", "akhrot": "tree_nut",
+    "pistachio": "tree_nut", "pistachios": "tree_nut", "pista": "tree_nut",
+    "gluten": "gluten", "wheat": "gluten", "atta": "gluten", "maida": "gluten", "celiac": "gluten",
+    "dairy": "dairy", "milk": "dairy", "lactose": "dairy", "butter": "dairy", "ghee": "dairy",
+    "cheese": "dairy", "cream": "dairy", "paneer": "dairy", "doodh": "dairy", "dudh": "dairy",
+    "egg": "egg", "eggs": "egg", "anda": "egg", "ande": "egg",
+    "shellfish": "shellfish", "prawn": "shellfish", "prawns": "shellfish",
+    "shrimp": "shellfish", "shrimps": "shellfish", "crab": "shellfish", "crabs": "shellfish",
+    "lobster": "shellfish", "lobsters": "shellfish",
+}
+JAIN_IMPLICIT_EXCLUSIONS = {"onion", "onions", "pyaz", "pyaaz", "garlic", "lehsun", "lahsun"}
+
+
+def normalize_custom_term(raw: str) -> str:
+    import re
+    cleaned = re.sub(r"[^a-z0-9_ ]+", " ", raw.strip().casefold()).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    if not cleaned or not re.search(r"[a-z]", cleaned):
+        return ""
+    if cleaned in {"onions", "pyaz", "pyaaz"}:
+        return "onion"
+    if cleaned in {"lehsun", "lahsun"}:
+        return "garlic"
+    return cleaned
+
+
+def partition_allergens(terms: list[str]) -> tuple[list[str], list[str]]:
+    """Split arbitrary exclusion terms into folded core 7 allergens vs unlisted custom terms."""
+    core: set[str] = set()
+    custom: set[str] = set()
+    for raw in terms:
+        norm = normalize_custom_term(raw)
+        if not norm:
+            continue
+        key = norm.replace(" ", "_")
+        if key in ALLERGEN_FOLD:
+            core.add(ALLERGEN_FOLD[key])
+        elif key.endswith("s") and key[:-1] in ALLERGEN_FOLD:
+            core.add(ALLERGEN_FOLD[key[:-1]])
+        else:
+            custom.add(norm)
+    return sorted(core), sorted(custom)
+
 
 class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid")
     diet: Diet
     allergens: list[str] = Field(max_length=24)
+    custom_allergens: list[str] = Field(default_factory=list, max_length=24)
     city: str
     budget: int = Field(default=500, ge=0, strict=True)
 
@@ -189,6 +240,16 @@ def normalize(p: Profile):
     if not p.city or not set(p.allergens).issubset(options["allergens"]):
         from fastapi import HTTPException
         raise HTTPException(422,"Unsupported city or allergen. Check the catalogue options.")
+    cleaned_custom = []
+    for raw in p.custom_allergens:
+        term = normalize_custom_term(raw)
+        if not term or len(term) > 40:
+            from fastapi import HTTPException
+            raise HTTPException(422, "Custom exclusions must be 1-40 alphabetic characters.")
+        cleaned_custom.append(term)
+    folded_core, unlisted_custom = partition_allergens(cleaned_custom)
+    p.allergens = sorted(set(p.allergens) | set(folded_core))
+    p.custom_allergens = unlisted_custom
     return p
 
 

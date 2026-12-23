@@ -60,9 +60,11 @@ test("the four cards use real filtered rows and keep price and time together", a
   ).toBeVisible();
   await expect(page.locator(".dishCard")).toHaveCount(0);
   await expect(rows.first()).toContainText(live.restaurants[0].name);
-  await page.getByLabel("Exclude allergen").selectOption("peanut");
+  await page.getByRole("button", { name: "Exclude allergen" }).click();
+  await page.getByRole("option", { name: "No peanut" }).click();
   await page.getByLabel("Maximum price").fill("299");
-  await page.getByLabel("Maximum ETA").selectOption("30");
+  await page.getByRole("button", { name: "Maximum ETA" }).click();
+  await page.getByRole("option", { name: "≤ 30 min" }).click();
   await page.locator(".heat").click();
   await expect(metrics.nth(1).locator("strong")).toHaveText("4");
   await page.getByLabel("Maximum price").fill("271");
@@ -70,9 +72,9 @@ test("the four cards use real filtered rows and keep price and time together", a
   await metrics.nth(3).click();
   await expect(page.locator(".store")).toHaveCount(0);
   await page.locator(".empty button").click();
-  await expect(page.getByLabel("Exclude allergen")).toHaveValue("peanut");
+  await expect(page.getByRole("button", { name: "Exclude allergen" })).toHaveAttribute("data-value", "peanut");
   await expect(page.getByLabel("Maximum price")).toHaveValue("271");
-  await expect(page.getByLabel("Diet", { exact: true })).toHaveValue("veg");
+  await expect(page.getByRole("button", { name: "Diet", exact: true })).toHaveAttribute("data-value", "veg");
   await expect(rows.first()).toBeVisible();
 });
 test("scroll moves the rendered angle and pause and reduced motion are respected", async ({
@@ -167,7 +169,8 @@ test("hover tilt, pause, a new city and the price-only empty state", async ({
     await metric.hover();
     await expect(metric).toHaveCSS("transform", "none");
   }
-  await page.getByLabel("City", { exact: true }).selectOption("Pune");
+  await page.getByRole("button", { name: "City", exact: true }).click();
+  await page.getByRole("option", { name: "Pune" }).click();
   await expect(page.locator(".sectionHead")).toContainText("Pune");
   await page.getByLabel("Maximum price").fill("1");
   await page.getByRole("button", { name: "Edit price limit" }).click();

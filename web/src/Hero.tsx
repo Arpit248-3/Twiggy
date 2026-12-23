@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import {
   ArrowDownRight,
-  ChevronDown,
   MapPin,
   Mic,
-  MicOff,
   Mouse,
   Pause,
   Play,
   Sparkles,
 } from "lucide-react";
 import { ThemeControl, angleURL, styles, type Theme } from "./themes";
+import { ThemedSelect } from "./ThemedSelect";
+import { ThemeAmbience, VoiceEqualizer } from "./ThemeAccents";
 import { useVoiceGenie } from "./useVoiceGenie";
 export const art = (asset: string) => "/assets/feast/" + asset + ".webp";
 const limit = (n: number) => Math.max(0, Math.min(1, n));
@@ -89,19 +89,16 @@ export function Header({
         </nav>
         <div className="tools">
           <ThemeControl theme={theme} chooseTheme={chooseTheme} />
-          <label className="city">
-            <MapPin size={17} strokeWidth={2.4} />
-            <select
-              aria-label="City"
+          <div className="city">
+            <ThemedSelect
+              label="City"
               value={city}
-              onChange={(e) => choose(e.target.value)}
-            >
-              {cities.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-            <ChevronDown size={15} />
-          </label>
+              options={cities.map((c) => ({ value: c, label: c, icon: <MapPin size={14} /> }))}
+              onChange={choose}
+              icon={<MapPin size={16} strokeWidth={2.3} />}
+              align="right"
+            />
+          </div>
           <button
             className="round"
             onClick={toggle}
@@ -292,6 +289,7 @@ export function Hero({
           e.currentTarget.style.removeProperty("--my");
         }}
       >
+        <ThemeAmbience theme={theme} />
         <div className="shell hero">
           <div className="intro">
             <div className="eyebrow">
@@ -340,7 +338,7 @@ export function Hero({
                   onClick={heroVoice.listening ? heroVoice.stopListening : heroVoice.startListening}
                   title={heroVoice.listening ? "Stop recording" : "Speak to Genie"}
                 >
-                  {heroVoice.listening ? <MicOff size={18} /> : <Mic size={18} />}
+                  {heroVoice.listening ? <VoiceEqualizer active /> : <Mic size={18} />}
                 </button>
                 <button type="submit" className="heroSubmit">
                   <Sparkles size={17} /> Ask Genie
@@ -511,7 +509,22 @@ export function Hero({
               <circle cy="-18" r="6" fill="#2a1223" />
             </g>
             <g ref={courier}>
+              <path
+                className="heroScooterBeam"
+                d="M28 -47 L66 -58 L66 -28 Z"
+                fill="var(--gold)"
+                fillOpacity=".16"
+              />
+              <circle
+                className="heroScooterExhaust"
+                cx="-45"
+                cy="-16"
+                r="3.5"
+                fill="var(--gold)"
+                fillOpacity=".28"
+              />
               <image
+                className="heroScooterAnim"
                 href={art("scooter")}
                 width="110"
                 height="110"
