@@ -61,3 +61,20 @@ Unresolved / blocked items:
 - Live OpenAI-compatible model evaluation (`M4`/`M6` real provider runs) blocked: no `MODEL_API_KEY` / `MODEL_NAME` configured in this environment.
 - Public HTTPS deployment (`P6` live host verification) pending owner hosting choice and deployment authorization.
 - Optional P5D Voice & P5E Group Orders remain unimplemented.
+
+
+## Bhashini Multilingual NLP & Multi-Provider Update · 23 Dec 2026 · Windows, main
+
+Implemented/verified: Official Bhashini ULCA pipeline translation (`app/translate.py`, `GET /api/languages`, `POST /api/translate`, Indic script detection for 12 languages preserving Roman Hinglish), `/api/browse` Indic query translation, Genie input/output translation + `chat_completions` adapter for Gemini/Groq/OpenRouter (`app/genie.py`), Genie UI language selector (`web/src/Checkout.tsx`), in-memory ZIP fallback for read-only containers (`app/data.py`), and unique simulated client IPs in `tests/support.py`.
+Commands actually executed and exit codes:
+- `web`: `npm.cmd run build` -> exit 0 (`dist/assets/index-DbSjJRBN.js` 405.23 kB, built in 7.01s).
+- `.venv\Scripts\python.exe start.py test` (SQLite) -> exit 0 (34/34 passed in 41.129s, including 5 tests in `tests/test_translate.py`).
+- `PG_BIN="C:\Program Files\PostgreSQL\17\bin" .venv\Scripts\python.exe scripts\test_postgres.py` (PostgreSQL 17) -> exit 0 (34/34 passed in 66.545s).
+- `.venv\Scripts\python.exe scripts\evaluate_deadlines.py --output evidence\deadlines.json` -> exit 0 (59/59 passed).
+- `GET /api/languages` -> `provider=bhashini`, `count=13`.
+- `.venv\Scripts\python.exe audit.py --require-eight http://127.0.0.1:8772` -> exit 0 (21 PASS checks, 8 tools).
+- `.venv\Scripts\python.exe -m tests.live_checkout 8772` -> exit 0.
+- `npx.cmd playwright test --workers=1 --reporter=line` -> exit 0 (26/26 passed on 1366x900 and 390x844).
+- Secret scan -> `SECRET_HITS 0`.
+Unresolved / blocked items:
+- Live Bhashini (`BHASHINI_USER_ID`/`BHASHINI_ULCA_API_KEY` or `BHASHINI_INFERENCE_API_KEY`), live LLM (`MODEL_API_KEY`/`MODEL_NAME`), and public HTTPS deployment remain pending credentials and owner hosting setup.

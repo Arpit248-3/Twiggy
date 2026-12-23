@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from . import auth
 from .commerce import Limits
 from .migrations import chats, turns, transaction, users
+from .translate import LANGUAGES, LanguageCode, TranslationError, bhashini_configured, resolve_input_language, translate
 
 PROMPT_VERSION = "twiggy-v1"
 IST = timezone(timedelta(hours=5,minutes=30))
@@ -48,6 +49,17 @@ class Turn(BaseModel):
     action: Literal["message","review","approve","decline"]="message"
     text: str=Field(default="",max_length=1000)
     review_id: str=Field(default="",max_length=64)
+    lang: LanguageCode="auto"
+
+
+def api_format():
+    fmt=os.getenv("MODEL_API_FORMAT","").strip().lower()
+    if fmt in ("responses","chat_completions"):
+        return fmt
+    base=os.getenv("MODEL_BASE_URL","").casefold()
+    if any(host in base for host in ("generativelanguage.googleapis.com","groq.com","openrouter.ai","together.xyz")):
+        return "chat_completions"
+    return "responses"
 
 
 def configured():
@@ -165,9 +177,76 @@ class Session:
         if self.result.get("confirmation_id"):
             yield self.review({"confirmation_id":self.result["confirmation_id"]},"quote")
 
+    async def _llm_step(self,http,fmt,messages,tools,defer_text):
+        headers={"Authorization":"Bearer "+os.environ["MODEL_API_KEY"]}
+        base=os.getenv("MODEL_BASE_URL","https://api.openai.com/v1").rstrip("/")
+        if fmt=="chat_completions":
+            chat_msgs=[{**m,"role":"system"} if m.get("role")=="developer" else m for m in messages]
+            chat_tools=[{"type":"function","function":{"name":t["name"],"description":t["description"],"parameters":t["parameters"]}} for t in tools]
+            payload=dict(model=os.environ["MODEL_NAME"],messages=chat_msgs,tools=chat_tools,max_tokens=700)
+            resp=await http.post(base+"/chat/completions",headers=headers,json=payload)
+            resp.raise_for_status()
+            body=resp.json()
+            choice=body["choices"][0]["message"]
+            usage=body.get("usage") or {}
+            self.usage.append({"input_tokens":usage.get("prompt_tokens"),"output_tokens":usage.get("completion_tokens")})
+            tool_calls=choice.get("tool_calls") or []
+            if not tool_calls:
+                text=(choice.get("content") or "").strip()
+                if not text:
+                    raise ValueError("Empty reply")
+                self.reply=text
+                return [],None,[]
+            calls=[{"call_id":tc["id"],"name":tc["function"]["name"],"arguments":tc["function"]["arguments"]} for tc in tool_calls]
+            return calls,{"role":"assistant","content":choice.get("content"),"tool_calls":tool_calls},[]
+
+        endpoint=base+"/responses"
+        payload=dict(model=os.environ["MODEL_NAME"],input=messages,tools=tools,parallel_tool_calls=False,
+                     max_output_tokens=700,store=False,stream=True)
+        final=None
+        streamed=[]
+        async with http.stream("POST",endpoint,headers=headers,json=payload) as response:
+            response.raise_for_status()
+            async for line in response.aiter_lines():
+                if not line.startswith("data: ") or line=="data: [DONE]":
+                    continue
+                data=json.loads(line[6:])
+                if data["type"]=="response.output_text.delta":
+                    self.reply+=data["delta"]
+                    if not defer_text:
+                        streamed.append(frame("text",delta=data["delta"]))
+                if data["type"]=="response.completed":
+                    final=data["response"]
+        if not final:
+            raise ValueError("Incomplete provider response")
+        usage=final.get("usage") or {}
+        self.usage.append({k:usage.get(k) for k in ("input_tokens","output_tokens")})
+        messages.extend(final["output"])
+        calls=[o for o in final["output"] if o["type"]=="function_call"]
+        return calls,None,streamed
+
     async def process(self,turn,user):
+        effective_text=turn.text
+        input_lang="en"
+        reply_lang="en"
+        if turn.action=="message" and turn.text.strip():
+            input_lang=resolve_input_language(turn.text,turn.lang)
+            reply_lang=input_lang if turn.lang=="auto" else turn.lang
+            if input_lang!="en":
+                if bhashini_configured():
+                    try:
+                        res=await translate(turn.text,input_lang,"en")
+                    except TranslationError as exc:
+                        yield frame("error",message=str(exc))
+                        return
+                    effective_text=res.text
+                    yield frame("translated",direction="in",source_lang=res.source_lang,target_lang="en",text=effective_text)
+                else:
+                    yield frame("notice",message="Bhashini translation is not configured; using original text.")
+        effective_turn=turn.model_copy(update={"text":effective_text})
+
         pending=self.state.pop("pending",None)
-        if approval(turn,pending):
+        if approval(effective_turn,pending):
             if pending["expires"]<=time.time():
                 yield frame("notice",message="Preview expired. Review again.")
                 return
@@ -190,11 +269,11 @@ class Session:
             secret=json.loads(self.codec.decrypt(pending["sealed"]))
             async for event in self.invoke("decline_order",{"confirmation_id":secret["confirmation_id"]}):
                 yield event
-        if turn.action in ("decline","approve") or turn.text.strip().casefold().rstrip(".!") in {"no","wait","not yet","nahi","ruko","mat karo"}:
-            if not pending or turn.action=="approve":
+        if effective_turn.action in ("decline","approve") or effective_turn.text.strip().casefold().rstrip(".!") in {"no","wait","not yet","nahi","ruko","mat karo"}:
+            if not pending or effective_turn.action=="approve":
                 yield frame("notice",message="No matching approval. Request a new preview.")
             return
-        if turn.action=="review":
+        if effective_turn.action=="review":
             async for event in self.preview():
                 yield event
             return
@@ -209,43 +288,42 @@ class Session:
                  "selected":self.state.get("selected"),"pending_question":self.state.get("question")}
         messages=[{"role":"developer","content":SYSTEM},
                   {"role":"developer","content":json.dumps(context)},*self.state.get("history",[])[-8:],
-                  {"role":"user","content":turn.text}]
+                  {"role":"user","content":effective_text}]
         tools=[dict(type="function",name=t.name,description=t.description,parameters=t.inputSchema,strict=False)
                for t in self.registry.values() if t.name in ALLOWED]
+        fmt=api_format()
+        defer_text=reply_lang!="en" and bhashini_configured()
         async with httpx.AsyncClient(timeout=20,trust_env=False) as http:
-            endpoint=os.getenv("MODEL_BASE_URL","https://api.openai.com/v1").rstrip("/")+"/responses"
             for step in range(8):
-                payload=dict(model=os.environ["MODEL_NAME"],input=messages,tools=tools,parallel_tool_calls=False,
-                             max_output_tokens=700,store=False,stream=True)
-                headers={"Authorization":"Bearer "+os.environ["MODEL_API_KEY"]}
-                final=None
-                async with http.stream("POST",endpoint,headers=headers,json=payload) as response:
-                    response.raise_for_status()
-                    async for line in response.aiter_lines():
-                        if not line.startswith("data: ") or line=="data: [DONE]":
-                            continue
-                        data=json.loads(line[6:])
-                        if data["type"]=="response.output_text.delta":
-                            self.reply+=data["delta"]
-                            yield frame("text",delta=data["delta"])
-                        if data["type"]=="response.completed":
-                            final=data["response"]
-                if not final:
-                    raise ValueError("Incomplete provider response")
-                usage=final.get("usage") or {}
-                self.usage.append({k:usage.get(k) for k in ("input_tokens","output_tokens")})
-                messages.extend(final["output"])
-                calls=[o for o in final["output"] if o["type"]=="function_call"]
+                calls,assistant_msg,streamed=await self._llm_step(http,fmt,messages,tools,defer_text)
+                for chunk in streamed:
+                    yield chunk
+                if assistant_msg is not None:
+                    messages.append(assistant_msg)
                 if not calls:
                     if not self.reply:
                         raise ValueError("Empty reply")
                     self.state["question"]=self.reply if "?" in self.reply else None
+                    if defer_text:
+                        try:
+                            out_res=await translate(self.reply,"en",reply_lang)
+                            self.reply=out_res.text
+                            yield frame("translated",direction="out",source_lang="en",target_lang=reply_lang,text=self.reply)
+                        except TranslationError:
+                            yield frame("notice",message="Translation unavailable for reply; showing English.")
+                        yield frame("text",delta=self.reply)
+                    elif fmt=="chat_completions":
+                        yield frame("text",delta=self.reply)
                     return
                 if len(calls)!=1 or calls[0]["name"] not in ALLOWED:
                     raise ValueError("Unexpected tool")
                 call=calls[0]
                 name=call["name"]
                 args=json.loads(call["arguments"])
+                def tool_msg(payload):
+                    if fmt=="chat_completions":
+                        return {"role":"tool","tool_call_id":call["call_id"],"content":json.dumps(payload)}
+                    return {"type":"function_call_output","call_id":call["call_id"],"output":json.dumps(payload)}
                 if name=="preview_order":
                     async for event in self.preview():
                         yield event
@@ -255,8 +333,7 @@ class Session:
                         yield event
                     alt=next((a for a in self.result.get("alternatives",[]) if a["fingerprint"]==args.get("fingerprint")),None)
                     if alt is None:
-                        messages.append(dict(type="function_call_output",call_id=call["call_id"],
-                                             output=json.dumps({"code":"STALE_PROPOSAL","message":"Proposal expired or invalid. Recheck deadline_plan."})))
+                        messages.append(tool_msg({"code":"STALE_PROPOSAL","message":"Proposal expired or invalid. Recheck deadline_plan."}))
                         continue
                     self.result={"cart":cart,"expires":int(time.time())+300}
                     yield frame("swap",original=alt["replace_id"],replacement=alt["replacement"])
@@ -268,15 +345,13 @@ class Session:
                         action=args.get("action")
                         if action=="swap":
                             if not cart.get("restaurant_id") or args.get("dish_id") not in {l["id"] for l in cart.get("lines",[])}:
-                                messages.append(dict(type="function_call_output",call_id=call["call_id"],
-                                                     output=json.dumps({"code":"NOT_FOUND","message":"Select a line in the active cart first."})))
+                                messages.append(tool_msg({"code":"NOT_FOUND","message":"Select a line in the active cart first."}))
                                 continue
                             async for event in self.invoke("get_menu",{"restaurant_id":cart["restaurant_id"]}):
                                 yield event
                             candidate=next((d for d in self.result["dishes"] if d["id"]==args.get("replacement_id") and not d["restrictions"]),None)
                             if candidate is None:
-                                messages.append(dict(type="function_call_output",call_id=call["call_id"],
-                                                     output=json.dumps({"code":"UNAVAILABLE_SWAP","message":"Replacement dish is ineligible or not on this menu."})))
+                                messages.append(tool_msg({"code":"UNAVAILABLE_SWAP","message":"Replacement dish is ineligible or not on this menu."}))
                                 continue
                             self.result={"cart":cart,"expires":int(time.time())+300}
                             yield frame("swap",original=args["dish_id"],replacement=candidate)
@@ -292,8 +367,7 @@ class Session:
                     cart=self.result
                     if cart["code"]=="OK" and "dish_id" in args:
                         self.state["selected"]=args["dish_id"]
-                messages.append(dict(type="function_call_output",call_id=call["call_id"],
-                                     output=json.dumps(compact(self.result))))
+                messages.append(tool_msg(compact(self.result)))
         raise ValueError("Turn limit reached")
 
 
@@ -306,6 +380,7 @@ def install(app,client):
         pending=state.get("pending")
         return {"configured":configured(),"model":os.getenv("MODEL_NAME") if configured() else None,
                 "prompt_version":PROMPT_VERSION,"history":state.get("history",[]),
+                "translation":{"configured":bhashini_configured(),"provider":"bhashini","languages":LANGUAGES},
                 "review":{k:v for k,v in pending.items() if k!="sealed"} if pending else None}
 
     @app.post("/api/chat")

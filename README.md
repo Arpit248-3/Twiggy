@@ -11,14 +11,14 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, schema, state mac
 | **M1** · Accounts, sessions, delivery pin, diet, allergens, budget, per-user isolation | **Verified locally** | `scrypt` password hashes, `HttpOnly` SameSite=Strict sessions, strict Origin checks, SQLite & PostgreSQL 17 tests |
 | **M2** · 120 restaurants, 3,000 dishes, filters, Haversine ETA, closed-store denial, lifecycle | **Verified locally** | Parallel prep + `ceil(km * 60 / 20)` travel; timestamps reconciled durably across restarts |
 | **M3** · Streamable HTTP `/mcp`, `/api/eval/token`, 8 mandatory tools + schemas | **Verified locally** | `audit.py --require-eight` and `tests.live_checkout` pass via official MCP `ClientSession` |
-| **M4** · Genie natural-language loop, multi-turn edits, clarifying question, consent | **Partially verified / Blocked live** | Bounded OpenAI Responses orchestrator, encrypted consent state, outage fallback, and synthetic transport tests verified; live LLM calls blocked pending `MODEL_API_KEY` and `MODEL_NAME` |
+| **M4** · Genie natural-language loop, multi-turn edits, clarifying question, consent | **Partially verified / Blocked live** | Bounded OpenAI Responses + Chat Completions (`/chat/completions` for Gemini/Groq/OpenRouter) orchestrator, encrypted consent state, outage fallback, and synthetic transport tests verified; live LLM calls blocked pending `MODEL_API_KEY` and `MODEL_NAME` |
 | **M5** · Server guardrails, `> ₹2,000` second challenge, prompt-injection containment | **Verified locally** | Merchant `description` stripped from tools/LLM; monotonic `restrict()`; race & replay tests pass |
 | **M6** · End-to-end 40-intent evaluation (`scripts/evaluate.py`) | **Blocked** | Harness implemented and verified cleanly blocked (`exit 2`, `0/40 attempted`) when provider key is unset |
 | **G1** · Streaming NDJSON trace, live cart visibility, readable tool outcomes | **Verified locally** | Stream parser, abort/stop, and redacted traces verified; live model stream pending provider key |
 | **G2** · Opt-in meal memory (`Your usual`) with revalidation & forget cutoff | **Verified locally** | Revalidates current prices/diet/allergens; cutoff removes prior remembered suggestions |
 | **G3** · Private resumable SSE order tracking (`GET /api/events`) | **Verified locally** | Cookie-authenticated SSE with `Last-Event-ID` cursor deduplication and owner isolation |
 | **Innovation (P5A/P5B)** · Deadline Guardian & one-change cart optimiser | **Verified locally** | `59/59` synthetic deadline cases pass; UI, MCP, and `scripts/simulate.py` verified |
-| **Bonus (P5C)** · Time-of-day IST ranking & Hinglish consent/prompt support | **Verified locally (ranking/consent) / Blocked live (LLM)** | `Asia/Kolkata` breakfast/lunch/snack/dinner ranking and Hinglish `haan`/`nahi` consent paths tested; live LLM Hinglish intents pending provider key |
+| **Bonus (P5C)** · Time-of-day IST ranking, Hinglish & Bhashini Indic NLP | **Verified locally (ranking/pipeline/consent) / Blocked live (keys)** | `Asia/Kolkata` breakfast/lunch/snack/dinner ranking, Hinglish `haan`/`nahi` consent, and Bhashini ULCA translation (`app/translate.py`, 13 languages, `/api/browse` & `/api/chat`) verified against synthetic transports; live Bhashini & LLM keys pending |
 | **Bonus (P5D/P5E)** · Voice ordering & shared-link group carts | **Not implemented** | Excluded from release UI |
 | **P6 Hosting** · Public HTTPS deployment & external client verification | **Blocked** | Containerfile (`Dockerfile`) ready; pending owner hosting provisioning & public URL |
 
@@ -38,7 +38,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, schema, state mac
 3. **Configure environment variables** (see `.env.example`; set them in your shell/hosting environment):
    - `DATABASE_URL`: omit for disposable `local.db` SQLite, or set `postgresql+psycopg://USER:PASSWORD@HOST/DB?sslmode=require`
    - `PUBLIC_HOSTS`: comma-separated public hostnames for HTTPS deployments (leave unset for loopback HTTP)
-   - `MODEL_API_KEY`, `MODEL_NAME`, `MODEL_BASE_URL` (optional, defaults to `https://api.openai.com/v1`): server-only OpenAI-compatible Responses API credentials for Genie AI
+   - `MODEL_API_KEY`, `MODEL_NAME`, `MODEL_BASE_URL` (optional, defaults to `https://api.openai.com/v1`), `MODEL_API_FORMAT` (`responses` or `chat_completions`, auto-selected for Gemini/Groq/OpenRouter URLs): server-only LLM credentials for Genie AI
+   - `BHASHINI_USER_ID` & `BHASHINI_ULCA_API_KEY` (optional `BHASHINI_PIPELINE_ID`, or `BHASHINI_INFERENCE_API_KEY`): server-only Bhashini ULCA pipeline credentials enabling Indic translation across 12 Indian languages in Genie chat and menu search (`GET /api/languages`, `POST /api/translate`)
 4. **Launch locally (loopback `127.0.0.1:8000`)**:
    ```powershell
    py -3.12 start.py
@@ -83,10 +84,10 @@ All eight mandatory tools preserve their exact names and typed Pydantic schemas 
 All tests below were run on clean disposable SQLite/PostgreSQL databases (never mutating `local.db`) against the current working state:
 
 ```powershell
-# 1. Backend unit & integration suite (SQLite) — 29/29 passed (32.4s)
+# 1. Backend unit & integration suite (SQLite) — 34/34 passed (41.1s)
 .venv\Scripts\python.exe start.py test
 
-# 2. PostgreSQL 17 concurrency, isolation & migration suite — 29/29 passed (39.3s)
+# 2. PostgreSQL 17 concurrency, isolation & migration suite — 34/34 passed (66.5s)
 $env:PG_BIN="C:\Program Files\PostgreSQL\17\bin"
 .venv\Scripts\python.exe scripts\test_postgres.py
 

@@ -7,8 +7,10 @@ Twiggy Genie is a modular monolith built with FastAPI, SQLAlchemy, the official 
 ```mermaid
 flowchart TD
     WEB["React + Vite Frontend (web/src)"] --> API["FastAPI Auth, Gateway & Streaming (app/main.py, auth.py)"]
+    API --> TR["Bhashini ULCA Translation (app/translate.py)"]
     API --> GENIE["Bounded Tool-Calling Agent (app/genie.py)"]
-    GENIE <--> MODEL["OpenAI-Compatible Responses API"]
+    GENIE <--> TR
+    GENIE <--> MODEL["OpenAI Responses / Chat Completions LLM"]
     API --> MCP["Authenticated Streamable HTTP /mcp (FastMCP)"]
     GENIE --> MCP
     EXT["External MCP Client / Inspector"] --> MCP
@@ -81,6 +83,15 @@ Implemented in [app/genie.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Star
 - **Untrusted Merchant Data**: `restaurants.description` is never returned by `get_menu`, `search_restaurants`, or any tool output visible to the LLM or browser.
 - **Monotonic Constraint Narrowing**: `restrict()` ensures Genie's `edit_cart(action="limits")` can only tighten constraints (minimum budget/ETA/deadline, maximum spice_min, union of allergens, strictest diet); `Basket.calculate()` independently re-enforces the saved profile.
 - **Encrypted Human-in-the-Loop Consent**: `place_order` is excluded from LLM-callable `ALLOWED` tools (`view_cart`, `search_restaurants`, `get_menu`, `add_to_cart`, `edit_cart`, `preview_order`, `deadline_plan`, `accept_swap`). `preview_order`, `edit_cart(action="swap")`, and `accept_swap` pause the loop and return a Fernet-sealed `review` token to the client (`confirmation_id` and `challenge_id` never enter chat text or SSE). Only an explicit UI button or explicit confirmation turn (`yes`/`confirm`/`approve`/`haan`/`ha`) with the matching `review_id` unlocks the next step.
+
+## Multilingual NLP & Bhashini Pipeline
+
+Implemented in [app/translate.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/translate.py):
+
+- **Official Two-Step ULCA Integration**: Discovers `serviceId`, `callbackUrl`, and `inferenceApiKey` via `POST /ulca/apis/v0/model/getModelsPipeline` (cached 15 minutes per language pair) and invokes the Dhruva inference compute endpoint (`pipelineTasks: [{taskType: "translation"}]`), or uses direct `BHASHINI_INFERENCE_API_KEY` if configured.
+- **Script Isolation**: Unicode-block detection identifies Indic scripts (`hi`, `bn`, `ta`, `te`, `kn`, `ml`, `gu`, `pa`, `or`, `ur`, plus explicit `mr`/`as`) while leaving Latin-script English and Roman Hinglish untranslated so NMT never corrupts Hinglish phrases.
+- **Safety & Browse Support**: Non-English Indic messages in `/api/chat` are translated to English before strict `approval()`/decline checks (conditional replies like *"Yes, but change the address"* remain rejected for order approval), and Genie's final reply is translated back to the target Indic language. `POST /api/browse` also translates Indic menu search keywords when Bhashini is configured.
+- **Multi-Provider LLM Adapter**: [app/genie.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/genie.py) supports both OpenAI `/responses` (default) and OpenAI-compatible `/chat/completions` (`MODEL_API_FORMAT=chat_completions`, auto-selected for Gemini, Groq, and OpenRouter base URLs).
 
 ## Deadline Guardian & Time-of-Day Ranking
 

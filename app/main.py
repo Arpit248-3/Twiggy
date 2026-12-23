@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .catalogue import Filters, Menu, Search, read, search
-from . import auth, commerce, orders, tracking, guardian
+from . import auth, commerce, orders, tracking, guardian, translate
 from .data import ROOT, as_profile, Profile, choices, new_guest, resolve, seed
 
 web = ROOT / "web" / "dist"
@@ -86,6 +86,7 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan)
 app.include_router(auth.router)
 app.include_router(tracking.router)
+app.include_router(translate.router)
 
 
 from fastapi.exceptions import RequestValidationError
@@ -166,6 +167,14 @@ genie.install(app,client)
 
 @app.post("/api/browse")
 async def browse(request: Request, f: Filters):
+    if f.query.strip() and translate.bhashini_configured():
+        lang = translate.detect_script_language(f.query)
+        if lang != "en":
+            try:
+                res = await translate.translate(f.query, lang, "en")
+                f = f.model_copy(update={"query": res.text[:90]})
+            except translate.TranslationError as exc:
+                raise HTTPException(503, str(exc)) from exc
     return await via_mcp(request, "search_restaurants", f.model_dump(exclude_none=True))
 
 

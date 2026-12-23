@@ -4,7 +4,8 @@ import {api,tool,type Shop,type Cart} from "./Shop";
 
 type Review={id:string,kind:"second"|"quote"|"swap",expires:number,cart:Cart};
 type Chat={role:string,content:string};
-type Status={configured:boolean,review:Review|null,history:Chat[]};
+type TranslationInfo={configured:boolean,provider:string,languages:Record<string,string>};
+type Status={configured:boolean,review:Review|null,history:Chat[],translation?:TranslationInfo};
 type Order={order_id:string,status:string,created:number,cart:Cart,can_cancel:boolean,events:{id:number,status:string,at:number}[]};
 type Memory={enabled:boolean,cart?:Cart,previous?:number,fingerprint?:string};
 const clock=(at:number)=>new Date(at*1000).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit"});
@@ -74,6 +75,8 @@ export function Usual({shop}:{shop:Shop}){
 
 export function Checkout({shop,chat=false}:{shop:Shop,chat?:boolean}){
   const [enabled,setEnabled]=useState<boolean>();
+  const [translation,setTranslation]=useState<TranslationInfo>();
+  const [lang,setLang]=useState("auto");
   const [review,setReview]=useState<Review|null>(null);
   const [trace,setTrace]=useState<string[]>([]);
   const [messages,setMessages]=useState<Chat[]>([]);
@@ -85,7 +88,7 @@ export function Checkout({shop,chat=false}:{shop:Shop,chat?:boolean}){
   useEffect(()=>{
     let live=true;
     api<Status>("genie").then(x=>{
-      if(live){setEnabled(x.configured);setMessages(x.history);setReview(x.review)}
+      if(live){setEnabled(x.configured);setMessages(x.history);setReview(x.review);setTranslation(x.translation)}
     }).catch(()=>setNotice("Review unavailable. Reopen this panel to try again."));
     return ()=>{live=false;controller.current?.abort()}
   },[]);
@@ -103,7 +106,7 @@ export function Checkout({shop,chat=false}:{shop:Shop,chat?:boolean}){
       let finished=false,ordered=false,reply="";
       try{
         const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({request_id:crypto.randomUUID(),action,text,review_id:review?.id||""}),signal:abort.signal});
+          body:JSON.stringify({request_id:crypto.randomUUID(),action,text,review_id:review?.id||"",lang}),signal:abort.signal});
         if(!response.ok||!response.body)throw Error(response.status===401?"Session expired":"Check cart and history, then try again.");
         const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
         let buffer="";
@@ -123,6 +126,7 @@ export function Checkout({shop,chat=false}:{shop:Shop,chat?:boolean}){
               case "review":setReview(event);setNow(Date.now()/1000);break;
               case "order":ordered=true;break;
               case "cart":shop.setCart(event.cart);break;
+              case "translated":if(event.direction==="in")setTrace(t=>[...t,`Bhashini ${event.source_lang}→en: ${event.text}`]);break;
               case "notice":setNotice(event.message);break;
               case "error":setNotice(event.message);if(text)setDraft(text);break;
               case "done":finished=true;break;
@@ -146,8 +150,13 @@ export function Checkout({shop,chat=false}:{shop:Shop,chat?:boolean}){
       <div aria-live="polite">{messages.map((m,i)=><p key={i}><b>{m.role==="user"?"You":"Genie"} · </b>{m.content}</p>)}</div>
       {enabled===false&&<p role="status">Genie is offline. You can still browse, edit your cart and review an order.</p>}
       {enabled&&<form onSubmit={e=>{e.preventDefault();send("message")}}>
+        <label>Language<select value={lang} onChange={e=>setLang(e.target.value)}>
+          <option value="auto">Auto (English / Hinglish / Indic script)</option>
+          {Object.entries(translation?.languages||{en:"English",hi:"हिन्दी (Hindi)"}).map(([code,label])=>
+            <option key={code} value={code}>{label}</option>)}
+        </select></label>
         <label>Ask Genie<input value={draft} onChange={e=>setDraft(e.target.value)} maxLength={1000} required placeholder="What would you like to eat?"/></label>
-        <small>Messages go to OpenAI. Keep addresses and payment details out of chat.</small>
+        <small>{translation?.configured?"Bhashini Indic translation active. ":""}Keep addresses and payment details out of chat.</small>
         <button className="solid" disabled={shop.busy||!draft.trim()}>Send</button>
         {controller.current&&<button type="button" onClick={()=>controller.current?.abort()}>Stop</button>}
       </form>}

@@ -1,5 +1,6 @@
 """Set an isolated database before importing any application module."""
 import atexit
+import itertools
 import os
 from pathlib import Path
 import sys
@@ -44,9 +45,12 @@ class RealService(unittest.TestCase):
     client = TestClient(app, base_url=BASE)
     client.__enter__()
     atexit.register(client.__exit__,None,None,None)
+    _ips = itertools.count(1)
 
     def account(self, **edits):
-        client = TestClient(app, base_url=BASE, headers={"Origin": BASE})
+        idx = next(self._ips)
+        ip = f"127.0.{1 + idx // 250}.{1 + idx % 250}"
+        client = TestClient(app, base_url=BASE, headers={"Origin": BASE}, client=(ip, 50000))
         client.portal = self.client.portal
         self.addCleanup(client.close)
         credentials = dict(email=uuid.uuid4().hex+"@example.test", password=uuid.uuid4().hex)

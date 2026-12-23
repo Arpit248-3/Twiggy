@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import secrets
@@ -98,22 +99,30 @@ def as_profile(value):
 
 
 def catalogue():
-    if not ZIP.exists():
-        url = os.getenv("TWIGGY_SEED_URL", "").strip()
-        if not url:
-            raise FileNotFoundError(
-                f"Missing official dataset at {ZIP}. Provision data/twiggy_genie_v1.zip or set TWIGGY_SEED_URL."
+    if ZIP.exists():
+        with zipfile.ZipFile(ZIP) as z:
+            return tuple(
+                json.loads(z.read("twiggy_genie_v1/" + name + ".json"))
+                for name in ("restaurants", "dishes")
             )
-        import httpx
+    url = os.getenv("TWIGGY_SEED_URL", "").strip()
+    if not url:
+        raise FileNotFoundError(
+            f"Missing official dataset at {ZIP}. Provision data/twiggy_genie_v1.zip or set TWIGGY_SEED_URL."
+        )
+    import httpx
+    with httpx.Client(timeout=60, follow_redirects=True) as http:
+        data = http.get(url).raise_for_status().content
+    if hashlib.sha256(data).hexdigest() != OFFICIAL_SHA256:
+        raise ValueError("Downloaded dataset SHA-256 mismatch.")
+    try:
         ZIP.parent.mkdir(parents=True, exist_ok=True)
-        with httpx.Client(timeout=60, follow_redirects=True) as http:
-            data = http.get(url).raise_for_status().content
-        if hashlib.sha256(data).hexdigest() != OFFICIAL_SHA256:
-            raise ValueError("Downloaded dataset SHA-256 mismatch.")
         tmp_zip = ZIP.with_suffix(".tmp")
         tmp_zip.write_bytes(data)
         tmp_zip.replace(ZIP)
-    with zipfile.ZipFile(ZIP) as z:
+    except OSError:
+        pass
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
         return tuple(
             json.loads(z.read("twiggy_genie_v1/" + name + ".json"))
             for name in ("restaurants", "dishes")
