@@ -24,3 +24,6 @@ This is a starting record. Add your own real decisions, commands, failures and c
 
 
 - 23 Dec 2026 · Codex · Built OpenAI Responses adapter from the official function-calling and streaming docs. Implemented consent checks and external scorer. Paid model runs deferred by owner.
+
+
+- 23 Dec 2026 · Codex · Added P4 UI, opt-in memory, reconnectable event feed and browser checks. No model or remote claims.

@@ -67,6 +67,10 @@ turns = Table("turns",schema,
     Column("text",String,nullable=False),
     Column("created",Integer,nullable=False),
     Column("outcome",JSON))
+memory = Table("memory",schema,
+    Column("user_id",ForeignKey("users.id"),primary_key=True),
+    Column("enabled",Boolean,nullable=False),
+    Column("cutoff",Integer,nullable=False))
 if engine.dialect.name == "sqlite":
     @event.listens_for(engine, "connect")
     def configure(db, _):
@@ -108,3 +112,7 @@ def migrate(conn):
         for table in (chats,turns):
             table.create(conn)
         conn.execute(revisions.insert().values(version=3))
+
+    if 4 not in done:
+        memory.create(conn)
+        conn.execute(revisions.insert().values(version=4))

@@ -27,3 +27,12 @@
   .shop .shopBar {justify-content:flex-start}
   .shop .shopBar span {width:100%}
 }
+
+.shop section {margin:18px 0}
+.shop .receipt,.shop details {margin:14px 0;padding:14px;background:var(--quiet,var(--surface));border-radius:16px}
+.shop .receipt p {margin:0 0 6px}
+.shop .timeline ol {padding-left:20px}
+.shop .timeline li {padding:4px 0}
+.shop .timeline li:last-child {font-weight:bold;color:var(--hot,var(--gold))}
+.shop .miniBasket {position:sticky;top:80px;background:var(--panel,#211a27);padding:10px 0}
+.shop summary {cursor:pointer;font-weight:bold}

@@ -26,3 +26,10 @@ Next step — P3 OpenAI Responses adapter, consent state and isolated scorer. Us
 M4–M6, G1. OpenAI Responses HTTP adapter, real ClientSession discovery, streamed NDJSON, persisted per-owner turns, capped calls, encrypted pending approval and redacted results. Offline tests through /api/chat covered combined address edit, missing context, duplicate request, decline, and two distinct approvals. python start.py test passed 18/18, tests.test_genie passed 3/3. scripts/evaluate.py first failed with incorrect httpx header syntax. Fixed and reran with --limit 40 on the isolated loopback service. Exit 2, intentionally blocked before any paid call. Zero AI attempts, no scores. Prompt quality, usage, live streaming and natural language safety are unverified.
 
 Next step — Continue P4 control, memory and event tests. P3 remains release-blocking until explicitly funded tests.
+
+
+## P4 partial · 23 Dec 2026 · Windows, main
+
+M1–M5 and G1–G3 local. Added checkout, orders, encrypted-review chat controls, opt-in usual meal and account-scoped SSE. npm run build and npm run test:e2e -- --workers=1 shop.spec.ts passed 4/4 on 390/1366. Keyboard decline left history empty. Approval stored ₹343, refresh retained one order, cancellation persisted. Live stream opened. tests.test_tracking and tests.test_genie passed 4/4. Changing a dish from ₹343 to ₹381 invalidated the previous suggestion, refreshed suggestion loaded without purchase. Verified owner isolation, event cursor, forget and 401. Model UI streaming, live reconnect and full public flow pending.
+
+Next step — P5 deadline and suggestion service, isolated cases, then cross-phase regression and release prep.

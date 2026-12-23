@@ -1,3 +1,4 @@
+import {Checkout,Live,Usual} from "./Checkout";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ShoppingBag, UserRound, X, Lock, Unlock } from "lucide-react";
 import type { Dish, Menu } from "./main";
@@ -154,6 +155,7 @@ function Basket({shop}:{shop:Shop}){
     <h3>₹{cart.total} · {cart.eta_min} min estimated</h3>
     <small>Includes {cart.travel_min} min travel to {cart.city} · ₹{cart.budget} limit</small>
     {cart.message&&<p role="alert">{cart.message}</p>}
+    <Checkout shop={shop}/>
     <button disabled={busy} onClick={()=>edit({action:"clear"})}>Clear cart</button>
   </>
 }
@@ -166,6 +168,7 @@ export function ShopBar({shop,opts}:{shop:Shop,opts:Options}){
     <div className="pair shopBar">
       <span>{account?"Saved preferences · "+account.profile.diet:"Guest browsing · Sign in to order"}</span>
       <button onClick={()=>open(account?"Profile":"Sign in")}><UserRound size={16}/>{account?"Profile":"Sign in"}</button>
+      {account&&<><button onClick={()=>open("Genie")}>Genie</button><button onClick={()=>open("Orders")}>Orders</button></>}
       {account&&<button className="solid" onClick={()=>open("Cart")}><ShoppingBag size={16}/>Cart · ₹{cart?.total??"…"}</button>}
     </div>
     {!panel&&shop.error&&<p role="alert">{shop.error}</p>}
@@ -173,7 +176,7 @@ export function ShopBar({shop,opts}:{shop:Shop,opts:Options}){
       <div className="pair drawerHead"><h2>{panel}</h2><button aria-label="Close panel" onClick={()=>setPanel("")}><X size={18}/></button></div>
       {shop.error&&<p role="alert">{shop.error}</p>}
       {shop.busy&&<small role="status">Updating…</small>}
-      {panel==="Cart"?<Basket shop={shop}/>:<AccountForm shop={shop} opts={opts}/>}
+      {panel==="Orders"?<><Usual shop={shop}/><Live shop={shop} history/></>:panel==="Genie"?<Checkout chat shop={shop}/>:panel==="Cart"?<Basket shop={shop}/>:<AccountForm shop={shop} opts={opts}/>}
     </dialog>}
   </div>
 }

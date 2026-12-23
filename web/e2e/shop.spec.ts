@@ -46,3 +46,31 @@ test("saved profile, quantity, guard and reload use the real server",async({page
   await sheet.getByText("Remove").click();
   await expect(sheet).toContainText("basket is empty");
 });
+
+test("keyboard review, decline, place, reload, push and cancellation",async({page},info)=>{
+  test.setTimeout(65000);
+  const sheet=await basket(page);
+  async function enter(name:RegExp){
+    const button=sheet.getByRole("button",{name});
+    await expect(button).toBeEnabled();
+    await button.press("Enter");
+  }
+  await enter(/Preview simulated/);
+  await expect(sheet).toContainText("Review your order");
+  await enter(/Decline/);
+  await expect(sheet).toContainText("cart is unchanged");
+  expect(await (await page.request.get("/api/orders")).json()).toEqual([]);
+  await enter(/Preview simulated/);
+  await enter(/Approve/);
+  await expect(sheet).toContainText("placed");
+  await expect(sheet).toContainText("Live updates");
+  const orders=await (await page.request.get("/api/orders")).json();
+  expect(orders).toHaveLength(1);expect(orders[0].cart.total).toBe(343);
+  if(process.env.TWIGGY_SCREENSHOTS)await page.screenshot({path:process.env.TWIGGY_SCREENSHOTS+"/"+info.project.name+"-order.png",animations:"disabled"});
+  await page.reload();
+  await page.locator(".shopBar").getByText("Orders").click();
+  await enter(/Cancel simulated/);
+  await expect(sheet).toContainText("cancelled");
+  const after=await (await page.request.get("/api/orders")).json();
+  expect(after).toHaveLength(1);expect(after[0].status).toBe("CANCELLED");
+});
