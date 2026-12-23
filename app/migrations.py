@@ -55,6 +55,18 @@ events = Table("order_events", schema,
     Column("status",String,nullable=False), Column("at", Integer, nullable=False),
     UniqueConstraint("order_id","status"))
 
+chats = Table("conversations",schema,
+    Column("user_id",ForeignKey("users.id"),primary_key=True),
+    Column("conversation",String,primary_key=True),
+    Column("state",JSON,nullable=False),
+    Column("busy_until",Integer,nullable=False,default=0))
+turns = Table("turns",schema,
+    Column("user_id",ForeignKey("users.id"),primary_key=True),
+    Column("request_id",String,primary_key=True),
+    Column("conversation",String,nullable=False),
+    Column("text",String,nullable=False),
+    Column("created",Integer,nullable=False),
+    Column("outcome",JSON))
 if engine.dialect.name == "sqlite":
     @event.listens_for(engine, "connect")
     def configure(db, _):
@@ -91,3 +103,8 @@ def migrate(conn):
         for table in (quotes, orders, order_lines, events):
             table.create(conn)
         conn.execute(revisions.insert().values(version=2))
+
+    if 3 not in done:
+        for table in (chats,turns):
+            table.create(conn)
+        conn.execute(revisions.insert().values(version=3))

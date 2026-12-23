@@ -124,9 +124,9 @@ def options():
     return choices()
 
 
-async def via_mcp(request: Request, name: str, arguments: dict):
+@asynccontextmanager
+async def client(credential):
     # Same deployment, via the official SDK. No traffic or credentials sent to a third party.
-    credential = auth.authorization(request)
     if not await run_in_threadpool(resolve, credential):
         raise HTTPException(401, "Refresh to start a new catalogue session")
     async with (
@@ -143,12 +143,21 @@ async def via_mcp(request: Request, name: str, arguments: dict):
         ClientSession(rx, tx) as session,
     ):
         await session.initialize()
+        yield session
+
+
+async def via_mcp(request: Request, name: str, arguments: dict):
+    async with client(auth.authorization(request)) as session:
         result = await session.call_tool(name, arguments)
     if result.isError or result.structuredContent is None:
         raise HTTPException(
             422, "Catalogue request failed. Check your filters and city."
         )
     return JSONResponse(result.structuredContent, headers={"Cache-Control": "no-store"})
+
+
+from . import genie
+genie.install(app,client)
 
 
 @app.post("/api/browse")

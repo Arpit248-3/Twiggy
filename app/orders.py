@@ -168,3 +168,12 @@ def register(mcp):
         """Cancel your own simulated order only before preparation starts."""
         with transaction() as db:
             return reconcile(db,ctx.request_context.request.state.user_id,order_id,True)
+
+    @mcp.tool()
+    def decline_order(ctx: Context, confirmation_id: str) -> Result:
+        """Invalidate an open quote without changing the cart."""
+        uid=ctx.request_context.request.state.user_id
+        with locked(uid) as b:
+            b.conn.execute(quotes.update().where(quotes.c.user_id==uid,
+                quotes.c.id==digest(confirmation_id),quotes.c.state.in_(["OPEN","SECOND"])).values(state="DECLINED"))
+        return Result(code="DECLINED",message="Preview closed. The cart is unchanged.")

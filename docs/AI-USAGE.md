@@ -21,3 +21,6 @@ This is a starting record. Add your own real decisions, commands, failures and c
 
 
 - 23 Dec 2026 · Codex · Implemented checkout, snapshot verification and timestamp-based reconciliation. SQLite, temporary PostgreSQL, real HTTP SDK and browser evidence recorded.
+
+
+- 23 Dec 2026 · Codex · Built OpenAI Responses adapter from the official function-calling and streaming docs. Implemented consent checks and external scorer. Paid model runs deferred by owner.
