@@ -49,6 +49,8 @@ export type Menu = {
   rating: number;
 };
 type Results = {
+  suggestion?: Dish;
+  reason?:string;
   matches: number;
   restaurant_count: number;
   fastest: number | null;
@@ -166,6 +168,7 @@ function ResultsPanel({
           if (mode === 3) return eta || price || rating;
           return rating || eta || price;
         });
+  const suggested = data.restaurants.find(m=>m.dishes.some(d=>d.id===data.suggestion?.id));
   function select(i: number) {
     setMode(i);
     setLimit(12);
@@ -180,6 +183,8 @@ function ResultsPanel({
   }
   return (
     <>
+      {data.suggestion&&suggested&&<div className="shop"><button onClick={()=>openMenu(suggested,data.suggestion?.id)}>
+        Suggested now · {data.suggestion.name} · {data.reason}</button></div>}
       <section className="metrics" aria-label="Live search summary">
         {modes.map((name, i) => {
           const Icon = icons[i],
@@ -383,6 +388,7 @@ function App() {
     budget: budget ? Number(budget) : undefined,
   });
   const filters = JSON.stringify({
+    time_preference: !!saved,
     query: query.trim(),
     max_price: budget ? Number(budget) : null,
     max_eta_min: minutes ? Number(minutes) : null,
@@ -408,7 +414,7 @@ function App() {
     setError("");
     let live = true;
     const timer = setTimeout(() => {
-      request<{ token: string }>("/api/eval/token", JSON.parse(profile))
+      request<{ token: string }>("/api/guest", JSON.parse(profile))
         .then((a) => {
           if (live) setSession({ key: profile, token: a.token });
         })
@@ -722,7 +728,7 @@ function App() {
                 </p>
               </div>
               <p>
-                Guest browsing uses temporary profiles. Sign in to save multiple
+                Guests can browse menus without saving a profile. Sign in to save multiple
                 exclusions, a delivery address and a basket limit. The price filter
                 applies per dish.
               </p>

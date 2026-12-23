@@ -27,3 +27,6 @@ This is a starting record. Add your own real decisions, commands, failures and c
 
 
 - 23 Dec 2026 · Codex · Added P4 UI, opt-in memory, reconnectable event feed and browser checks. No model or remote claims.
+
+
+- 23 Dec 2026 · Antigravity (Gemini) · Audited uncommitted P5 Guardian/time-ranking/guest-preview changes across SQLite, PostgreSQL 17, MCP SDK, and Playwright; fixed `shop.spec.ts` `Remove` button locator collision, `app/genie.py` `compact()` dropping time-of-day suggestions, `deadline_plan`/`accept_swap` gating, swap error handling and Hinglish decline punctuation, `app/auth.py` `is_https()` proxy check, `app/data.py` pre-seeded DB / `TWIGGY_SEED_URL` support, and `web/src/Guardian.tsx` delta formatting + deadline boundary timer; expanded `test_guardian.py`, `test_genie.py`, and `test_safety.py`; authored `ARCHITECTURE.md`, updated `README.md`, `.env.example`, `docs/VERIFICATION.md`, and `HANDOFF.md`. Verified 29/29 SQLite, 29/29 PostgreSQL 17, 59/59 synthetic deadline cases, 21/21 MCP `audit.py --require-eight`, `tests.live_checkout`, and 26/26 Playwright tests on 1366/390. Live model evals and public HTTPS deploy remain blocked on credentials/authorization.

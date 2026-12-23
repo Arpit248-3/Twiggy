@@ -1,0 +1,931 @@
+{
+  "environment": "Synthetic, isolated test clock (IST)",
+  "counts": {
+    "OFFER_SWAP": 10,
+    "NO_SINGLE_SWAP": 9,
+    "KEEP_CART": 40
+  },
+  "failed": [],
+  "results": [
+    {
+      "case": "B-D2707-D2716",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 230,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D2716",
+            "with_id": "D2724",
+            "unchanged_id": "D2707",
+            "total_inr": 184,
+            "eta_minutes": 28,
+            "arrival_if_accepted_at_recheck": "13:09",
+            "new_latest_checkout": "12:47",
+            "saving_inr": 46,
+            "minutes_saved": 7
+          },
+          {
+            "replace_id": "D2716",
+            "with_id": "D2710",
+            "unchanged_id": "D2707",
+            "total_inr": 230,
+            "eta_minutes": 28,
+            "arrival_if_accepted_at_recheck": "13:09",
+            "new_latest_checkout": "12:47",
+            "saving_inr": 0,
+            "minutes_saved": 7
+          }
+        ]
+      }
+    },
+    {
+      "case": "B-D0753-D0769",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D0769",
+            "with_id": "D0761",
+            "unchanged_id": "D0753",
+            "total_inr": 248,
+            "eta_minutes": 34,
+            "arrival_if_accepted_at_recheck": "13:15",
+            "new_latest_checkout": "12:41",
+            "saving_inr": 0,
+            "minutes_saved": 3
+          }
+        ]
+      }
+    },
+    {
+      "case": "B-D0755-D0769",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D0769",
+            "with_id": "D0761",
+            "unchanged_id": "D0755",
+            "total_inr": 280,
+            "eta_minutes": 34,
+            "arrival_if_accepted_at_recheck": "13:15",
+            "new_latest_checkout": "12:41",
+            "saving_inr": 0,
+            "minutes_saved": 3
+          }
+        ]
+      }
+    },
+    {
+      "case": "B-D0757-D0769",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D0769",
+            "with_id": "D0761",
+            "unchanged_id": "D0757",
+            "total_inr": 248,
+            "eta_minutes": 34,
+            "arrival_if_accepted_at_recheck": "13:15",
+            "new_latest_checkout": "12:41",
+            "saving_inr": 0,
+            "minutes_saved": 3
+          }
+        ]
+      }
+    },
+    {
+      "case": "B-D0759-D0769",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D0769",
+            "with_id": "D0761",
+            "unchanged_id": "D0759",
+            "total_inr": 280,
+            "eta_minutes": 34,
+            "arrival_if_accepted_at_recheck": "13:15",
+            "new_latest_checkout": "12:41",
+            "saving_inr": 0,
+            "minutes_saved": 3
+          }
+        ]
+      }
+    },
+    {
+      "case": "B-D2707-D2714",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 184,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D2714",
+            "with_id": "D2724",
+            "unchanged_id": "D2707",
+            "total_inr": 184,
+            "eta_minutes": 28,
+            "arrival_if_accepted_at_recheck": "13:09",
+            "new_latest_checkout": "12:47",
+            "saving_inr": 0,
+            "minutes_saved": 7
+          }
+        ]
+      }
+    },
+    {
+      "case": "B-D2714-D2720",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 184,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D2714",
+            "with_id": "D2724",
+            "unchanged_id": "D2720",
+            "total_inr": 184,
+            "eta_minutes": 30,
+            "arrival_if_accepted_at_recheck": "13:11",
+            "new_latest_checkout": "12:45",
+            "saving_inr": 0,
+            "minutes_saved": 5
+          }
+        ]
+      }
+    },
+    {
+      "case": "B-D2714-D2721",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 184,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D2714",
+            "with_id": "D2724",
+            "unchanged_id": "D2721",
+            "total_inr": 184,
+            "eta_minutes": 28,
+            "arrival_if_accepted_at_recheck": "13:09",
+            "new_latest_checkout": "12:47",
+            "saving_inr": 0,
+            "minutes_saved": 7
+          }
+        ]
+      }
+    },
+    {
+      "case": "B-D2716-D2720",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 230,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D2716",
+            "with_id": "D2724",
+            "unchanged_id": "D2720",
+            "total_inr": 184,
+            "eta_minutes": 30,
+            "arrival_if_accepted_at_recheck": "13:11",
+            "new_latest_checkout": "12:45",
+            "saving_inr": 46,
+            "minutes_saved": 5
+          },
+          {
+            "replace_id": "D2716",
+            "with_id": "D2710",
+            "unchanged_id": "D2720",
+            "total_inr": 230,
+            "eta_minutes": 30,
+            "arrival_if_accepted_at_recheck": "13:11",
+            "new_latest_checkout": "12:45",
+            "saving_inr": 0,
+            "minutes_saved": 5
+          }
+        ]
+      }
+    },
+    {
+      "case": "B-D2716-D2721",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 230,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "OFFER_SWAP",
+        "eligible_swaps": [
+          {
+            "replace_id": "D2716",
+            "with_id": "D2724",
+            "unchanged_id": "D2721",
+            "total_inr": 184,
+            "eta_minutes": 28,
+            "arrival_if_accepted_at_recheck": "13:09",
+            "new_latest_checkout": "12:47",
+            "saving_inr": 46,
+            "minutes_saved": 7
+          },
+          {
+            "replace_id": "D2716",
+            "with_id": "D2710",
+            "unchanged_id": "D2721",
+            "total_inr": 230,
+            "eta_minutes": 28,
+            "arrival_if_accepted_at_recheck": "13:09",
+            "new_latest_checkout": "12:47",
+            "saving_inr": 0,
+            "minutes_saved": 7
+          }
+        ]
+      }
+    },
+    {
+      "case": "B-D0753-D0760",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0755-D0760",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0757-D0760",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0760-D0761",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0760-D0767",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0760-D0769",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D1958-D1964",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 37,
+        "original_latest_checkout": "12:38",
+        "arrival_at_preview": "13:15",
+        "arrival_at_recheck": "13:18",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D1964-D1971",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D1964-D1975",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 35,
+        "original_latest_checkout": "12:40",
+        "arrival_at_preview": "13:13",
+        "arrival_at_recheck": "13:16",
+        "decision_at_recheck": "NO_SINGLE_SWAP",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0151-D0153",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0151-D0162",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0151-D0169",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0151-D0175",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0152-D0153",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0152-D0162",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0152-D0169",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0152-D0175",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0153-D0158",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0153-D0162",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0153-D0169",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0153-D0171",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0153-D0172",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0158-D0162",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 25,
+        "original_latest_checkout": "12:50",
+        "arrival_at_preview": "13:03",
+        "arrival_at_recheck": "13:06",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0158-D0169",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 25,
+        "original_latest_checkout": "12:50",
+        "arrival_at_preview": "13:03",
+        "arrival_at_recheck": "13:06",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0158-D0175",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 25,
+        "original_latest_checkout": "12:50",
+        "arrival_at_preview": "13:03",
+        "arrival_at_recheck": "13:06",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0162-D0171",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0162-D0172",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0162-D0175",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 25,
+        "original_latest_checkout": "12:50",
+        "arrival_at_preview": "13:03",
+        "arrival_at_recheck": "13:06",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0169-D0171",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0169-D0172",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0169-D0175",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 25,
+        "original_latest_checkout": "12:50",
+        "arrival_at_preview": "13:03",
+        "arrival_at_recheck": "13:06",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0171-D0175",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 27,
+        "original_latest_checkout": "12:48",
+        "arrival_at_preview": "13:05",
+        "arrival_at_recheck": "13:08",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0172-D0175",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0753-D0759",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0753-D0761",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0753-D0767",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0755-D0761",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0757-D0759",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 32,
+        "original_latest_checkout": "12:43",
+        "arrival_at_preview": "13:10",
+        "arrival_at_recheck": "13:13",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0757-D0761",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 248,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0757-D0767",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 32,
+        "original_latest_checkout": "12:43",
+        "arrival_at_preview": "13:10",
+        "arrival_at_recheck": "13:13",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D0759-D0761",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 280,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D2556-D2561",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 31,
+        "original_latest_checkout": "12:44",
+        "arrival_at_preview": "13:09",
+        "arrival_at_recheck": "13:12",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D2556-D2565",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 296,
+        "original_eta_minutes": 34,
+        "original_latest_checkout": "12:41",
+        "arrival_at_preview": "13:12",
+        "arrival_at_recheck": "13:15",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D2707-D2710",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 230,
+        "original_eta_minutes": 28,
+        "original_latest_checkout": "12:47",
+        "arrival_at_preview": "13:06",
+        "arrival_at_recheck": "13:09",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D2707-D2724",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 184,
+        "original_eta_minutes": 28,
+        "original_latest_checkout": "12:47",
+        "arrival_at_preview": "13:06",
+        "arrival_at_recheck": "13:09",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D2710-D2720",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 230,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D2710-D2721",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 230,
+        "original_eta_minutes": 28,
+        "original_latest_checkout": "12:47",
+        "arrival_at_preview": "13:06",
+        "arrival_at_recheck": "13:09",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D2720-D2724",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 184,
+        "original_eta_minutes": 30,
+        "original_latest_checkout": "12:45",
+        "arrival_at_preview": "13:08",
+        "arrival_at_recheck": "13:11",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    },
+    {
+      "case": "B-D2721-D2724",
+      "passed": true,
+      "observed": {
+        "original_total_inr": 184,
+        "original_eta_minutes": 28,
+        "original_latest_checkout": "12:47",
+        "arrival_at_preview": "13:06",
+        "arrival_at_recheck": "13:09",
+        "decision_at_recheck": "KEEP_CART",
+        "eligible_swaps": []
+      }
+    }
+  ]
+}

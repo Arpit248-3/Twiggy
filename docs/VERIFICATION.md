@@ -33,3 +33,31 @@ Next step — Continue P4 control, memory and event tests. P3 remains release-bl
 M1–M5 and G1–G3 local. Added checkout, orders, encrypted-review chat controls, opt-in usual meal and account-scoped SSE. npm run build and npm run test:e2e -- --workers=1 shop.spec.ts passed 4/4 on 390/1366. Keyboard decline left history empty. Approval stored ₹343, refresh retained one order, cancellation persisted. Live stream opened. tests.test_tracking and tests.test_genie passed 4/4. Changing a dish from ₹343 to ₹381 invalidated the previous suggestion, refreshed suggestion loaded without purchase. Verified owner isolation, event cursor, forget and 401. Model UI streaming, live reconnect and full public flow pending.
 
 Next step — P5 deadline and suggestion service, isolated cases, then cross-phase regression and release prep.
+
+
+## P5 & P6 prep · 23 Dec 2026 · Windows, main
+
+Implemented/verified: P5A/P5B Deadline Guardian (`app/guardian.py`, `web/src/Guardian.tsx`, `scripts/evaluate_deadlines.py`, `scripts/simulate.py`), P5C time-of-day IST recommendation (`app/catalogue.py`, `web/src/main.tsx`), guest read-only preview tokens (`app/auth.py` `/api/guest`), Genie deadline/time/Hinglish consent fixes (`app/genie.py`), container seed support (`app/data.py`), and release docs (`README.md`, `ARCHITECTURE.md`, `.env.example`).
+Requirement IDs addressed: M1–M5, G1–G3, P5A–P5C, P6 local engineering deliverables.
+Commands actually executed and exit codes:
+- `web`: `npm.cmd run build` -> exit 0 (`dist/assets/index-CBkD__Ga.js` 404.66 kB, built in 4.11s).
+- `.venv\Scripts\python.exe start.py test` (SQLite) -> exit 0 (29/29 passed in 32.417s).
+- `PG_BIN="C:\Program Files\PostgreSQL\17\bin" .venv\Scripts\python.exe scripts\test_postgres.py` (PostgreSQL 17) -> exit 0 (29/29 passed in 39.277s).
+- `.venv\Scripts\python.exe scripts\evaluate_deadlines.py --output evidence\deadlines.json` -> exit 0 (`OFFER_SWAP`: 10, `NO_SINGLE_SWAP`: 9, `KEEP_CART`: 40, `failures`: []).
+- `.venv\Scripts\python.exe scripts\simulate.py --city Bengaluru --pin 12.9716 77.5946 --budget 300 --diet veg --exclude peanut --dishes D2707 D2716 --lock D2707 --at 12:38 12:41 --by 13:15` -> exit 0 (`12:38 KEEP_CART` -> `12:41 OFFER_SWAP`, `D2716 -> D2724`, `save 46 INR and 7 min rating 4.0`).
+- `.venv\Scripts\python.exe audit.py --require-eight http://127.0.0.1:8772` (isolated temp SQLite server) -> exit 0 (21 PASS lines, 8 named typed tools).
+- `.venv\Scripts\python.exe -m tests.live_checkout 8772` -> exit 0 (`PASS independent SDK checkout, owner isolation, replay and cancellation`).
+- `.venv\Scripts\python.exe scripts\evaluate.py --base-url http://127.0.0.1:8772 --limit 40 --output evidence\local-intents.json` -> exit 2 (`BLOCKED before model requests. Zero attempted.`).
+- `npx.cmd playwright test --workers=1 --reporter=line` (`TWIGGY_URL=http://127.0.0.1:8772`, `CHROME_BIN=...chromium_headless_shell-1259...`) -> exit 0 (26/26 passed across `experience.spec.ts`, `explore.spec.ts`, `shop.spec.ts`, `themes.spec.ts` on 1366x900 and 390x844).
+- Repo & git-history secret scan -> 0 hits (`SECRET_HITS 0`, `HISTORY_SECRET_HITS 0`).
+Positive & negative paths traced:
+- Positive: `D2707` (locked) + `D2716` at 12:38 (`KEEP_CART`) -> 12:41 (`OFFER_SWAP` `D2724` saving ₹46 & 7 min) -> UI `Accept and review` stages fresh ₹92 preview (`orders == []`) -> decline keeps cart unchanged.
+- Negative: `test_direct_mcp_guest_vs_eval_token` verified guest `preview.` token succeeds on `search_restaurants` and fails (`isError=True`) on `add_to_cart`/`view_cart`/`deadline_plan`; `test_quantity_unknown_allergens_and_closed_store` verified unknown-allergen (`None`) candidates and closed stores yield `NO_SINGLE_SWAP` and preserve quantity=2 when valid; `test_deadline_crossed_before_quote_expiry` verified `place_order` rejects with `DEADLINE_MISSED` before quote expiry.
+Real failures caught and fixed during audit:
+1. `shop.spec.ts:46` failed 2/8 runs (`strict mode violation: locator('.drawer').getByText('Remove') resolved to 2 elements`) after `Guardian.tsx` introduced `"remove that target"` help text -> fixed to `sheet.getByRole("button", { name: "Remove" })`.
+2. `app/genie.py` `compact()` dropped `suggestion` and `reason` from time-of-day search results, `ALLOWED` omitted `deadline_plan`/`accept_swap`, `decline` missed `"Nahi!"` punctuation, and `edit_cart(swap)` crashed with `StopIteration` on missing/restricted targets -> fixed and covered in `tests/test_genie.py`.
+3. `Guardian.tsx` hardcoded `"min faster"` even for negative minute deltas, parsed `YYYY-MM-DDTHH:MM` only, and waited up to 15s after `latest_checkout` crossed -> fixed with signed delta text, safe `parseDeadline`, secondary alternative list, and boundary timeout.
+Unresolved / blocked items:
+- Live OpenAI-compatible model evaluation (`M4`/`M6` real provider runs) blocked: no `MODEL_API_KEY` / `MODEL_NAME` configured in this environment.
+- Public HTTPS deployment (`P6` live host verification) pending owner hosting choice and deployment authorization.
+- Optional P5D Voice & P5E Group Orders remain unimplemented.

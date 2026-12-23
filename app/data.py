@@ -32,6 +32,7 @@ from sqlalchemy import (
 
 ROOT = Path(__file__).resolve().parents[1]
 ZIP = ROOT / "data" / "twiggy_genie_v1.zip"
+OFFICIAL_SHA256 = "c05d33d4d9099778d618b759b38c6c995690047e83b50cb12ba56ad35ce5c68f"
 db_url = os.getenv("DATABASE_URL") or f"sqlite:///{ROOT / 'local.db'}"
 if db_url.startswith(("postgresql://", "postgres://")):
     db_url = "postgresql+psycopg://" + db_url.split("://", 1)[1]
@@ -97,6 +98,21 @@ def as_profile(value):
 
 
 def catalogue():
+    if not ZIP.exists():
+        url = os.getenv("TWIGGY_SEED_URL", "").strip()
+        if not url:
+            raise FileNotFoundError(
+                f"Missing official dataset at {ZIP}. Provision data/twiggy_genie_v1.zip or set TWIGGY_SEED_URL."
+            )
+        import httpx
+        ZIP.parent.mkdir(parents=True, exist_ok=True)
+        with httpx.Client(timeout=60, follow_redirects=True) as http:
+            data = http.get(url).raise_for_status().content
+        if hashlib.sha256(data).hexdigest() != OFFICIAL_SHA256:
+            raise ValueError("Downloaded dataset SHA-256 mismatch.")
+        tmp_zip = ZIP.with_suffix(".tmp")
+        tmp_zip.write_bytes(data)
+        tmp_zip.replace(ZIP)
     with zipfile.ZipFile(ZIP) as z:
         return tuple(
             json.loads(z.read("twiggy_genie_v1/" + name + ".json"))
@@ -106,11 +122,8 @@ def catalogue():
 
 def seed():
     from .migrations import migrate, transaction
-    stores, items = catalogue()
-    ids = {r["id"] for r in stores}
-    counts = Counter(d["restaurant_id"] for d in items)
-    if len(stores)!=120 or ids!={f"R{i:03d}" for i in range(1,121)} or {d["id"] for d in items}!={f"D{i:04d}" for i in range(1,3001)} or set(counts) != ids or set(counts.values()) != {25}:
-        raise ValueError("Check v1 seed relationship counts")
+    expected_stores = {f"R{i:03d}" for i in range(1, 121)}
+    expected_dishes = {f"D{i:04d}" for i in range(1, 3001)}
     with transaction() as conn:
         migrate(conn)
         current = tuple(
@@ -118,13 +131,33 @@ def seed():
             for t in (restaurants, dishes)
         )
         if current == (0, 0):
+            stores, items = catalogue()
+            ids = {r["id"] for r in stores}
+            counts = Counter(d["restaurant_id"] for d in items)
+            if (
+                len(stores) != 120
+                or ids != expected_stores
+                or {d["id"] for d in items} != expected_dishes
+                or set(counts) != ids
+                or set(counts.values()) != {25}
+            ):
+                raise ValueError("Check v1 seed relationship counts")
             conn.execute(restaurants.insert(), stores)
             conn.execute(dishes.insert(), items)
-        elif (current != (len(stores), len(items)) or set(conn.scalars(select(restaurants.c.id))) != ids
-              or dict(conn.execute(select(dishes.c.id,dishes.c.restaurant_id)).all()) != {d["id"]:d["restaurant_id"] for d in items}):
-            raise RuntimeError(
-                "Existing database has unexpected row counts. Inspect before continuing."
+        else:
+            existing_counts = Counter(
+                conn.scalars(select(dishes.c.restaurant_id)).all()
             )
+            if (
+                current != (120, 3000)
+                or set(conn.scalars(select(restaurants.c.id))) != expected_stores
+                or set(conn.scalars(select(dishes.c.id))) != expected_dishes
+                or set(existing_counts) != expected_stores
+                or set(existing_counts.values()) != {25}
+            ):
+                raise RuntimeError(
+                    "Existing database has unexpected row counts. Inspect before continuing."
+                )
 
 
 def choices():

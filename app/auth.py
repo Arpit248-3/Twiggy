@@ -7,6 +7,7 @@ import time
 import uuid
 from collections import deque
 
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -74,9 +75,16 @@ def resolve(auth):
                                   sessions.c.expires>int(time.time()))).mappings().first()
 
 
+def is_https(request):
+    host = request.headers.get("host","")
+    if host.startswith(("127.0.0.1","localhost")):
+        return request.url.scheme == "https"
+    return bool(os.getenv("PUBLIC_HOSTS")) or request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https"
+
+
 def same_origin(request):
     host = request.headers.get("host","")
-    scheme = "https" if os.getenv("PUBLIC_HOSTS") else request.url.scheme
+    scheme = "https" if is_https(request) else "http"
     if request.headers.get("origin") != f"{scheme}://{host}":
         raise HTTPException(403,"Use the app from its own site.")
 
@@ -107,10 +115,10 @@ class Signup(Credentials):
     profile: Delivery
 
 
-def signed(token):
+def signed(token,secure=False):
     response = JSONResponse({"ok": True})
     response.set_cookie(COOKIE,token, max_age=LIFETIME, httponly=True, samesite="strict",
-                        secure=bool(os.getenv("PUBLIC_HOSTS")), path="/api")
+                        secure=secure, path="/api")
     return response
 
 
@@ -119,7 +127,7 @@ def signup(request: Request, data: Signup):
     same_origin(request)
     rate(request,"signup",30)
     try:
-        return signed(create(normalize(data.profile),data.email.casefold(),data.password))
+        return signed(create(normalize(data.profile),data.email.casefold(),data.password),is_https(request))
     except IntegrityError:
         raise HTTPException(409,"Email unavailable. Try signing in.")
 
@@ -134,7 +142,7 @@ def login(request: Request, data: Credentials):
     if not secrets.compare_digest(password_hash(data.password,saved.partition(".")[0]),saved):
         raise HTTPException(401,"Check your email and password.")
     with transaction() as conn:
-        return signed(issue_session(conn,user.id))
+        return signed(issue_session(conn,user.id),is_https(request))
 
 
 @router.post("/api/logout")
@@ -165,3 +173,30 @@ def save(request: Request, p: Delivery):
         conn.execute(carts.update().where(carts.c.user_id==user.id).values(
             version=carts.c.version+1,updated=int(time.time())))
     return {"profile":p,"email":user.email}
+
+# Process-local, expiring read-only guest filters. No evaluator or cart is allocated.
+preview_cipher=Fernet(Fernet.generate_key())
+
+
+@router.post("/api/guest")
+def guest(request:Request,p:Profile):
+    rate(request,"guest",180)
+    signed=preview_cipher.encrypt(normalize(p).model_dump_json().encode())
+    return {"token":"preview."+signed.decode()}
+
+
+def transport_identity(credential):
+    if not credential.startswith("Bearer preview."):
+        return resolve(credential)
+    try:
+        profile=Profile.model_validate_json(preview_cipher.decrypt(credential[15:].encode(),ttl=LIFETIME))
+        return {"id":None,"profile":profile.model_dump()}
+    except (InvalidToken,ValueError):
+        return None
+
+
+def owner_id(ctx):
+    uid=ctx.request_context.request.state.user_id
+    if not uid:
+        raise ValueError("Sign in to use this tool.")
+    return uid

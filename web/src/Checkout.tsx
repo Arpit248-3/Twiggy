@@ -1,3 +1,4 @@
+import {Guardian} from "./Guardian";
 import {useState,useEffect,useRef} from "react";
 import {api,tool,type Shop,type Cart} from "./Shop";
 
@@ -151,6 +152,7 @@ export function Checkout({shop,chat=false}:{shop:Shop,chat?:boolean}){
         {controller.current&&<button type="button" onClick={()=>controller.current?.abort()}>Stop</button>}
       </form>}
     </>}
+    {!!cart?.lines.length&&<Guardian shop={shop} onAccepted={()=>send("review")}/>}
     {trace.length>0&&<details open><summary>Tool activity</summary>{trace.map((x,i)=><small key={i}>{x}</small>)}</details>}
     {notice&&<p role="status">{notice}</p>}
     {review&&!expired?<article>

@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .catalogue import Filters, Menu, Search, read, search
-from . import auth, commerce, orders, tracking
+from . import auth, commerce, orders, tracking, guardian
 from .data import ROOT, as_profile, Profile, choices, new_guest, resolve, seed
 
 web = ROOT / "web" / "dist"
@@ -23,7 +23,7 @@ hosts = ["localhost", "127.0.0.1"] + [
     x.strip() for x in os.getenv("PUBLIC_HOSTS", "").split(",") if x.strip()
 ]
 mcp = FastMCP(
-    "Twiggy catalogue",
+    "Twiggy Genie",
     stateless_http=True,
     json_response=True,
     log_level="WARNING",
@@ -55,6 +55,7 @@ def search_restaurants(
     max_eta_min: int | None = None,
     min_rating: float = 0,
     spice_min: int = 0,
+    time_preference: bool = False,
 ) -> Search:
     """Open restaurants and eligible dishes. Price cap is inclusive, rating is for the store."""
     filters = Filters(
@@ -64,12 +65,14 @@ def search_restaurants(
         max_eta_min=max_eta_min,
         min_rating=min_rating,
         spice_min=spice_min,
+        time_preference=time_preference,
     )
     return search(ctx.request_context.request.state.profile, filters)
 
 
 commerce.register(mcp)
 orders.register(mcp)
+guardian.register(mcp)
 transport = mcp.streamable_http_app()
 
 
@@ -128,7 +131,7 @@ def options():
 @asynccontextmanager
 async def client(credential):
     # Same deployment, via the official SDK. No traffic or credentials sent to a third party.
-    if not await run_in_threadpool(resolve, credential):
+    if not await run_in_threadpool(auth.transport_identity, credential):
         raise HTTPException(401, "Refresh to start a new catalogue session")
     async with (
         httpx.AsyncClient(
@@ -173,7 +176,9 @@ async def menu(request: Request, restaurant_id: str):
 
 @app.post("/api/tools/{name}")
 async def gateway(request: Request, name: str, arguments: dict):
-    if name not in {"add_to_cart","view_cart","edit_cart","preview_order","place_order","track_order","cancel_order"}:
+    if not await run_in_threadpool(resolve,auth.authorization(request)):
+        raise HTTPException(401,"Sign in to manage your cart.")
+    if name not in {"add_to_cart","view_cart","edit_cart","preview_order","place_order","track_order","cancel_order","deadline_plan","accept_swap"}:
         raise HTTPException(404,"Unknown tool")
     return await via_mcp(request,name,arguments)
 
@@ -201,7 +206,7 @@ async def gated_mcp(scope, receive, send):
     if scope["type"] != "http" or scope["path"] != "/mcp":
         return await JSONResponse({"detail": "Not found"}, 404)(scope, receive, send)
     request = Request(scope)
-    row = await run_in_threadpool(resolve, request.headers.get("authorization", ""))
+    row = await run_in_threadpool(auth.transport_identity, request.headers.get("authorization", ""))
     if row is None:
         return await JSONResponse(
             {"error": "Bearer token required"},

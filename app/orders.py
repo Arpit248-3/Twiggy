@@ -2,13 +2,14 @@
 import json
 import secrets
 import time
+from time import time as delivery_time
 import uuid
 
 from mcp.server.fastmcp import Context
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from .auth import digest
+from .auth import digest, owner_id
 from .commerce import Cart, Limits, locked
 from .migrations import events, order_lines, orders, quotes, transaction
 
@@ -49,7 +50,7 @@ def snapshot(b,cart):
 
 def preview(uid):
     with locked(uid) as b:
-        cart=b.calculate()
+        cart=b.calculate(now=delivery_time())
         if not cart.lines:
             return Result(code="CART_EMPTY",message="Add an eligible dish first.",cart=cart)
         if cart.code!="OK":
@@ -75,7 +76,7 @@ def place(uid,confirmation_id,challenge_id=None):
             return Result(code="QUOTE_EXPIRED",message="Preview expired. Review the basket again.")
         if b.version!=q.snapshot["cart"]["version"]:
             return Result(code="STALE_CART",message="Your basket or profile changed. Preview again.")
-        cart=b.calculate()
+        cart=b.calculate(now=delivery_time())
         if cart.code!="OK":
             return Result(code=cart.code,message=cart.message,cart=cart)
         if not cart.lines or snapshot(b,cart)!=q.snapshot:
@@ -94,7 +95,7 @@ def place(uid,confirmation_id,challenge_id=None):
         now=time.time()
         if now>=q.expires:
             return Result(code="QUOTE_EXPIRED",message="Preview expired.")
-        if cart.limits.deadline is not None and now+60*cart.eta_min>cart.limits.deadline:
+        if cart.limits.deadline is not None and delivery_time()+60*cart.eta_min>cart.limits.deadline:
             return Result(code="DEADLINE_MISSED",message="Estimated arrival is too late.")
         oid=uuid.uuid4().hex
         db.execute(orders.insert().values(id=oid,user_id=uid,quote_id=key,cart=cart.model_dump(),
@@ -150,29 +151,29 @@ def register(mcp):
     @mcp.tool()
     def preview_order(ctx: Context) -> Result:
         """Issue a five minute quote without ordering. Present it and wait for explicit consent."""
-        return preview(ctx.request_context.request.state.user_id)
+        return preview(owner_id(ctx))
 
     @mcp.tool()
     def place_order(ctx: Context, confirmation_id: str, challenge_id: str|None=None) -> Result:
         """After explicit approval only. Above INR 2000 ask separately before sending the returned challenge_id."""
-        return place(ctx.request_context.request.state.user_id,confirmation_id,challenge_id)
+        return place(owner_id(ctx),confirmation_id,challenge_id)
 
     @mcp.tool()
     def track_order(ctx: Context, order_id: str) -> Result:
         """Reconcile and read your own simulated order and durable timeline."""
         with transaction() as db:
-            return reconcile(db,ctx.request_context.request.state.user_id,order_id)
+            return reconcile(db,owner_id(ctx),order_id)
 
     @mcp.tool()
     def cancel_order(ctx: Context, order_id: str) -> Result:
         """Cancel your own simulated order only before preparation starts."""
         with transaction() as db:
-            return reconcile(db,ctx.request_context.request.state.user_id,order_id,True)
+            return reconcile(db,owner_id(ctx),order_id,True)
 
     @mcp.tool()
     def decline_order(ctx: Context, confirmation_id: str) -> Result:
         """Invalidate an open quote without changing the cart."""
-        uid=ctx.request_context.request.state.user_id
+        uid=owner_id(ctx)
         with locked(uid) as b:
             b.conn.execute(quotes.update().where(quotes.c.user_id==uid,
                 quotes.c.id==digest(confirmation_id),quotes.c.state.in_(["OPEN","SECOND"])).values(state="DECLINED"))

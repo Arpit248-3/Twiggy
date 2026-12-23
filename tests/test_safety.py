@@ -70,3 +70,29 @@ class Safety(RealService):
         self.assertEqual(self.tool(c,"add_to_cart",dish_id="D0001")["eta_min"],10)
         self.assertEqual(c.post("/api/profile",json=p).status_code,200)
         self.assertEqual(self.tool(c,"view_cart")["code"],"DIET_CONFLICT")
+
+    def test_guest_read_only(self):
+        token=self.client.post("/api/guest",json=PROFILE).json()["token"]
+        headers={"authorization":"Bearer "+token}
+        self.assertEqual(self.client.post("/api/browse",json={"query":"D0001"},headers=headers).json()["matches"],1)
+        self.assertEqual(self.client.post("/api/tools/add_to_cart",json={"dish_id":"D0001"},headers=headers).status_code,401)
+        self.assertEqual(self.client.get("/api/profile",headers=headers).status_code,401)
+
+    def test_direct_mcp_guest_vs_eval_token(self):
+        from app.main import client as mcp_client
+        guest_token="Bearer "+self.client.post("/api/guest",json=PROFILE).json()["token"]
+        eval_token="Bearer "+self.client.post("/api/eval/token",json=PROFILE).json()["token"]
+        async def probe():
+            async with mcp_client(guest_token) as guest, mcp_client(eval_token) as ev:
+                found=await guest.call_tool("search_restaurants",{"query":"D0001"})
+                self.assertFalse(found.isError)
+                self.assertEqual(found.structuredContent["matches"],1)
+                for tool_name,args in [("add_to_cart",{"dish_id":"D0001"}),("view_cart",{}),("deadline_plan",{})]:
+                    denied=await guest.call_tool(tool_name,args)
+                    self.assertTrue(denied.isError)
+                added=await ev.call_tool("add_to_cart",{"dish_id":"D0001"})
+                self.assertFalse(added.isError)
+                self.assertEqual(added.structuredContent["total"],343)
+                viewed=await ev.call_tool("view_cart",{})
+                self.assertEqual(viewed.structuredContent["total"],343)
+        self.client.portal.call(probe)

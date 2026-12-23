@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy import select, delete
 
+from .auth import owner_id
 from .catalogue import Dish, restrictions, location, travel
 from .data import dishes, restaurants, as_profile, Diet
 from .migrations import carts, lines, users, transaction
@@ -171,18 +172,18 @@ def register(mcp):
     @mcp.tool()
     def view_cart(ctx: Context) -> Cart:
         """Refresh the verified user's basket, restrictions, total and estimated time."""
-        with locked(ctx.request_context.request.state.user_id) as b:
+        with locked(owner_id(ctx)) as b:
             return b.calculate()
 
     @mcp.tool()
     def add_to_cart(ctx: Context, dish_id: str, quantity: StrictInt=1, expected_version: StrictInt|None=None) -> Cart:
         """Add a positive quantity to this user's single-kitchen cart. Check code and version."""
-        with locked(ctx.request_context.request.state.user_id) as b:
+        with locked(owner_id(ctx)) as b:
             return b.edit("add",dish_id,quantity,expected_version=expected_version)
 
     @mcp.tool()
     def edit_cart(ctx: Context, action: Action, dish_id: str="", quantity: StrictInt=1,
                   replacement_id: str="", expected_version: StrictInt|None=None, limits: Limits|None=None) -> Cart:
         """Edit one basket. Set replaces quantity. Swap needs replacement_id. Limits replaces active constraints."""
-        with locked(ctx.request_context.request.state.user_id) as b:
+        with locked(owner_id(ctx)) as b:
             return b.edit(action,dish_id,quantity,replacement_id,expected_version,limits)

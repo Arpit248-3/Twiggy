@@ -1,9 +1,11 @@
 # Current checkpoint
 
-P4 partial · 23 Dec 2026 · Windows, main
+P5 verified locally · P6 release prep ready · 23 Dec 2026 · Windows, main
 
-M1–M5 and G1–G3 local. Added checkout, orders, encrypted-review chat controls, opt-in usual meal and account-scoped SSE. npm run build and npm run test:e2e -- --workers=1 shop.spec.ts passed 4/4 on 390/1366. Keyboard decline left history empty. Approval stored ₹343, refresh retained one order, cancellation persisted. Live stream opened. tests.test_tracking and tests.test_genie passed 4/4. Changing a dish from ₹343 to ₹381 invalidated the previous suggestion, refreshed suggestion loaded without purchase. Verified owner isolation, event cursor, forget and 401. Model UI streaming, live reconnect and full public flow pending.
+Verified locally: M1–M3, M5, G1–G3, P5A/P5B Deadline Guardian (`59/59` synthetic cases + `R109` 12:38→12:41 simulation), P5C IST time-of-day ranking & Hinglish consent paths, and offline Genie orchestrator guardrails.
+Checks run on final code: `npm run build` (0), SQLite `start.py test` (29/29), PostgreSQL 17 `scripts/test_postgres.py` (29/29), `audit.py --require-eight` (21/21), `tests.live_checkout` (PASS), `scripts/evaluate_deadlines.py` (59/59), `scripts/simulate.py` (0), `scripts/evaluate.py --limit 40` (exit 2, cleanly blocked with 0/40 attempted), Playwright `test:e2e -- --workers=1` (26/26 across 1366×900 and 390×844), and repo/history secret scan (0 hits).
+Documentation ready: `README.md`, `ARCHITECTURE.md`, `.env.example`, `docs/VERIFICATION.md`, `docs/AI-USAGE.md` (including 553-char 3-line submission draft).
 
-Next step — P5 deadline and suggestion service, isolated cases, then cross-phase regression and release prep.
-
-See docs/VERIFICATION.md for prior phases. No remote or publication. Use the project .venv Python. Keep the original local.db and dataset private.
+Blocked / pending owner action:
+1. Supply funded `MODEL_API_KEY` and `MODEL_NAME` (optional `MODEL_BASE_URL`) and run `scripts/evaluate.py --allow-paid --limit 40 --output evidence/local-intents.json` to unlock live M4/M6/Hinglish LLM metrics.
+2. Deploy container/app to a persistent HTTPS host with PostgreSQL + `PUBLIC_HOSTS` + `data/twiggy_genie_v1.zip` (or `TWIGGY_SEED_URL`), then run `audit.py --require-eight <https-url>`, `scripts/evaluate.py --base-url <https-url> --allow-paid`, and incognito/Inspector verification before competition submission.

@@ -1,5 +1,6 @@
 """Read-only commerce logic. Every quote, quantity or order in future must revalidate."""
 
+from datetime import datetime, timedelta, timezone
 import math
 
 from pydantic import BaseModel, Field
@@ -33,6 +34,8 @@ class Menu(BaseModel):
 
 
 class Search(BaseModel):
+    suggestion: Dish | None = None
+    reason: str | None = None
     restaurants: list[Menu]
     matches: int
     restaurant_count: int
@@ -41,6 +44,7 @@ class Search(BaseModel):
 
 
 class Filters(BaseModel):
+    time_preference: bool = False
     query: str = Field(default="", max_length=90)
     cuisine: str = ""
     max_price: int | None = Field(default=None, ge=0)
@@ -156,10 +160,32 @@ def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None =
     return sorted(result, key=lambda x: (-x.rating, x.restaurant_id))
 
 
-def search(p, filters):
+def recommend(items,hour):
+    if not items:
+        return None,None
+    if 5<=hour<11:
+        meal,terms="breakfast",("idli","dosa","upma","paratha","vada")
+    elif 11<=hour<16:
+        meal,terms="lunch",("thali","rice","biryani","bowl")
+    elif 16<=hour<19:
+        meal,terms="snack",("chaat","puri","pav","roll")
+    else:
+        meal,terms="dinner",("dal","khichdi","curry","masala","biryani")
+    def match(d):
+        return any(word in d.name.casefold() for word in terms)
+    dish=min(items,key=lambda d:(not match(d),-d.rating,d.eta_min,d.price,d.id))
+    reason=meal.title()+" pick" if match(dish) else "Top eligible rating"
+    return dish,f"{reason} · {dish.price} INR · {dish.eta_min} min estimated · ★ {dish.rating:.1f}"
+
+
+def search(p, filters, hour=None):
     menus = read(p, filters=filters)
     items = [d for m in menus for d in m.dishes]
+    if hour is None:
+        hour = datetime.now(timezone(timedelta(hours=5,minutes=30))).hour
+    suggestion,reason=recommend(items,hour) if filters.time_preference else (None,None)
     return Search(
+        suggestion=suggestion,reason=reason,
         restaurants=menus,
         matches=len(items),
         restaurant_count=len(menus),
