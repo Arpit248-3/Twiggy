@@ -2,7 +2,13 @@
 
 MCP-native AI food-ordering application with per-user isolated accounts, server-enforced dietary/allergen/budget guardrails, single-use quote approvals (including a separate second challenge above ₹2,000), durable timestamp-driven simulated delivery tracking, and the signature **Deadline Guardian** one-change cart optimiser.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, schema, state machines, and trade-offs.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, schema, state machines, and trade-offs. See [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md) and [docs/PRODUCTION-AUDIT.md](docs/PRODUCTION-AUDIT.md) for the latest verification proofs.
+
+## Live Deployment
+
+- **Live Web App & MCP Endpoint**: `https://twiggy-19eq.onrender.com` (`POST https://twiggy-19eq.onrender.com/mcp`)
+- **Health & UptimeRobot Keep-Alive**: `GET https://twiggy-19eq.onrender.com/health` returns `200 {"service":"twiggy","cities":6}` in `< 0.3s` from cached startup options without scanning menus or calling external LLMs — suitable for a 5-minute UptimeRobot ping to prevent cold spin-downs.
+- **Verified Live MCP Catalogue Audit (`audit.py --require-eight https://twiggy-19eq.onrender.com`)**: `21/21` checks passed (exit `0`), all 8 mandatory tools and typed schemas discovered, 6 seed cities verified.
 
 ## Feature Status Matrix
 
@@ -11,16 +17,16 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, schema, state mac
 | **M1** · Accounts, sessions, delivery pin, diet, allergens, budget, per-user isolation | **Verified locally** | `scrypt` password hashes, `HttpOnly` SameSite=Strict sessions, strict Origin checks, SQLite & PostgreSQL 17 tests |
 | **M2** · 120 restaurants, 3,000 dishes, filters, Haversine ETA, closed-store denial, lifecycle | **Verified locally** | Parallel prep + `ceil(km * 60 / 20)` travel; timestamps reconciled durably across restarts |
 | **M3** · Streamable HTTP `/mcp`, `/api/eval/token`, 8 mandatory tools + schemas | **Verified locally** | `audit.py --require-eight` and `tests.live_checkout` pass via official MCP `ClientSession` |
-| **M4** · Genie natural-language loop, multi-turn edits, clarifying question, consent | **Partially verified / Blocked live** | Bounded OpenAI Responses + Chat Completions (`/chat/completions` for Gemini/Groq/OpenRouter) orchestrator, encrypted consent state, outage fallback, and synthetic transport tests verified; live LLM calls blocked pending `MODEL_API_KEY` and `MODEL_NAME` |
-| **M5** · Server guardrails, `> ₹2,000` second challenge, prompt-injection containment | **Verified locally** | Merchant `description` stripped from tools/LLM; monotonic `restrict()`; race & replay tests pass |
-| **M6** · End-to-end 40-intent evaluation (`scripts/evaluate.py`) | **Blocked** | Harness implemented and verified cleanly blocked (`exit 2`, `0/40 attempted`) when provider key is unset |
-| **G1** · Streaming NDJSON trace, live cart visibility, readable tool outcomes | **Verified locally** | Stream parser, abort/stop, and redacted traces verified; live model stream pending provider key |
+| **M4** · Genie natural-language loop, multi-turn edits, clarifying question, consent | **Verified locally & controlled transports; live eval archived pre-patch** | Deterministic pre-LLM constraint extraction (`app/intent.py`), bounded OpenAI Responses + Chat Completions + 429/5xx/timeout failover (`app/genie.py`), encrypted consent state, offline fallback, and controlled HTTP transport suites pass (`52/52`) |
+| **M5** · Server guardrails, `> ₹2,000` second challenge, prompt-injection containment | **Verified locally** | Merchant `description` stripped from tools/LLM; monotonic `restrict()`; quote/challenge invalidation on mutations; race & replay tests pass |
+| **M6** · End-to-end 40-intent evaluation (`scripts/evaluate.py`) | **Pre-patch archive (`26/40`, `25/40`); rerun gated by owner** | Harness verified with `--delay` pacing & clean offline gate (`exit 2`, `0` spend); historical `26/40` & `25/40` archives predate `d45bb44` safety fixes |
+| **G1** · Streaming NDJSON trace, live cart visibility, readable tool outcomes | **Verified locally** | Proxy-safe streaming (`Cache-Control: no-cache`, `X-Accel-Buffering: no`), Hero Ask Genie bar, pre-cart constraint chips, and redacted traces verified |
 | **G2** · Opt-in meal memory (`Your usual`) with revalidation & forget cutoff | **Verified locally** | Revalidates current prices/diet/allergens; cutoff removes prior remembered suggestions |
-| **G3** · Private resumable SSE order tracking (`GET /api/events`) | **Verified locally** | Cookie-authenticated SSE with `Last-Event-ID` cursor deduplication and owner isolation |
+| **G3** · Private resumable SSE order tracking (`GET /api/events`) | **Verified locally** | Cookie-authenticated SSE (`retry: 500`, `Cache-Control: no-cache`) with `Last-Event-ID` cursor deduplication verified by Playwright CDP test |
 | **Innovation (P5A/P5B)** · Deadline Guardian & one-change cart optimiser | **Verified locally** | `59/59` synthetic deadline cases pass; UI, MCP, and `scripts/simulate.py` verified |
-| **Bonus (P5C)** · Time-of-day IST ranking, Hinglish & Bhashini Indic NLP | **Verified locally (ranking/pipeline/consent) / Blocked live (keys)** | `Asia/Kolkata` breakfast/lunch/snack/dinner ranking, Hinglish `haan`/`nahi` consent, and Bhashini ULCA translation (`app/translate.py`, 13 languages, `/api/browse` & `/api/chat`) verified against synthetic transports; live Bhashini & LLM keys pending |
-| **Bonus (P5D/P5E)** · Voice ordering & shared-link group carts | **Not implemented** | Excluded from release UI |
-| **P6 Hosting** · Public HTTPS deployment & external client verification | **Blocked** | Containerfile (`Dockerfile`) ready; pending owner hosting provisioning & public URL |
+| **Bonus (P5C)** · Time-of-day IST ranking, Hinglish & Bhashini Indic NLP | **Verified locally (ranking/parsing/doubles) / Unconfigured live (`BHASHINI_*`)** | `Asia/Kolkata` breakfast/lunch/snack/dinner ranking, multilingual constraint extraction, and Bhashini ULCA translation (`app/translate.py`, 13 languages) pass against controlled transports; live `BHASHINI_*` keys optional |
+| **Bonus (P5D/P5E)** · Voice ordering (P5D implemented; P5E excluded) | **P5D verified locally (UI controls/safety/doubles)** | `web/src/useVoiceGenie.ts` Web Speech STT (`en-IN`, `hi-IN`, `kn-IN`, etc.) + TTS readback + Mute/Stop + editable safety highlight + Bhashini `POST /api/voice/transcribe` & `/api/voice/speak` (`503` when unconfigured); physical hardware audio capture skipped in headless CI. P5E group carts not implemented |
+| **P6 Hosting** · Public HTTPS deployment & live verification | **Verified live (read-only & MCP audit)** | Live at `https://twiggy-19eq.onrender.com`; HTTPS `301` redirect, trusted-host & `/mcp` `401` guardrails, 5-theme desktop/phone UI (`0` console errors/overflow), all 6 seed cities, and `audit.py --require-eight` (`21/21`) verified |
 
 ## Clean-Clone Setup (Windows / Linux)
 
@@ -79,43 +85,52 @@ All eight mandatory tools preserve their exact names and typed Pydantic schemas 
 | `deadline_plan` | `{}` | Compute arrival, `latest_checkout`, and ranked one-change lock-preserving swap alternatives |
 | `accept_swap` | `fingerprint` | Revalidate and atomically apply a proposed swap; requires fresh `preview_order` + approval to order |
 
-## Verification & Measured Local Results
+## Verification & Measured Local & Live Results
 
-All tests below were run on clean disposable SQLite/PostgreSQL databases (never mutating `local.db`) against the current working state:
+All local tests below ran on clean disposable SQLite and PostgreSQL 17 databases (never mutating `local.db` or the production Neon database). Live checks on `https://twiggy-19eq.onrender.com` used read-only endpoints, stateless guest tokens, and `audit.py --require-eight`:
 
 ```powershell
-# 1. Backend unit & integration suite (SQLite) — 34/34 passed (41.1s)
+# 1. Live Render health & MCP catalogue audit — 21/21 PASS checks, all 8 typed tools (exit 0)
+.venv\Scripts\python.exe audit.py --require-eight https://twiggy-19eq.onrender.com
+
+# 2. Backend unit & integration suite (SQLite) — 52/52 passed (81.991s, exit 0)
 .venv\Scripts\python.exe start.py test
 
-# 2. PostgreSQL 17 concurrency, isolation & migration suite — 34/34 passed (66.5s)
+# 3. PostgreSQL 17 concurrency, isolation & migration suite — 52/52 passed (73.266s, exit 0)
 $env:PG_BIN="C:\Program Files\PostgreSQL\17\bin"
 .venv\Scripts\python.exe scripts\test_postgres.py
 
-# 3. Synthetic Deadline Guardian casebook — 59/59 passed (OFFER_SWAP=10, NO_SINGLE_SWAP=9, KEEP_CART=40)
-.venv\Scripts\python.exe scripts\evaluate_deadlines.py --output evidence\deadlines.json
+# 4. Synthetic Deadline Guardian casebook — 59/59 passed (OFFER_SWAP=10, NO_SINGLE_SWAP=9, KEEP_CART=40)
+.venv\Scripts\python.exe scripts\evaluate_deadlines.py
 
-# 4. Isolated Deadline Guardian CLI clock demo (R109 12:38 -> 12:41) — exit 0
-.venv\Scripts\python.exe scripts\simulate.py --city Bengaluru --pin 12.9716 77.5946 --budget 300 --diet veg --exclude peanut --dishes D2707 D2716 --lock D2707 --at 12:38 12:41 --by 13:15
+# 5. Live HTTP/MCP discovery & SDK checkout smoke (against isolated server on port 8787)
+.venv\Scripts\python.exe audit.py --require-eight http://127.0.0.1:8787
+.venv\Scripts\python.exe -m tests.live_checkout 8787
 
-# 5. Live HTTP/MCP discovery & checkout smoke (against an isolated server on port 8772)
-.venv\Scripts\python.exe audit.py --require-eight http://127.0.0.1:8772
-.venv\Scripts\python.exe -m tests.live_checkout 8772
-
-# 6. Official 40-intent black-box AI evaluator — blocked without MODEL_API_KEY (exit 2, 0/40 attempted)
-.venv\Scripts\python.exe scripts\evaluate.py --base-url http://127.0.0.1:8772 --limit 40 --output evidence\local-intents.json
-
-# 7. Frontend TypeScript + Vite build & full Playwright E2E suite (1366x900 & 390x844) — 26/26 passed
+# 6. Frontend TypeScript + Vite build & full Playwright E2E suite (1366x900 & 390x844) — 36/36 passed (exit 0)
 Set-Location web
+npm run check
 npm run build
-$env:TWIGGY_URL="http://127.0.0.1:8772"
+$env:TWIGGY_URL="http://127.0.0.1:8787"
 npx playwright test --workers=1
 ```
+
+### Archived 40-Intent Evaluations (Pre-Patch)
+
+Two historical 40-intent black-box evaluations against `gemini-3.5-flash-lite` remain archived before the `d45bb44` safety/constraint patch (see [docs/PRODUCTION-AUDIT.md](docs/PRODUCTION-AUDIT.md)):
+- `evidence/local-intents-run1.json`: **26/40 passed** (`65%`, zero constraint violations, `average_calls: 5.775`, `median_s: 12.266`)
+- `evidence/local-intents.json`: **25/40 passed** (`62.5%`, zero constraint violations, `average_calls: 4.5`, `median_s: 7.8675`)
+- Both pre-patch archives reflect **5 known `twiggy_genie_v1` seed dataset mismatches** (not application bugs):
+  - **Case 5:** No matching paneer biryani in Pune and requests 10 portions within ₹400.
+  - **Cases 15 and 29:** No chicken biryani in Delhi or Pune.
+  - **Cases 20 and 34:** No open `Desserts`-category kitchen in Mumbai or Hyderabad.
+- Post-patch deterministic checks verify strict zero-match refusals, soy exclusions across all surfaces, browse non-mutation, and meal staging in `tests/test_audit.py` and `web/e2e/constraints.spec.ts`.
 
 ## Limitations & Safety Disclaimers
 
 - **Sample dataset only**: Allergen and dietary flags reflect the v1 sample JSON; cross-contact safety in real kitchens is unknown.
 - **Simulated commerce**: No real money, UPI, payments, or courier GPS are used; delivery ETA (`prep + ceil(km * 60 / 20)`) and status progressions are deterministic simulations.
-- **Live LLM evaluation pending**: End-to-end model metrics in `evidence/local-intents.json` remain `status: "blocked"` (`attempted: 0`) until funded `MODEL_API_KEY` and `MODEL_NAME` credentials are configured and `--allow-paid` is explicitly passed.
+- **Live external API & hardware boundaries**: Live `BHASHINI_*` translation/ASR/TTS keys are unset on the Render deployment (`/api/languages` reports `configured: false`), physical mic/speaker audio capture is skipped in headless CI, and a fresh post-patch paid 40-intent run requires funded `MODEL_API_KEY` + `--allow-paid`. See [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md).
 
 ## Competition Three-Line Draft (553 / 600 characters)
 

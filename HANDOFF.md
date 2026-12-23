@@ -1,5 +1,23 @@
 # Current checkpoint
 
+## 23 December 2026 · Complete Automated Audit, Render Live Verification & README Finalized
+
+See [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md) and [docs/PRODUCTION-AUDIT.md](docs/PRODUCTION-AUDIT.md) for the full checklist (`1.1`–`10.2`), exact commands, and proofs.
+
+- Verified locally after final code/test updates:
+  - `npm run check` (`tsc --noEmit`) and `npm run build` (`vite build`): exit `0`
+  - `start.py test` (SQLite): `52/52` passed (`81.991s`, exit `0`)
+  - `scripts/test_postgres.py` (PostgreSQL 17): `52/52` passed (`73.266s`, exit `0`)
+  - `scripts/evaluate_deadlines.py`: `59/59` passed (`OFFER_SWAP=10`, `NO_SINGLE_SWAP=9`, `KEEP_CART=40`, exit `0`)
+  - `audit.py --require-eight http://127.0.0.1:8787`: `21/21` PASS checks, all 8 typed MCP tools (exit `0`)
+  - `python -m tests.live_checkout 8787`: `PASS` (exit `0`)
+  - `npx playwright test --workers=1` (`1366×900` & `390×844`): `36/36` passed (`3.4m`, exit `0`)
+- Verified live on `https://twiggy-19eq.onrender.com`:
+  - `GET /health`: `200 {"service":"twiggy","cities":6}` in `0.219s`; HTTP -> HTTPS `301`; forged `Host` rejected (`403`); `/mcp` without/invalid bearer rejected (`401`)
+  - `audit.py --require-eight https://twiggy-19eq.onrender.com`: `21/21` PASS checks, all 8 typed tools (exit `0`)
+  - Stateless guest `/api/browse` across all 6 cities (`Bengaluru` `291`, `Chennai` `260`, `Delhi` `250`, `Hyderabad` `253`, `Mumbai` `232`, `Pune` `290`) and incognito Chromium 5-theme UI check (`1366×900` & `390×844`, `overflow=false`, `pageErrs=[]`, `consoleErrs=[]`)
+- External/hardware boundaries accurately marked `SKIPPED` in [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md): hardware mic/speaker capture in headless CI, unconfigured `BHASHINI_*` live keys, and post-patch paid 40-intent AI rerun (archived pre-patch runs: `26/40`, `25/40`, 5 known v1 seed mismatches).
+
 ## 23 December 2026 · Production audit of main at 614f86b
 
 Local changes and the proposed README update are documented in [the production audit](docs/PRODUCTION-AUDIT.md). No commit or deployment was made. The recorded Render health response applies to the previous deployment.

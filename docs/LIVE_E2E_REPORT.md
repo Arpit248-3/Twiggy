@@ -94,12 +94,12 @@ PASS four demo-pin matches under INR 300
 PASS price change removes all four
 PASS closed menu labelled
 PASS raw restaurant text excluded
-PASS Bengaluru / R001 / veg prices and prep match seed
-PASS Chennai / R030 / eggetarian prices and prep match seed
-PASS Delhi / R039 / eggetarian prices and prep match seed
-PASS Hyderabad / R028 / veg prices and prep match seed
-PASS Mumbai / R110 / eggetarian prices and prep match seed
-PASS Pune / R101 / veg prices and prep match seed
+PASS Bengaluru / R103 / jain prices and prep match seed
+PASS Chennai / R072 / jain prices and prep match seed
+PASS Delhi / R021 / veg prices and prep match seed
+PASS Hyderabad / R112 / veg prices and prep match seed
+PASS Mumbai / R104 / jain prices and prep match seed
+PASS Pune / R089 / nonveg prices and prep match seed
 Still missing from the eight tools: none
 PASS all eight names discovered
 PASS all eight typed schemas
