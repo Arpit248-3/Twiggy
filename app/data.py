@@ -202,19 +202,32 @@ def seed():
 
 
 def choices():
+    from .ml_location import get_city_pins
     with engine.connect() as conn:
         cities = sorted(conn.scalars(select(restaurants.c.city).distinct()))
         tags = sorted(
             {v for row in conn.scalars(select(dishes.c.allergens)) if row for v in row}
         )
-        return {"cuisines":sorted(conn.scalars(select(restaurants.c.cuisine).distinct())), "cities": cities, "allergens": tags, "diets": list(Diet.__args__)}
+        return {
+            "cuisines": sorted(conn.scalars(select(restaurants.c.cuisine).distinct())),
+            "cities": cities,
+            "city_pins": get_city_pins(),
+            "allergens": tags,
+            "diets": list(Diet.__args__),
+        }
 
 
 def normalize(p: Profile):
+    from .ml_location import resolve_city_name_sync
     options = choices()
-    p.city = next(
+    resolved = next(
         (c for c in options["cities"] if c.casefold() == p.city.strip().casefold()), ""
     )
+    if not resolved and p.city.strip():
+        res = resolve_city_name_sync(p.city)
+        if res.get("canonical_city"):
+            resolved = res["canonical_city"]
+    p.city = resolved
     p.allergens = sorted({s.strip().casefold().replace(" ", "_") for s in p.allergens})
     if not p.city or not set(p.allergens).issubset(options["allergens"]):
         from fastapi import HTTPException

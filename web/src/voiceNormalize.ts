@@ -26,14 +26,6 @@ const DEFAULT_CITIES = ["Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", 
 const DEFAULT_ALLERGENS = ["soy", "peanut", "tree_nut", "gluten", "dairy", "egg", "shellfish"];
 const DEFAULT_DIETS = ["veg", "jain", "eggetarian", "nonveg"];
 
-const CITY_ALIASES: Record<string, string> = {
-  bangalore: "Bengaluru",
-  madras: "Chennai",
-  newdelhi: "Delhi",
-  bombay: "Mumbai",
-  poona: "Pune",
-};
-
 const ALLERGEN_ALIASES: Record<string, string> = {
   soya: "soy",
   soybean: "soy",
@@ -130,15 +122,10 @@ function buildTargets(cities: string[], allergens: string[]): CandidateTarget[] 
   const out: CandidateTarget[] = [];
   const cityList = cities.length ? cities : DEFAULT_CITIES;
   const allergenList = allergens.length ? allergens : DEFAULT_ALLERGENS;
-  const cityByLower = new Map(cityList.map((c) => [c.toLowerCase(), c]));
 
   for (const c of cityList) {
     const lc = c.toLowerCase();
     out.push({ surface: lc, canonical: c, kind: "city", skeleton: consonantSkeleton(lc) });
-  }
-  for (const [alias, targetCity] of Object.entries(CITY_ALIASES)) {
-    const resolved = cityByLower.get(targetCity.toLowerCase()) || targetCity;
-    out.push({ surface: alias, canonical: resolved, kind: "city", skeleton: consonantSkeleton(alias) });
   }
   for (const a of allergenList) {
     const la = a.toLowerCase().replace(/_/g, "");
@@ -201,7 +188,7 @@ export function analyzeTranscript(
 
     if (ignored.has(lower) || STOPWORDS.has(lower)) continue;
 
-    // Exact regional alias or Indic synonym -> offer canonical chip (e.g. Poona -> Pune, soya -> soy).
+    // Indic synonym -> offer canonical chip (e.g. soya -> soy).
     const directAlias = targets.find(
       (t) => t.surface === lower && t.canonical.toLowerCase() !== lower && `${t.canonical.toLowerCase()}s` !== lower,
     );
@@ -235,7 +222,18 @@ export function analyzeTranscript(
       const len = Math.max(lower.length, t.surface.length);
 
       let matched = false;
-      if (len <= 5) {
+      if (t.kind === "city" && skel.length >= 2 && skel === t.skeleton && lower[0] === t.surface[0] && Math.abs(lower.length - t.surface.length) <= 2) {
+        matched = true;
+      } else if (
+        t.kind === "city" &&
+        Math.min(skel.length, t.skeleton.length) >= 4 &&
+        skelDl <= 1 &&
+        dl <= 4 &&
+        Math.abs(lower.length - t.surface.length) <= 1 &&
+        skel.slice(-3) === t.skeleton.slice(-3)
+      ) {
+        matched = true;
+      } else if (len <= 5) {
         matched = dl <= 1 && (lower[0] === t.surface[0] || skel === t.skeleton);
       } else if (len <= 8) {
         matched = dl <= 1 || (dl <= 2 && skel === t.skeleton);
@@ -276,6 +274,24 @@ export function analyzeTranscript(
       quantities,
     },
   };
+}
+
+export function extractVoiceGeoCandidates(
+  text: string,
+  options?: { cities?: string[]; ignoredRaws?: Set<string> },
+): Array<{ raw: string; start: number; end: number }> {
+  const known = new Set((options?.cities || DEFAULT_CITIES).map((c) => c.toLowerCase()));
+  const ignored = new Set(Array.from(options?.ignoredRaws || []).map((x) => x.toLowerCase()));
+  const out: Array<{ raw: string; start: number; end: number }> = [];
+  for (const m of text.matchAll(/\b(?:in|to|at|from|near)\s+([A-Za-z]{4,24})\b/gi)) {
+    const raw = m[1];
+    const lower = raw.toLowerCase();
+    if (known.has(lower) || ignored.has(lower) || STOPWORDS.has(lower)) continue;
+    const start = (m.index ?? 0) + m[0].lastIndexOf(raw);
+    out.push({ raw, start, end: start + raw.length });
+    if (out.length >= 2) break;
+  }
+  return out;
 }
 
 export function applyCorrection(text: string, correction: TranscriptCorrection): string {

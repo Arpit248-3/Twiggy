@@ -10,7 +10,7 @@ from pathlib import Path
 try:
     from dotenv import find_dotenv, load_dotenv
 
-    if sys.argv[1:] != ["test"]:
+    if sys.argv[1:] != ["test"] and os.getenv("TWIGGY_SKIP_DOTENV", "") != "1":
         load_dotenv(find_dotenv(usecwd=True) or (Path(__file__).resolve().parent / ".env"), override=False)
 except ImportError:
     pass

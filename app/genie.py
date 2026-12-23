@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, ml_allergens
+from . import auth, ml_allergens, ml_location
 from .intent import analyze_utterance, intent, targets, normalized, command, words
 from .commerce import Limits
 from .data import CANONICAL_ALLERGENS, normalize_custom_term, partition_allergens
@@ -587,6 +587,24 @@ class Session:
             original=intent(normalized(turn.text),options)
             if original.city and original.city!=cart["city"]:
                 scoped.city=original.city
+            for lc in original.location_candidates:
+                if lc not in scoped.location_candidates:
+                    scoped.location_candidates.append(lc)
+        unsupported_city_cand=""
+        if scoped.location_candidates:
+            known_lower={c.casefold() for c in (self.options.get("cities") or [])}
+            for cand in list(scoped.location_candidates):
+                if cand.casefold() in known_lower:
+                    continue
+                loc_res=await ml_location.resolve_city_name_async(cand)
+                canon=loc_res.get("canonical_city")
+                if canon:
+                    if not scoped.city or canon!=cart["city"]:
+                        scoped.city=canon
+                    scoped.terms=scoped.terms-words(cand)
+                elif loc_res.get("relation")=="unsupported" and loc_res.get("source")!="none":
+                    if not unsupported_city_cand:
+                        unsupported_city_cand=cand
         command_args=command(text,cart)
 
         old_limits=dict(cart["limits"])
@@ -723,6 +741,10 @@ class Session:
         if translation_error:
             yield frame("error",message=translation_error)
             return
+        if unsupported_city_cand and not (scoped.city and scoped.city!=cart["city"]):
+            cities_list=", ".join(self.options.get("cities") or [])
+            yield self.say(f"Delivery is currently unavailable in '{unsupported_city_cand}'. Serviceable cities are: {cities_list}. No items changed.")
+            return
         if scoped.city and scoped.city!=cart["city"]:
             with transaction() as db:
                 matches=db.execute(select(saved_recipients).where(
@@ -767,6 +789,23 @@ class Session:
             verified=self.result
             candidates={d["id"]:d for m in verified["restaurants"] for d in m["dishes"] if scoped.matches(m,d)}
             if not candidates:
+                if not scoped.cuisine and scoped.terms and verified is not None:
+                    clarify=await ml_allergens.clarify_out_of_catalogue_query(
+                        effective_text,
+                        {"diet":cart["diet"],"allergens":cart["allergens"],"custom_allergens":cart.get("custom_allergens",[])},
+                        cart.get("active_dislikes",[]),
+                        verified.get("restaurants",[]),
+                    )
+                    if clarify["conflict"]:
+                        reasons="; ".join(clarify["conflict_reasons"][:2])
+                        alt=", ".join(f"{d['name']} (₹{d['price']})" for d in clarify["closest_eligible"][:2])
+                        alt_msg=f" Closest eligible options in {cart['city']}: {alt}." if alt else ""
+                        yield self.say(f"'{clarify['query']}' is not on the current menu and conflicts with your active exclusions ({reasons}).{alt_msg} No items changed.")
+                        return
+                    if clarify["closest_eligible"]:
+                        alt=", ".join(f"{d['name']} (₹{d['price']}, {d['restaurant']})" for d in clarify["closest_eligible"][:3])
+                        yield self.say(f"'{clarify['query']}' is not on the current {cart['city']} menu. Closest eligible options: {alt}. No items changed.")
+                        return
                 yield self.no_match(cart,scoped)
                 return
         if cart["lines"] and scoped.order and not scoped.append:
@@ -785,6 +824,55 @@ class Session:
                     yield self.say(f"Updated constraints in {cart['city']} (budget ₹{cart['budget']}, {cart['diet']} diet, exclusions: {exclusions}). "
                                    f"Found {verified['matches']} eligible dish(es) across {verified['restaurant_count']} store(s). Choose from menus or ask Genie.")
                 return
+            if scoped.order or scoped.cuisine or scoped.browse or (scoped.city and scoped.city==cart["city"] and scoped.terms):
+                if verified is None:
+                    async for event in self.invoke("search_restaurants",{"cuisine":scoped.cuisine,"time_preference":True}):
+                        yield event
+                    verified=self.result
+                matched=[d for m in verified["restaurants"] for d in m["dishes"] if scoped.matches(m,d)]
+                if matched:
+                    yield self.say(f"Found {len(matched)} eligible dish(es) in {cart['city']} (top pick: {matched[0]['name']} at ₹{matched[0]['price']}). Choose from menus or enable an LLM key to add via chat.")
+                elif not scoped.cuisine and scoped.terms:
+                    clarify=await ml_allergens.clarify_out_of_catalogue_query(
+                        effective_text,
+                        {"diet":cart["diet"],"allergens":cart["allergens"],"custom_allergens":cart.get("custom_allergens",[])},
+                        cart.get("active_dislikes",[]),
+                        verified.get("restaurants",[]),
+                    )
+                    if clarify["conflict"]:
+                        reasons="; ".join(clarify["conflict_reasons"][:2])
+                        alt=", ".join(f"{d['name']} (₹{d['price']})" for d in clarify["closest_eligible"][:2])
+                        alt_msg=f" Closest eligible options in {cart['city']}: {alt}." if alt else ""
+                        yield self.say(f"'{clarify['query']}' is not on the current menu and conflicts with your active exclusions ({reasons}).{alt_msg} No items changed.")
+                    elif clarify["closest_eligible"]:
+                        alt=", ".join(f"{d['name']} (₹{d['price']}, {d['restaurant']})" for d in clarify["closest_eligible"][:3])
+                        yield self.say(f"'{clarify['query']}' is not on the current {cart['city']} menu. Closest eligible options: {alt}. No items changed.")
+                    else:
+                        yield self.no_match(cart,scoped)
+                else:
+                    yield self.no_match(cart,scoped)
+                return
+            if not turn.review_id and scoped.terms and not (scoped.terms&{"yes","no","ok","okay","nahi","haan","address","change"}):
+                clarify_quick=await ml_allergens.clarify_out_of_catalogue_query(
+                    effective_text,
+                    {"diet":cart["diet"],"allergens":cart["allergens"],"custom_allergens":cart.get("custom_allergens",[])},
+                    cart.get("active_dislikes",[]),
+                    [],
+                )
+                if clarify_quick["conflict"]:
+                    async for event in self.invoke("search_restaurants",{"time_preference":True}):
+                        yield event
+                    clarify_full=await ml_allergens.clarify_out_of_catalogue_query(
+                        effective_text,
+                        {"diet":cart["diet"],"allergens":cart["allergens"],"custom_allergens":cart.get("custom_allergens",[])},
+                        cart.get("active_dislikes",[]),
+                        self.result.get("restaurants",[]),
+                    )
+                    reasons="; ".join(clarify_full["conflict_reasons"][:2])
+                    alt=", ".join(f"{d['name']} (₹{d['price']})" for d in clarify_full["closest_eligible"][:2])
+                    alt_msg=f" Closest eligible options in {cart['city']}: {alt}." if alt else ""
+                    yield self.say(f"'{clarify_full['query']}' is not on the current menu and conflicts with your active exclusions ({reasons}).{alt_msg} No items changed.")
+                    return
             yield frame("error",message="Genie is offline. You can still use menus and your cart.")
             return
         profile={k:cart[k] for k in ("diet","city","budget","allergens")}

@@ -9,10 +9,12 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0",
+    "@types/leaflet": "^1.9.23",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^0.570.0",
     "motion": "^12.0.0",
-    "lucide-react": "^0.570.0"
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.58.0",

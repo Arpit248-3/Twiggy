@@ -103,6 +103,16 @@ saved_recipients = Table("saved_recipients", schema,
     Column("allergens", JSON, nullable=False, default=list),
     Column("custom_allergens", JSON, nullable=False, default=list),
     Column("created_at", Integer, nullable=False))
+city_resolution_cache = Table("city_resolution_cache", schema,
+    Column("raw_query", String, primary_key=True),
+    Column("canonical_city", String, nullable=True),
+    Column("relation", String, nullable=False),
+    Column("confidence", Float, nullable=False),
+    Column("lat", Float, nullable=True),
+    Column("lng", Float, nullable=True),
+    Column("reason", String, nullable=False),
+    Column("source", String, nullable=False),
+    Column("updated_at", String, nullable=False))
 if engine.dialect.name == "sqlite":
     @event.listens_for(engine, "connect")
     def configure(db, _):
@@ -171,3 +181,7 @@ def migrate(conn):
     if 7 not in done:
         saved_recipients.create(conn, checkfirst=True)
         conn.execute(revisions.insert().values(version=7))
+
+    if 8 not in done:
+        city_resolution_cache.create(conn, checkfirst=True)
+        conn.execute(revisions.insert().values(version=8))

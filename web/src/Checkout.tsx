@@ -8,7 +8,8 @@ import {ThemedSelect} from "./ThemedSelect";
 import {AnimatedScooter,ChefSteam,GenieAvatar,ThemeAmbience,VoiceEqualizer} from "./ThemeAccents";
 import {FoodImage} from "./Kitchen";
 import {useVoiceGenie} from "./useVoiceGenie";
-import {analyzeTranscript,applyCorrection} from "./voiceNormalize";
+import {analyzeTranscript,applyCorrection,extractVoiceGeoCandidates,type TranscriptCorrection} from "./voiceNormalize";
+import {MapLocationPicker} from "./MapLocationPicker";
 
 type Review={id:string,kind:"second"|"quote"|"swap",expires:number,cart:Cart};
 type Chat={role:string,content:string};
@@ -21,10 +22,6 @@ type PreferencePrompt={term:string,count:number,inferred_matches:string[],engine
 type RecipientSwitchPrompt={
   requested_city:string,current_city:string,cart_count:number,
   saved_matches:{id:string,label:string,recipient_name:string,city:string,diet?:string|null}[]
-};
-const GENIE_DEMO_PINS:Record<string,[number,number]>={
-  Bengaluru:[12.9716,77.5946],Chennai:[13.0827,80.2707],Delhi:[28.6139,77.2090],
-  Hyderabad:[17.3850,78.4867],Mumbai:[19.0760,72.8777],Pune:[18.5204,73.8567],
 };
 type Memory={enabled:boolean,cart?:Cart,previous?:number,fingerprint?:string};
 const clock=(at:number)=>new Date(at*1000).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit"});
@@ -175,9 +172,12 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   const [recipDiet,setRecipDiet]=useState("");
   const [recipAllergens,setRecipAllergens]=useState<string[]>([]);
   const [recipClearCart,setRecipClearCart]=useState(false);
+  const [recipServiceable,setRecipServiceable]=useState(true);
+  const [geoCorrections,setGeoCorrections]=useState<TranscriptCorrection[]>([]);
   const controller=useRef<AbortController|null>(null);
   const langTriggerRef=useRef<HTMLDivElement>(null);
   const cart=shop.cart;
+  const cityPins=opts?.city_pins||{};
   useEffect(()=>{
     setEditDiet(cart?.limits?.diet?String(cart.limits.diet):"");
   },[cart?.limits?.diet,editingConstraints]);
@@ -258,8 +258,9 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
                 setShowOneTimeForm(false);
                 setRecipClearCart((event.cart_count||0)>0);
                 {
-                  const pin=GENIE_DEMO_PINS[event.requested_city];
+                  const pin=cityPins[event.requested_city];
                   if(pin){setRecipLat(String(pin[0]));setRecipLng(String(pin[1]))}
+                  setRecipServiceable(true);
                 }
                 break;
               case "notice":outcome=event.message;setNotice(outcome);break;
@@ -319,6 +320,44 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   const voiceAnalysis=voice.fromVoice&&draft.trim()
     ?analyzeTranscript(draft,{cities:opts?.cities,allergens:opts?.allergens,ignoredRaws:new Set(ignoredRaws)})
     :null;
+  useEffect(()=>{
+    if(!voice.fromVoice||!draft.trim()){setGeoCorrections([]);return}
+    const cands=extractVoiceGeoCandidates(draft,{cities:opts?.cities,ignoredRaws:new Set(ignoredRaws)});
+    const localRaws=new Set((voiceAnalysis?.corrections||[]).map(c=>c.raw.toLowerCase()));
+    const pendingCands=cands.filter(c=>!localRaws.has(c.raw.toLowerCase()));
+    if(!pendingCands.length){setGeoCorrections([]);return}
+    const abort=new AbortController();
+    const timer=window.setTimeout(async()=>{
+      const next:TranscriptCorrection[]=[];
+      for(const cand of pendingCands){
+        try{
+          const resp=await fetch(`/api/location/resolve?q=${encodeURIComponent(cand.raw)}`,{signal:abort.signal});
+          if(!resp.ok)continue;
+          const res=await resp.json();
+          if(res?.canonical_city&&String(res.canonical_city).toLowerCase()!==cand.raw.toLowerCase()){
+            next.push({
+              id:`city:${cand.raw}:${res.canonical_city}:${cand.start}`,
+              raw:cand.raw,
+              canonical:String(res.canonical_city),
+              kind:"city",
+              start:cand.start,
+              end:cand.end,
+            });
+          }
+        }catch{
+          // Abort or offline
+        }
+      }
+      setGeoCorrections(next);
+    },250);
+    return ()=>{window.clearTimeout(timer);abort.abort()};
+  },[voice.fromVoice,draft,ignoredRaws.join("|")]);
+  const allVoiceCorrections=(()=>{
+    const base=voiceAnalysis?.corrections||[];
+    if(!geoCorrections.length)return base;
+    const seen=new Set(base.map(c=>`${c.start}:${c.end}`));
+    return [...base,...geoCorrections.filter(c=>!seen.has(`${c.start}:${c.end}`))];
+  })();
   const summaryParts=voiceAnalysis?[
     voiceAnalysis.summary.cities.length?`City ${voiceAnalysis.summary.cities.join("/")}`:"",
     voiceAnalysis.summary.diets.length?`Diet ${voiceAnalysis.summary.diets.join("/")}`:"",
@@ -459,8 +498,8 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
           {voice.listening&&<small className="recBadge" role="status">Recording…</small>}
         </div>
         <label>Ask Genie<input value={draft} onChange={e=>{setDraft(e.target.value);voice.syncTranscriptCheck(e.target.value)}} maxLength={1000} placeholder="What would you like to eat?"/></label>
-        {voiceAnalysis&&voiceAnalysis.corrections.length>0&&<div className="voiceCorrections" role="region" aria-label="Voice transcript suggestions">
-          {voiceAnalysis.corrections.map(c=><div className="voiceCorrectionRow" key={c.id}>
+        {allVoiceCorrections.length>0&&<div className="voiceCorrections" role="region" aria-label="Voice transcript suggestions">
+          {allVoiceCorrections.map(c=><div className="voiceCorrectionRow" key={c.id}>
             <span>Did you mean <b>{c.canonical}</b> instead of “{c.raw}”?</span>
             <div className="voiceCorrectionActions">
               <button type="button" className="chipBtn solid" onClick={()=>{
@@ -564,10 +603,24 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
               options={["Friend","Family","Colleague","Partner","Other"].map(x=>({value:x,label:x}))}/>
           </label>
         </div>
+        <MapLocationPicker
+          compact
+          address={recipAddress}
+          city={recipientPrompt.requested_city}
+          lat={Number(recipLat)}
+          lng={Number(recipLng)}
+          onServiceableChange={setRecipServiceable}
+          onPick={pick=>{
+            if(pick.address)setRecipAddress(pick.address);
+            setRecipLat(String(pick.lat));
+            setRecipLng(String(pick.lng));
+            setRecipServiceable(pick.serviceable);
+          }}
+        />
         <label>Address in {recipientPrompt.requested_city}<input required minLength={3} maxLength={240} value={recipAddress} onChange={e=>setRecipAddress(e.target.value)} placeholder="Street / landmark"/></label>
         <div className="pair">
-          <label>Lat<input type="number" step="any" required value={recipLat} onChange={e=>setRecipLat(e.target.value)}/></label>
-          <label>Lng<input type="number" step="any" required value={recipLng} onChange={e=>setRecipLng(e.target.value)}/></label>
+          <label>Lat<input type="number" step="any" required value={recipLat} onChange={e=>{setRecipLat(e.target.value);setRecipServiceable(true)}}/></label>
+          <label>Lng<input type="number" step="any" required value={recipLng} onChange={e=>{setRecipLng(e.target.value);setRecipServiceable(true)}}/></label>
         </div>
         <label className="checkInline"><input type="checkbox" checked={recipOverridePref} onChange={e=>setRecipOverridePref(e.target.checked)}/> Use recipient’s own diet &amp; allergies</label>
         {recipOverridePref&&<>
@@ -581,7 +634,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
         </>}
         {recipientPrompt.cart_count>0&&<label className="checkInline"><input required type="checkbox" checked={recipClearCart} onChange={e=>setRecipClearCart(e.target.checked)}/>
           Clear existing {recipientPrompt.current_city} basket ({recipientPrompt.cart_count} items) to switch to {recipientPrompt.requested_city}</label>}
-        <button className="solid" disabled={shop.busy}>Switch delivery to {recipientPrompt.requested_city}</button>
+        <button className="solid" disabled={shop.busy||!recipServiceable}>Switch delivery to {recipientPrompt.requested_city}</button>
       </form>}
     </article>}
     {review&&!expired?<article className="reviewCard">

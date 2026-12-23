@@ -15,13 +15,14 @@ from typing import Any
 import httpx
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
+from sklearn.decomposition import TruncatedSVD
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import precision_recall_fscore_support
 from sklearn.metrics.pairwise import cosine_similarity
-from sklearn.model_selection import train_test_split
-from sklearn.multiclass import OneVsRestClassifier
-from sklearn.pipeline import FeatureUnion
+from sklearn.model_selection import GroupKFold, train_test_split
+from sklearn.pipeline import FeatureUnion, Pipeline
+from sklearn.preprocessing import Normalizer
 from sqlalchemy import select
 
 from .data import CANONICAL_ALLERGENS, dishes, engine, normalize_custom_term, restaurants
@@ -51,9 +52,11 @@ class CulinaryVerdictBatch(BaseModel):
 @dataclass
 class _MLBundle:
     labels: tuple[str, ...]
+    tfidf_vec: FeatureUnion
     classifier_vec: FeatureUnion
-    classifier: OneVsRestClassifier
+    classifier: "_FastOVR"
     feature_names: np.ndarray
+    raw_feature_count: int
     thresholds: dict[str, float]
     metrics: dict[str, Any]
     semantic_vec: FeatureUnion
@@ -88,6 +91,14 @@ def _embedding_endpoint() -> tuple[str, str]:
     return f"{base}/embeddings", key
 
 
+class _FastOVR:
+    def __init__(self, estimators: list[LogisticRegression]) -> None:
+        self.estimators_ = estimators
+
+    def predict_proba(self, X: Any) -> np.ndarray:
+        return np.column_stack([est.predict_proba(X)[:, 1] for est in self.estimators_])
+
+
 def _train_sync() -> _MLBundle | None:
     with engine.connect() as conn:
         rows = conn.execute(
@@ -110,6 +121,7 @@ def _train_sync() -> _MLBundle | None:
         dish_text(r["name"], r["cuisine"] or "", r["veg_type"] or "veg", bool(r["jain_friendly"]))
         for r in rows
     ]
+    groups = [r["name"].partition("(")[0].strip().casefold() for r in rows]
     label_idx = {lbl: j for j, lbl in enumerate(labels)}
     Y = np.zeros((len(rows), len(labels)), dtype=np.int8)
     for i, r in enumerate(rows):
@@ -118,16 +130,40 @@ def _train_sync() -> _MLBundle | None:
             if j is not None:
                 Y[i, j] = 1
 
-    X_tr, X_te, Y_tr, Y_te = train_test_split(texts, Y, test_size=0.2, random_state=42)
-    val_vec = FeatureUnion([
-        ("word", TfidfVectorizer(ngram_range=(1, 2), max_features=2200, dtype=np.float32, sublinear_tf=True)),
-        ("char", TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), max_features=1800, dtype=np.float32, sublinear_tf=True)),
-    ])
-    M_tr = val_vec.fit_transform(X_tr)
-    M_te = val_vec.transform(X_te)
-    val_clf = OneVsRestClassifier(LogisticRegression(class_weight="balanced", max_iter=500, C=2.0, solver="liblinear"))
-    val_clf.fit(M_tr, Y_tr)
-    P_te = val_clf.predict_proba(M_te)
+    def make_featurizers():
+        tf = FeatureUnion([
+            ("word", TfidfVectorizer(ngram_range=(1, 2), max_features=1600, dtype=np.float32, sublinear_tf=True)),
+            ("char", TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), max_features=1400, dtype=np.float32, sublinear_tf=True)),
+        ])
+        feat = FeatureUnion([
+            ("raw", "passthrough"),
+            ("svd", Pipeline([("r", TruncatedSVD(n_components=32, n_iter=2, random_state=42)), ("n", Normalizer())])),
+        ])
+        return tf, feat
+
+    def fit_subset(tr_idx: Any, y_tr: np.ndarray) -> tuple[FeatureUnion, FeatureUnion, _FastOVR]:
+        tf, feat = make_featurizers()
+        M_raw_sub = tf.fit_transform([texts[int(i)] for i in tr_idx])
+        uniq: dict[tuple[str, bytes], list[int]] = {}
+        for k, idx_row in enumerate(tr_idx):
+            uniq.setdefault((texts[int(idx_row)], y_tr[k].tobytes()), []).append(k)
+        rep = [v[0] for v in uniq.values()]
+        weights = np.array([len(v) for v in uniq.values()], dtype=np.float32)
+        M_u = feat.fit_transform(M_raw_sub[rep])
+        Y_u = y_tr[rep]
+        ests = [
+            LogisticRegression(class_weight="balanced", max_iter=250, tol=1e-3, C=1.5, solver="liblinear").fit(
+                M_u, Y_u[:, j], sample_weight=weights
+            )
+            for j in range(len(labels))
+        ]
+        del M_raw_sub, M_u
+        return tf, feat, _FastOVR(ests)
+
+    idx_all = np.arange(len(texts))
+    _, _, Y_tr, Y_te, i_tr, i_te = train_test_split(texts, Y, idx_all, test_size=0.2, random_state=42)
+    val_tf, val_feat, val_clf = fit_subset(i_tr, Y_tr)
+    P_te = val_clf.predict_proba(val_feat.transform(val_tf.transform([texts[int(i)] for i in i_te])))
 
     thresholds: dict[str, float] = {}
     per_allergen: dict[str, dict[str, Any]] = {}
@@ -164,17 +200,34 @@ def _train_sync() -> _MLBundle | None:
             "threshold": best_th,
         }
 
-    del val_vec, val_clf, M_tr, M_te, P_te, X_tr, X_te, Y_tr, Y_te
+    del val_tf, val_feat, val_clf, P_te, Y_tr, Y_te, i_tr, i_te
+
+    # True unseen-dish out-of-fold validation grouped strictly by normalized base dish family.
+    gkf = GroupKFold(n_splits=2)
+    oof_probs = np.zeros_like(Y, dtype=np.float32)
+    for g_tr, g_te in gkf.split(texts, Y, groups):
+        g_tf, g_feat, g_clf = fit_subset(g_tr, Y[g_tr])
+        oof_probs[g_te] = g_clf.predict_proba(g_feat.transform(g_tf.transform([texts[int(i)] for i in g_te])))
+        del g_tf, g_feat, g_clf
+
+    unseen_p, unseen_r, unseen_f1, unseen_sup = precision_recall_fscore_support(
+        Y, (oof_probs >= 0.5).astype(int), average=None, zero_division=0
+    )
+    unseen_per_allergen = {
+        lbl: {
+            "precision": round(float(unseen_p[j]), 4),
+            "recall": round(float(unseen_r[j]), 4),
+            "f1": round(float(unseen_f1[j]), 4),
+            "support": int(unseen_sup[j]),
+        }
+        for j, lbl in enumerate(labels)
+    }
+    unseen_dish_macro_f1 = round(float(np.mean(unseen_f1)), 4)
+    del oof_probs
 
     # Fit final production classifier on full 3,000-row dataset and discard raw sparse matrix.
-    prod_vec = FeatureUnion([
-        ("word", TfidfVectorizer(ngram_range=(1, 2), max_features=2200, dtype=np.float32, sublinear_tf=True)),
-        ("char", TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), max_features=1800, dtype=np.float32, sublinear_tf=True)),
-    ])
-    M_full = prod_vec.fit_transform(texts)
-    prod_clf = OneVsRestClassifier(LogisticRegression(class_weight="balanced", max_iter=500, C=2.0, solver="liblinear"))
-    prod_clf.fit(M_full, Y)
-    del M_full, Y
+    prod_tf, prod_feat, prod_clf = fit_subset(idx_all, Y)
+    del Y, idx_all
 
     # Fit lightweight offline Layer 2 semantic vector index over distinct dish signatures (~230 rows).
     unique_map: dict[str, str] = {}
@@ -191,21 +244,28 @@ def _train_sync() -> _MLBundle | None:
     dish_matrix = semantic_vec.fit_transform(dish_texts)
 
     train_seconds = round(time.perf_counter() - t0, 3)
-    macro_f1 = round(sum(v["f1"] for v in per_allergen.values()) / max(1, len(per_allergen)), 4)
+    row_macro_f1 = round(sum(v["f1"] for v in per_allergen.values()) / max(1, len(per_allergen)), 4)
     metrics = {
         "train_seconds": train_seconds,
         "dataset_rows": len(rows),
         "holdout_rows": max(1, int(round(len(rows) * 0.2))),
         "unique_dish_signatures": len(dish_signatures),
-        "macro_f1": macro_f1,
+        "unique_base_families": len(set(groups)),
+        "macro_f1": row_macro_f1,
+        "row_macro_f1": row_macro_f1,
+        "unseen_dish_macro_f1": unseen_dish_macro_f1,
+        "unseen_validation_scheme": "GroupKFold(n_splits=2) grouped by base dish family",
         "per_allergen": per_allergen,
+        "unseen_per_allergen": unseen_per_allergen,
     }
-    feature_names = prod_vec.get_feature_names_out()
+    feature_names = prod_tf.get_feature_names_out()
     bundle = _MLBundle(
         labels=labels,
-        classifier_vec=prod_vec,
+        tfidf_vec=prod_tf,
+        classifier_vec=prod_feat,
         classifier=prod_clf,
         feature_names=feature_names,
+        raw_feature_count=len(feature_names),
         thresholds=thresholds,
         metrics=metrics,
         semantic_vec=semantic_vec,
@@ -249,19 +309,20 @@ def _predict_cached(
     bundle = ensure_trained()
     if bundle is None:
         return (), ()
-    X = bundle.classifier_vec.transform([dish_text(name, cuisine, veg_type, jain_friendly)])
-    probs_row = bundle.classifier.predict_proba(X)[0]
+    X_raw = bundle.tfidf_vec.transform([dish_text(name, cuisine, veg_type, jain_friendly)])
+    X_full = bundle.classifier_vec.transform(X_raw)
+    probs_row = bundle.classifier.predict_proba(X_full)[0]
     probs_items = tuple((lbl, float(probs_row[j])) for j, lbl in enumerate(bundle.labels))
     attr_items: list[tuple[str, tuple[str, ...]]] = []
-    nz_indices = X.nonzero()[1]
+    nz_indices = X_raw.nonzero()[1]
     if len(nz_indices):
-        x_vals = X.toarray()[0]
+        x_vals = X_raw.toarray()[0]
         for j, lbl in enumerate(bundle.labels):
             p_val = float(probs_row[j])
             if p_val < ADVISORY_FLOOR:
                 continue
             est = bundle.classifier.estimators_[j]
-            coefs = est.coef_[0]
+            coefs = est.coef_[0][: bundle.raw_feature_count]
             scored = []
             for idx in nz_indices:
                 contrib = float(x_vals[idx] * coefs[idx])
@@ -852,6 +913,88 @@ async def warm_term_intelligence(terms: list[str]) -> None:
                                             updated_at=now,
                                         )
                                     )
+
+
+async def clarify_out_of_catalogue_query(
+    query_text: str,
+    profile_dict: dict[str, Any],
+    active_dislikes: list[str],
+    eligible_menus: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Check out-of-database dish requests against ML/Embeddings/LLM rules & suggest closest eligible matches."""
+    bundle = ensure_trained()
+    clean_q = " ".join(query_text.strip().split())
+    canon_excluded = sorted({str(a) for a in (profile_dict.get("allergens") or [])})
+    custom_excluded = sorted({str(a) for a in (profile_dict.get("custom_allergens") or [])})
+    dislikes = sorted({str(a) for a in active_dislikes})
+
+    conflict_reasons: list[str] = []
+    if bundle and canon_excluded:
+        probs, attrs = predict_dish_allergens(clean_q, "", str(profile_dict.get("diet") or "veg"), False)
+        for lbl in canon_excluded:
+            p_val = probs.get(lbl, 0.0)
+            if p_val >= 0.50:
+                feat_str = ", ".join(attrs.get(lbl, [])[:3]) or "learned TF-IDF weights"
+                conflict_reasons.append(f"ml_classifier: {lbl} risk ({p_val:.2f}; {feat_str})")
+
+    # Also check Layer 2 word-boundary / semantic similarity and Layer 3 cache against all active exclusions.
+    all_terms = sorted({normalize_custom_term(t.replace("_", " ")) or t.casefold() for t in (*canon_excluded, *custom_excluded, *dislikes) if t})
+    sig_q = dish_signature(clean_q)
+    if all_terms:
+        with engine.connect() as conn:
+            verdicts = conn.execute(
+                select(culinary_inference_cache).where(
+                    culinary_inference_cache.c.excluded_term.in_(all_terms),
+                    culinary_inference_cache.c.dish_signature == sig_q,
+                )
+            ).mappings().all()
+            for v in verdicts:
+                if v["is_derived"] and float(v["confidence"]) >= LLM_CONFIDENCE_MIN:
+                    conflict_reasons.append(f"semantic_culinary_cache: {v['excluded_term']} ({v['reason']})")
+            for term in all_terms:
+                if _word_boundary_match(term, clean_q):
+                    conflict_reasons.append(f"semantic_match: contains '{term}'")
+                elif bundle:
+                    q_vec = bundle.semantic_vec.transform([clean_q])
+                    t_vec = bundle.semantic_vec.transform([term])
+                    cos = float(cosine_similarity(q_vec, t_vec)[0, 0])
+                    if cos >= 0.45 and min((len(w) for w in term.split()), default=0) > 4:
+                        conflict_reasons.append(f"semantic_vector: '{term}' cosine={cos:.2f}")
+
+    # Rank closest eligible in-city dishes strictly among ALREADY-ELIGIBLE items in candidate_menus.
+    eligible_dishes = [
+        {"restaurant": m["name"], "cuisine": m["cuisine"], **d}
+        for m in eligible_menus
+        for d in m.get("dishes", [])
+        if not d.get("restrictions")
+    ]
+    closest: list[dict[str, Any]] = []
+    if bundle and eligible_dishes:
+        q_vec = bundle.semantic_vec.transform([clean_q])
+        cand_texts = [f"{d['name']} {d['cuisine']}" for d in eligible_dishes]
+        c_mat = bundle.semantic_vec.transform(cand_texts)
+        sims = cosine_similarity(q_vec, c_mat)[0]
+        ranked = sorted(
+            zip(sims, eligible_dishes),
+            key=lambda pair: (-float(pair[0]), -float(pair[1]["rating"]), int(pair[1]["price"]), int(pair[1]["eta_min"])),
+        )
+        seen_names: set[str] = set()
+        for score, item in ranked:
+            base = item["name"].partition("(")[0].strip()
+            if base in seen_names:
+                continue
+            seen_names.add(base)
+            closest.append({**item, "similarity": round(float(score), 3)})
+            if len(closest) >= 3:
+                break
+
+    dedup_conflicts = list(dict.fromkeys(conflict_reasons))
+    return {
+        "query": clean_q,
+        "conflict": bool(dedup_conflicts),
+        "conflict_reasons": dedup_conflicts,
+        "closest_eligible": closest,
+    }
 
 
 def measure_rss_mb() -> float:

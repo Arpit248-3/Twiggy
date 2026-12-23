@@ -32,7 +32,7 @@ import "./style.css";
 import "./gallery.css";
 import "./themes.css";
 
-type Options = { cities: string[]; allergens: string[]; diets: string[] };
+type Options = { cities: string[]; allergens: string[]; diets: string[]; city_pins?: Record<string, [number, number]> };
 export type Dish = {
   name: string;
   id: string;

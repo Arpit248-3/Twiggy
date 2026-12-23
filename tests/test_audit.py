@@ -792,3 +792,215 @@ class ProductionAudit(RealService):
         self.assertEqual(c_a.post("/api/session/recipient", json={"mode": "self"}).status_code, 200)
         self.assertEqual(self.tool(c_a, "view_cart")["city"], "Bengaluru")
         self.assertIsNone(self.tool(c_a, "view_cart")["recipient_name"])
+
+    def test_ml_geo_city_resolution_web_and_mcp(self):
+        from sqlalchemy import delete
+        from app.auth import COOKIE
+        from app.main import client as mcp_client
+        from app.migrations import city_resolution_cache
+        from app.ml_location import (
+            get_city_centroids,
+            get_city_pins,
+            reset_location_state,
+            resolve_city_from_coordinates,
+            resolve_city_name_async,
+            resolve_city_name_sync,
+        )
+        import asyncio
+
+        reset_location_state()
+        with transaction() as db:
+            db.execute(delete(city_resolution_cache))
+
+        # 1. Centroids & dynamic DB city_pins cover all 6 seeded cities + 45km serviceability bounds.
+        centroids = get_city_centroids()
+        self.assertEqual(set(centroids), {"Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"})
+        opts = self.client.get("/api/options").json()
+        self.assertEqual(set(opts.get("city_pins", {})), set(get_city_pins()))
+
+        svc_drait = resolve_city_from_coordinates(12.9639, 77.5060)
+        self.assertTrue(svc_drait["serviceable"])
+        self.assertEqual(svc_drait["canonical_city"], "Bengaluru")
+        svc_jaipur = resolve_city_from_coordinates(26.9124, 75.7873)
+        self.assertFalse(svc_jaipur["serviceable"])
+        self.assertIsNone(svc_jaipur["canonical_city"])
+        self.assertEqual(svc_jaipur["nearest_city"], "Delhi")
+
+        # 2. Offline Layer 1 char-TFIDF + phonetic matches misspelled/phonetic variants yet rejects unrelated cities.
+        for raw, exp in [("Bangalore", "Bengaluru"), ("Poona", "Pune"), ("Dilli", "Delhi"), ("Hydrabad", "Hyderabad")]:
+            res = resolve_city_name_sync(raw)
+            self.assertEqual(res["canonical_city"], exp, f"{raw} -> {res}")
+        for unrelated in ("Jaipur", "Kolkata", "Lucknow"):
+            self.assertIsNone(resolve_city_name_sync(unrelated)["canonical_city"])
+
+        # 3. Mocked Photon/Nominatim geo grounding resolves Madras/Bombay/Koramangala via Haversine centroids and rejects Jaipur.
+        def geo_handler(request):
+            url = str(request.url)
+            q = (request.url.params.get("q") or "").casefold()
+            if "photon.komoot.io" in url:
+                if "madras" in q:
+                    return httpx.Response(200, json={"features": [{"geometry": {"coordinates": [80.2707, 13.0827]}, "properties": {"name": "Madras", "city": "Chennai", "country": "India"}}]})
+                if "bombay" in q:
+                    return httpx.Response(200, json={"features": [{"geometry": {"coordinates": [72.8777, 19.0760]}, "properties": {"name": "Bombay", "city": "Mumbai", "country": "India"}}]})
+                if "koramangala" in q:
+                    return httpx.Response(200, json={"features": [{"geometry": {"coordinates": [77.6245, 12.9352]}, "properties": {"name": "Koramangala", "city": "Bengaluru", "country": "India"}}]})
+                if "jaipur" in q:
+                    return httpx.Response(200, json={"features": [{"geometry": {"coordinates": [75.7873, 26.9124]}, "properties": {"name": "Jaipur", "city": "Jaipur", "country": "India"}}]})
+                return httpx.Response(200, json={"features": []})
+            return httpx.Response(200, json=[])
+
+        real_client = httpx.AsyncClient
+        def make_geo_client(**kw):
+            if "transport" in kw:
+                return real_client(**kw)
+            return real_client(transport=httpx.MockTransport(geo_handler))
+
+        with patch("app.ml_location.httpx.AsyncClient", side_effect=make_geo_client):
+            self.assertEqual(asyncio.run(resolve_city_name_async("Madras"))["canonical_city"], "Chennai")
+            self.assertEqual(asyncio.run(resolve_city_name_async("Bombay"))["canonical_city"], "Mumbai")
+            self.assertEqual(asyncio.run(resolve_city_name_async("Koramangala"))["canonical_city"], "Bengaluru")
+            jai = asyncio.run(resolve_city_name_async("Jaipur"))
+            self.assertFalse(jai["serviceable"])
+            self.assertEqual(jai["relation"], "unsupported")
+
+            # Cross-city historical chat: Bengaluru user asking Bombay resolves -> Mumbai & emits recipient_switch_prompt.
+            c_blr, _ = self.account(city="Bengaluru", diet="veg", allergens=[])
+            evs_bombay = [json.loads(l) for l in c_blr.post("/api/chat", json={"request_id": str(uuid.uuid4()), "text": "send biryani to my friend in Bombay"}).text.splitlines()]
+            sw = next(e for e in evs_bombay if e["type"] == "recipient_switch_prompt")
+            self.assertEqual(sw["requested_city"], "Mumbai")
+            self.assertEqual(self.tool(c_blr, "view_cart")["lines"], [])
+
+            # Unsupported city chat refuses honestly with zero cart writes.
+            evs_jai = [json.loads(l) for l in c_blr.post("/api/chat", json={"request_id": str(uuid.uuid4()), "text": "order biryani in Jaipur"}).text.splitlines()]
+            self.assertIn("unavailable", evs_jai[-2]["delta"].casefold())
+            self.assertFalse(any(e["type"] == "recipient_switch_prompt" for e in evs_jai))
+            self.assertEqual(self.tool(c_blr, "view_cart")["lines"], [])
+
+        # Same-city historical name: Bengaluru user asking "veg dosa in Bangalore" searches Bengaluru cleanly (NO recipient_switch_prompt).
+        evs_same = [json.loads(l) for l in c_blr.post("/api/chat", json={"request_id": str(uuid.uuid4()), "text": "veg dosa in Bangalore"}).text.splitlines()]
+        self.assertFalse(any(e["type"] == "recipient_switch_prompt" for e in evs_same))
+        self.assertIn("search_restaurants", [e.get("name") for e in evs_same if e["type"] == "start"])
+        self.assertIn("Bengaluru", evs_same[-2]["delta"])
+
+        # Direct /mcp search_restaurants also strips same-city variant without altering active profile city.
+        blr_bearer = "Bearer " + c_blr.cookies[COOKIE]
+        async def run_mcp_bangalore():
+            async with mcp_client(blr_bearer) as session:
+                res = await session.call_tool("search_restaurants", {"query": "dosa in Bangalore"})
+                return res.structuredContent
+        mcp_out = asyncio.run(run_mcp_bangalore())
+        self.assertGreater(mcp_out["matches"], 0)
+        self.assertTrue(all(r["city"] == "Bengaluru" for r in mcp_out["restaurants"]))
+        self.assertEqual(self.tool(c_blr, "view_cart")["city"], "Bengaluru")
+
+        # 4. Mocked Layer 3 LLM geographic resolver caches in SQLite/PG and reuses across Web + /mcp with 0 repeat calls.
+        llm_calls = {"count": 0}
+        def llm_geo_handler(request):
+            url = str(request.url)
+            if "embeddings" in url:
+                return httpx.Response(404, json={"error": "not mocked"})
+            if "responses" in url or "chat/completions" in url:
+                llm_calls["count"] += 1
+                body_json = {"canonical_city": "Mumbai", "relation": "colloquial", "confidence": 0.96, "reason": "Colloquial Mumbai"}
+                return httpx.Response(200, json={"output_text": json.dumps(body_json)})
+            return httpx.Response(200, json={"features": []})
+
+        def make_llm_geo_client(**kw):
+            if "transport" in kw:
+                return real_client(**kw)
+            return real_client(transport=httpx.MockTransport(llm_geo_handler))
+
+        with patch.dict("os.environ", {"MODEL_API_KEY": "test-geo-key", "MODEL_NAME": "gpt-test"}), \
+             patch("app.ml_location.httpx.AsyncClient", side_effect=make_llm_geo_client):
+            r1 = self.client.get("/api/location/resolve", params={"q": "Bambai"})
+            self.assertEqual(r1.status_code, 200)
+            self.assertEqual(r1.json()["canonical_city"], "Mumbai")
+            self.assertEqual(r1.json()["source"], "llm_reasoner")
+            self.assertEqual(llm_calls["count"], 1)
+            # Repeat Web call hits SQL cache -> 0 additional LLM calls.
+            r2 = self.client.get("/api/location/resolve", params={"q": "Bambai"})
+            self.assertEqual(r2.json()["canonical_city"], "Mumbai")
+            self.assertEqual(llm_calls["count"], 1)
+
+        # Cached 'Bambai' -> 'Mumbai' is also honored via direct /mcp search_restaurants for a Mumbai user with 0 LLM calls.
+        c_bom, _ = self.account(city="Mumbai", diet="veg", allergens=[])
+        bom_bearer = "Bearer " + c_bom.cookies[COOKIE]
+        async def run_mcp_bambai():
+            async with mcp_client(bom_bearer) as session:
+                res = await session.call_tool("search_restaurants", {"query": "veg in Bambai"})
+                return res.structuredContent
+        mcp_bom = asyncio.run(run_mcp_bambai())
+        self.assertGreater(mcp_bom["matches"], 0)
+        self.assertTrue(all(r["city"] == "Mumbai" for r in mcp_bom["restaurants"]))
+
+    def test_location_proxy_endpoints_and_ssrf_guard(self):
+        real_client = httpx.AsyncClient
+        def proxy_handler(request):
+            url = str(request.url)
+            if "photon.komoot.io" in url:
+                return httpx.Response(200, json={
+                    "features": [{"geometry": {"coordinates": [77.6245, 12.9352]}, "properties": {"street": "100 Feet Road", "name": "Koramangala 4th Block", "city": "Bengaluru", "state": "Karnataka"}}]
+                })
+            if "nominatim.openstreetmap.org/reverse" in url:
+                lat = float(request.url.params.get("lat", 0))
+                if lat > 24.0:
+                    return httpx.Response(200, json={"display_name": "MI Road, Jaipur, Rajasthan, India", "address": {"road": "MI Road", "city": "Jaipur", "state": "Rajasthan"}})
+                return httpx.Response(200, json={"display_name": "Bandra West, Mumbai, Maharashtra, India", "address": {"suburb": "Bandra West", "city": "Mumbai", "state": "Maharashtra"}})
+            raise AssertionError("Unexpected URL: " + url)
+
+        def make_proxy_client(**kw):
+            if "transport" in kw:
+                return real_client(**kw)
+            return real_client(transport=httpx.MockTransport(proxy_handler))
+
+        from app.ml_location import reset_location_state
+        reset_location_state()
+        with patch("app.ml_location.httpx.AsyncClient", side_effect=make_proxy_client):
+            sr = self.client.get("/api/location/search", params={"q": "Koramangala", "city": "Bengaluru"})
+            self.assertEqual(sr.status_code, 200)
+            item = sr.json()["results"][0]
+            self.assertEqual(item["resolved_city"], "Bengaluru")
+            self.assertTrue(item["serviceable"])
+            self.assertIn("Koramangala", item["short_address"])
+
+            rev_out = self.client.get("/api/location/reverse", params={"lat": 26.9124, "lng": 75.7873})
+            self.assertEqual(rev_out.status_code, 200)
+            self.assertFalse(rev_out.json()["serviceable"])
+            self.assertEqual(rev_out.json()["nearest_city"], "Delhi")
+
+            gmaps = self.client.post("/api/location/parse-link", json={"input": "https://www.google.com/maps/place/Koramangala/@19.0596,72.8295,15z"})
+            self.assertEqual(gmaps.status_code, 200)
+            self.assertEqual(gmaps.json()["resolved_city"], "Mumbai")
+            self.assertTrue(gmaps.json()["serviceable"])
+
+            coords = self.client.post("/api/location/parse-link", json={"input": "19.0760, 72.8777"})
+            self.assertEqual(coords.status_code, 200)
+            self.assertEqual(coords.json()["resolved_city"], "Mumbai")
+
+        # SSRF / host-allowlist rejection requires zero network calls.
+        for bad in ("http://169.254.169.254/latest/meta-data", "https://evil.invalid/@12.97,77.59"):
+            self.assertEqual(self.client.post("/api/location/parse-link", json={"input": bad}).status_code, 422)
+
+    def test_unseen_dish_generalization_and_out_of_catalogue_clarification(self):
+        metrics = self.client.get("/api/ml/metrics").json()
+        self.assertTrue(metrics["ready"])
+        self.assertIn("row_macro_f1", metrics)
+        self.assertIn("unseen_dish_macro_f1", metrics)
+        self.assertIn("GroupKFold", metrics.get("unseen_validation_scheme", ""))
+        self.assertGreater(metrics["unseen_dish_macro_f1"], 0.35)
+        self.assertLess(metrics["rss_mb"], 220.0)
+
+        # Peanut-allergic user asking for an out-of-database derived item gets an honest allergy notice + 0 cart writes.
+        c_p, _ = self.account(city="Bengaluru", diet="veg", allergens=["peanut"], budget=500)
+        evs_pb = [json.loads(l) for l in c_p.post("/api/chat", json={"request_id": str(uuid.uuid4()), "text": "order peanut butter toast"}).text.splitlines()]
+        reply_pb = next(e["delta"] for e in reversed(evs_pb) if e["type"] == "text")
+        self.assertIn("conflicts with your active exclusions", reply_pb)
+        self.assertIn("peanut", reply_pb.casefold())
+        self.assertEqual(self.tool(c_p, "view_cart")["lines"], [])
+
+        # Out-of-database non-conflicting dish clarifies honestly and surfaces eligible options without mutating cart.
+        evs_las = [json.loads(l) for l in c_p.post("/api/chat", json={"request_id": str(uuid.uuid4()), "text": "order lasagna"}).text.splitlines()]
+        reply_las = next(e["delta"] for e in reversed(evs_las) if e["type"] == "text")
+        self.assertIn("not on the current", reply_las)
+        self.assertIn("Closest eligible options", reply_las)
+        self.assertEqual(self.tool(c_p, "view_cart")["lines"], [])

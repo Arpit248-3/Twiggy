@@ -6,9 +6,10 @@ import type { Theme } from "./themes";
 import { ThemedSelect } from "./ThemedSelect";
 import { AnimatedScooter } from "./ThemeAccents";
 import { FoodImage } from "./Kitchen";
+import { MapLocationPicker } from "./MapLocationPicker";
 import "./shop.css";
 
-export type Options = {cities:string[],diets:string[],allergens:string[]};
+export type Options = {cities:string[],diets:string[],allergens:string[],city_pins?:Record<string,[number,number]>};
 export type DislikeItem = {term:string,enabled:boolean,paused?:boolean};
 export type Recipient = {
   id?:string,mode?:"self"|"saved"|"one_time",recipient_id?:string|null,
@@ -213,14 +214,6 @@ export function Add({dish,shop}:{dish:Dish,shop:Shop}){
   </div>
 }
 
-const CITY_DEMO_PINS:Record<string,[number,number]>={
-  Bengaluru:[12.9716,77.5946],
-  Chennai:[13.0827,80.2707],
-  Delhi:[28.6139,77.2090],
-  Hyderabad:[17.3850,78.4867],
-  Mumbai:[19.0760,72.8777],
-  Pune:[18.5204,73.8567],
-};
 const DIET_CARDS:Record<string,{title:string,desc:string}>={
   veg:{title:"Vegetarian",desc:"Pure veg kitchens & dishes"},
   jain:{title:"Jain",desc:"Strict Jain, no onion/garlic"},
@@ -231,20 +224,29 @@ const DIET_CARDS:Record<string,{title:string,desc:string}>={
 function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
   const {panel,account,run,busy,setPanel,sync}=shop;
   const p=account?.profile;
-  const [selectedCity,setSelectedCity]=useState(p?.city||opts.cities[0]||"Bengaluru");
+  const cityPins=opts.city_pins||{};
+  const initialCity=p?.city||opts.cities[0]||"Bengaluru";
+  const initialPin=cityPins[initialCity];
+  const [selectedCity,setSelectedCity]=useState(initialCity);
   const [selectedDiet,setSelectedDiet]=useState(p?.diet||opts.diets[0]||"veg");
   const [customTags,setCustomTags]=useState<string[]>(p?.custom_allergens||[]);
   const [customInput,setCustomInput]=useState("");
-  const latRef=useRef<HTMLInputElement>(null);
-  const lngRef=useRef<HTMLInputElement>(null);
+  const [addrVal,setAddrVal]=useState(p?.address||"");
+  const [latVal,setLatVal]=useState(p?.lat!==undefined?String(p.lat):String(initialPin?.[0]??12.9716));
+  const [lngVal,setLngVal]=useState(p?.lng!==undefined?String(p.lng):String(initialPin?.[1]??77.5946));
+  const [pinServiceable,setPinServiceable]=useState(true);
 
   useEffect(()=>{
     if(p){
       setSelectedCity(p.city);
       setSelectedDiet(p.diet);
       setCustomTags(p.custom_allergens||[]);
+      setAddrVal(p.address);
+      setLatVal(String(p.lat));
+      setLngVal(String(p.lng));
+      setPinServiceable(true);
     }
-  },[p?.city,p?.diet,JSON.stringify(p?.custom_allergens||[])]);
+  },[p?.city,p?.diet,p?.address,p?.lat,p?.lng,JSON.stringify(p?.custom_allergens||[])]);
 
   function addCustomTag(){
     const cleaned=customInput.trim().toLowerCase().replace(/[^a-z0-9_ ]+/g," ").replace(/\s+/g," ").trim();
@@ -254,10 +256,11 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
   }
 
   function applyDemoPin(city:string){
-    const coords=CITY_DEMO_PINS[city];
+    const coords=cityPins[city];
     if(!coords)return;
-    if(latRef.current)latRef.current.value=String(coords[0]);
-    if(lngRef.current)lngRef.current.value=String(coords[1]);
+    setLatVal(String(coords[0]));
+    setLngVal(String(coords[1]));
+    setPinServiceable(true);
   }
 
   async function submit(e:FormEvent<HTMLFormElement>){
@@ -288,16 +291,32 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
     {panel!=="Sign in"&&<>
       <div className="profileCard">
         <h3><MapPin size={16}/>Delivery location</h3>
-        <label>Delivery address<input required minLength={3} maxLength={240} name="address" defaultValue={p?.address}/></label>
+        <MapLocationPicker
+          address={addrVal}
+          city={selectedCity}
+          lat={Number(latVal)}
+          lng={Number(lngVal)}
+          onServiceableChange={setPinServiceable}
+          onPick={pick=>{
+            if(pick.address)setAddrVal(pick.address);
+            if(pick.serviceable&&pick.city)setSelectedCity(pick.city);
+            setLatVal(String(pick.lat));
+            setLngVal(String(pick.lng));
+            setPinServiceable(pick.serviceable);
+          }}
+        />
+        <label>Delivery address<input required minLength={3} maxLength={240} name="address" value={addrVal} onChange={e=>setAddrVal(e.target.value)}/></label>
         <label>Delivery city
           <ThemedSelect label="Delivery city" value={selectedCity} onChange={c=>setSelectedCity(c)}
             options={opts.cities.map(x=>({value:x,label:x,icon:<MapPin size={14}/>}))}/>
         </label>
-        <div className="pair">{(["lat","lng"] as const).map((key,i)=><label key={key}>{i?"Longitude":"Latitude"}
-          <input ref={i?lngRef:latRef} type="number" name={key} step="any" required min={i?-180:-90} max={i?180:90} defaultValue={p?.[key]}/></label>)}</div>
-        {CITY_DEMO_PINS[selectedCity]&&<div className="pair">
+        <div className="pair">
+          <label>Latitude<input type="number" name="lat" step="any" required min={-90} max={90} value={latVal} onChange={e=>{setLatVal(e.target.value);setPinServiceable(true)}}/></label>
+          <label>Longitude<input type="number" name="lng" step="any" required min={-180} max={180} value={lngVal} onChange={e=>{setLngVal(e.target.value);setPinServiceable(true)}}/></label>
+        </div>
+        {cityPins[selectedCity]&&<div className="pair">
           <button type="button" onClick={()=>applyDemoPin(selectedCity)}>Use {selectedCity} demo pin</button>
-          <small>ETA uses your pin coordinates cleanly.</small>
+          <small>ETA uses your map pin coordinates cleanly.</small>
         </div>}
       </div>
 
@@ -342,7 +361,7 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
       </div>
     </>}
     {p?null:shop.pendingPrompt&&<p role="status">Sign in or create an account to send your prompt to Genie.</p>}
-    <div className="pair"><button className="solid" disabled={busy}>{p?"Save profile":panel}</button>
+    <div className="pair"><button className="solid" disabled={busy||!pinServiceable}>{p?"Save profile":panel}</button>
     {p?<button type="button" onClick={()=>run(async()=>{await api("logout",{});location.reload()})}>Sign out</button>:
       <button type="button" onClick={()=>shop.open(panel==="Sign in"?"Create account":"Sign in")}>
         {panel==="Sign in"?"Create account":"Sign in"}</button>}</div>
@@ -352,14 +371,17 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
 }
 
 function ProfilePreferencesAndRecipients({shop,opts}:{shop:Shop,opts:Options}){
+  const cityPins=opts.city_pins||{};
   const [dislikeInput,setDislikeInput]=useState("");
   const [addingRecip,setAddingRecip]=useState(false);
   const [rName,setRName]=useState("");
   const [rLabel,setRLabel]=useState("Friend");
-  const [rCity,setRCity]=useState(opts.cities[0]||"Pune");
+  const defaultRCity=opts.cities[0]||"Bengaluru";
+  const [rCity,setRCity]=useState(defaultRCity);
   const [rAddr,setRAddr]=useState("");
-  const [rLat,setRLat]=useState(String(CITY_DEMO_PINS[opts.cities[0]||"Bengaluru"]?.[0]??18.5204));
-  const [rLng,setRLng]=useState(String(CITY_DEMO_PINS[opts.cities[0]||"Bengaluru"]?.[1]??73.8567));
+  const [rLat,setRLat]=useState(String(cityPins[defaultRCity]?.[0]??12.9716));
+  const [rLng,setRLng]=useState(String(cityPins[defaultRCity]?.[1]??77.5946));
+  const [rServiceable,setRServiceable]=useState(true);
   const [rDiet,setRDiet]=useState("");
   const [rAllergens,setRAllergens]=useState<string[]>([]);
 
@@ -432,8 +454,8 @@ function ProfilePreferencesAndRecipients({shop,opts}:{shop:Shop,opts:Options}){
           <label>Recipient city
             <ThemedSelect label="Recipient city" value={rCity} onChange={c=>{
               setRCity(c);
-              const pin=CITY_DEMO_PINS[c];
-              if(pin){setRLat(String(pin[0]));setRLng(String(pin[1]))}
+              const pin=cityPins[c];
+              if(pin){setRLat(String(pin[0]));setRLng(String(pin[1]));setRServiceable(true)}
             }} options={opts.cities.map(c=>({value:c,label:c,icon:<MapPin size={13}/>}))}/>
           </label>
           <label>Optional diet
@@ -441,15 +463,30 @@ function ProfilePreferencesAndRecipients({shop,opts}:{shop:Shop,opts:Options}){
               options={[{value:"",label:"Use my diet"},...opts.diets.map(d=>({value:d,label:d}))]}/>
           </label>
         </div>
+        <MapLocationPicker
+          compact
+          address={rAddr}
+          city={rCity}
+          lat={Number(rLat)}
+          lng={Number(rLng)}
+          onServiceableChange={setRServiceable}
+          onPick={pick=>{
+            if(pick.address)setRAddr(pick.address);
+            if(pick.serviceable&&pick.city)setRCity(pick.city);
+            setRLat(String(pick.lat));
+            setRLng(String(pick.lng));
+            setRServiceable(pick.serviceable);
+          }}
+        />
         <label>Delivery address<input required minLength={3} maxLength={240} value={rAddr} onChange={e=>setRAddr(e.target.value)} placeholder="Street / landmark"/></label>
         <div className="pair">
-          <label>Lat<input type="number" step="any" required value={rLat} onChange={e=>setRLat(e.target.value)}/></label>
-          <label>Lng<input type="number" step="any" required value={rLng} onChange={e=>setRLng(e.target.value)}/></label>
+          <label>Lat<input type="number" step="any" required value={rLat} onChange={e=>{setRLat(e.target.value);setRServiceable(true)}}/></label>
+          <label>Lng<input type="number" step="any" required value={rLng} onChange={e=>{setRLng(e.target.value);setRServiceable(true)}}/></label>
         </div>
         <fieldset><legend>Recipient allergens</legend>{opts.allergens.map(a=><label key={a}>
           <input type="checkbox" checked={rAllergens.includes(a)} onChange={e=>setRAllergens(prev=>e.target.checked?[...prev,a]:prev.filter(x=>x!==a))}/>
           {a.replaceAll("_"," ")}</label>)}</fieldset>
-        <button className="solid" disabled={shop.busy}>Save recipient</button>
+        <button className="solid" disabled={shop.busy||!rServiceable}>Save recipient</button>
       </form>}
       <div className="recipientList">
         {shop.recipients.length===0&&<small>Save addresses in other cities to switch delivery without overwriting your Home profile.</small>}

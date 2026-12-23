@@ -1,12 +1,13 @@
 """Composable Hinglish, Gen-Z, and multilingual constraint extraction & intent binding."""
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 from .data import partition_allergens
 
-# Canonical schema label translations only (zero culinary food/derivative dicts; ML/Embeddings/LLM handle derivatives).
+# Canonical dataset label translations only (zero culinary food/city lookup dictionaries;
+# ML + geographic resolvers handle historical/alternate city names and culinary derivations).
 ALLERGENS = {
     "soy": "soy|soya|soybeans?|सोया|सोयाबीन|சோயா|ಸೋಯಾ|সয়া|సోయా",
     "peanut": "peanuts?|peenuts?|groundnuts?|moongph?ali|moongfali|mungfali|मूंगफली|मूँगफली|शेंगदाणे|வேர்க்கடலை|ಕಡಲೆಕಾಯಿ|চিনাবাদাম|వేరుశెనగ",
@@ -22,14 +23,6 @@ DIETS = {
     "nonveg": "non[ -]?veg(?:etarian)?|मांसाहारी|அசைவம்|ಮಾಂಸಾಹಾರಿ",
     "veg": "veg(?:etarian)?|शाकाहारी|சைவம்|ಸಸ್ಯಾಹಾರಿ|নিরামিষ|శాకాహారం",
 }
-CITY_ALIASES = {
-    "bangalore": "bengaluru", "बेंगलुरु": "bengaluru", "ಬೆಂಗಳೂರು": "bengaluru",
-    "chennai": "chennai", "madras": "chennai", "चेन्नई": "chennai", "சென்னை": "chennai",
-    "delhi": "delhi", "new delhi": "delhi", "दिल्ली": "delhi",
-    "mumbai": "mumbai", "bombay": "mumbai", "मुंबई": "mumbai",
-    "pune": "pune", "poona": "pune", "पुणे": "pune",
-    "hyderabad": "hyderabad", "हैदराबाद": "hyderabad", "హైదరాబాద్": "hyderabad",
-}
 
 AVOID = r"allerg\w*|intoleran\w*|avoid|exclude|without|no|free|hold|skip|nhi|nahi|nahin|nai|na|mat|zero|bina|parhez|issue|problem|hate|can'?t eat|don'?t put|dont put|daalna|dalna|एलर्जी|नहीं|बिना|வேண்டாம்|ஒவ்வாமை|ಬೇಡ|ಅಲರ್ಜಿ|ছাড়া|వద్దు"
 ORDER = r"order|add|bring|deliver|send|buy|get me|i want|i would like|bhej(?: do)?|mangao|mangwa(?: do)?|lao|chahiye|ऑर्डर|भेजो|भेज दो|மாட்டீர்களா|ஆர்டர்|ಆರ್ಡರ್"
@@ -44,7 +37,6 @@ NON_ALLERGEN_WORDS = STOP | {
     "rice", "bread", "curry", "soup", "salad", "dessert", "desserts",
     "sweet", "hot", "cold", "fresh", "more", "else", "problem", "issue",
     "minutes", "mins", "minute", "hour", "hours", "all",
-    "bengaluru", "bangalore", "chennai", "madras", "delhi", "hyderabad", "mumbai", "bombay", "pune", "poona",
     "chinese", "indian", "italian", "continental", "south", "north",
 }
 
@@ -501,6 +493,7 @@ class Intent:
     order: bool
     append: bool
     browse: bool
+    location_candidates: list[str] = field(default_factory=list)
 
     def matches(self, menu, dish):
         return (
@@ -509,13 +502,52 @@ class Intent:
         )
 
 
+def extract_location_candidates(text: str, cuisines: list[str] | None = None) -> list[str]:
+    """Extract plausible place phrases grammatically without any city dictionary."""
+    stripped = re.sub(pattern(AVOID), " ", text)
+    for rx in (*DIETS.values(), *ALLERGENS.values()):
+        stripped = re.sub(pattern(rx), " ", stripped)
+    cuisine_toks = {w for c in (cuisines or []) for w in words(c)}
+    ignore = STOP | NON_ALLERGEN_WORDS | cuisine_toks | {
+        "min", "menu", "menus", "profile", "order", "orders", "account", "cart", "basket",
+        "restaurant", "restaurants", "hotel", "hotels", "kitchen", "kitchens", "place",
+        "english", "hindi", "kannada", "tamil", "telugu", "bengali", "marathi", "gujarati", "malayalam", "punjabi", "urdu", "odia",
+        "friend", "friends", "family", "mom", "dad", "sister", "brother", "colleague", "partner",
+        "evening", "morning", "night", "afternoon", "tomorrow",
+        "fit", "save", "reduce", "lower", "match", "beat", "stay", "swap", "eat", "drink", "buy", "pay", "change", "update",
+    }
+    out: list[str] = []
+
+    def add_cand(phrase: str):
+        toks = [t for t in phrase.split() if t not in ignore and len(t) >= 3 and t.isalpha()]
+        if not toks:
+            return
+        cand = " ".join(toks[:2])
+        if cand not in out:
+            out.append(cand)
+
+    for m in re.finditer(r"\b(?:in|at|from|near|(?:deliver|send|ship)(?:\s+[a-z]+){0,3}\s+to)\s+([a-z]{3,28}(?:\s+[a-z]{3,28})?)", stripped):
+        add_cand(m.group(1))
+    for m in re.finditer(r"\b([a-z]{3,28}(?:\s+[a-z]{3,28})?)\s+(?:mein|mai|me|ke|ka|se)\b", stripped):
+        add_cand(m.group(1))
+    # Also scan individual content tokens for offline phonetic seeded-city hits (or prepositional "to <City>" offline hits).
+    from .ml_location import resolve_city_name_sync
+    for tok in re.findall(r"[a-z]{4,24}", stripped):
+        if tok in ignore or tok in out:
+            continue
+        res = resolve_city_name_sync(tok)
+        if res.get("canonical_city") and tok not in out:
+            out.append(tok)
+    return out[:4]
+
+
 def intent(text, cart):
+    from .ml_location import resolve_city_name_sync
     norm = normalized(text)
     requested = ""
     working = norm
     for city in cart["cities"]:
-        names = [city.casefold()] + [a for a, b in CITY_ALIASES.items() if b == city.casefold()]
-        regex = pattern("|".join(map(re.escape, names)))
+        regex = pattern(re.escape(city.casefold()))
         if re.search(regex, working):
             if not requested or city != cart.get("city"):
                 requested = city
@@ -534,6 +566,13 @@ def intent(text, cart):
             clean = re.sub(pattern(re.escape(term)), " ", clean)
     clean = re.sub(r"\b(?:include|allow|ok(?:ay)?\s+with|fine\s+with)\s+[a-z]{3,28}(?:\s+[a-z]{3,28})?(?:\s+(?:today|now|please))?\b", " ", clean)
     clean = re.sub(r"\b\d+\b|[0-9]+(?:am|pm)|\b(?:am|pm|nuts?)\b", " ", clean)
+    loc_cands = extract_location_candidates(working, cart.get("cuisines", []))
+    for cand in loc_cands:
+        res = resolve_city_name_sync(cand)
+        if res.get("canonical_city"):
+            if not requested or res["canonical_city"] != cart.get("city"):
+                requested = res["canonical_city"]
+            clean = re.sub(pattern(re.escape(cand)), " ", clean)
     terms = words(clean) - STOP
     cuisine = ""
     for value in sorted(cart["cuisines"], key=len, reverse=True):
@@ -555,7 +594,7 @@ def intent(text, cart):
     # Translate non-Latin dish names before matching the Latin seed menu.
     if any(c.isalpha() and not c.isascii() for c in clean):
         order = False
-    return Intent(requested, cuisine, terms, order and explicit, append, browse)
+    return Intent(requested, cuisine, terms, order and explicit, append, browse, loc_cands)
 
 
 def command(text, cart):

@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .data import engine, Profile, Delivery, normalize
 from .migrations import invalidate_reviews, sessions, users, carts, transaction, user_preferences
-from . import ml_allergens
+from . import ml_allergens, ml_location
 from starlette.concurrency import run_in_threadpool
 
 router = APIRouter()
@@ -133,11 +133,17 @@ def signed(token,secure=False):
 
 
 @router.post("/api/signup")
-def signup(request: Request, data: Signup):
+async def signup(request: Request, data: Signup):
     same_origin(request)
     rate(request,"signup",30)
+    resolved = await ml_location.resolve_city_name_async(data.profile.city)
+    if resolved.get("canonical_city"):
+        data.profile.city = resolved["canonical_city"]
+    def _create_tx():
+        return create(normalize(data.profile), data.email.casefold(), data.password)
     try:
-        return signed(create(normalize(data.profile),data.email.casefold(),data.password),is_https(request))
+        tok = await run_in_threadpool(_create_tx)
+        return signed(tok, is_https(request))
     except IntegrityError:
         raise HTTPException(409,"Email unavailable. Try signing in.")
 
@@ -184,6 +190,9 @@ async def save(request: Request, p: Delivery):
     user = await run_in_threadpool(owner, request)
     if not user.email:
         raise HTTPException(403,"Sign in to save a delivery address.")
+    resolved = await ml_location.resolve_city_name_async(p.city)
+    if resolved.get("canonical_city"):
+        p.city = resolved["canonical_city"]
     await run_in_threadpool(normalize, p)
 
     def _save_tx():
@@ -218,9 +227,12 @@ preview_cipher = Fernet(_preview_key())
 
 
 @router.post("/api/guest")
-def guest(request:Request,p:Profile):
+async def guest(request:Request,p:Profile):
     rate(request,"guest",180)
-    signed=preview_cipher.encrypt(normalize(p).model_dump_json().encode())
+    resolved = await ml_location.resolve_city_name_async(p.city)
+    if resolved.get("canonical_city"):
+        p.city = resolved["canonical_city"]
+    signed=await run_in_threadpool(lambda: preview_cipher.encrypt(normalize(p).model_dump_json().encode()))
     return {"token":"preview."+signed.decode()}
 
 

@@ -13,7 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from . import auth
 from .data import CANONICAL_ALLERGENS, Delivery, Diet, as_profile, choices, engine, normalize, normalize_custom_term, partition_allergens
 from .migrations import carts, invalidate_reviews, lines, saved_recipients, transaction, user_preferences, users
-from . import ml_allergens
+from . import ml_allergens, ml_location
 
 router = APIRouter()
 
@@ -138,8 +138,11 @@ def resolve_effective_context(home_profile_dict: dict, prefs: dict) -> tuple[Del
 
 
 def _validate_recipient(data: RecipientCreate) -> dict:
+    from .ml_location import resolve_city_name_sync
     options = choices()
     city = next((c for c in options["cities"] if c.casefold() == data.city.strip().casefold()), "")
+    if not city and data.city.strip():
+        city = resolve_city_name_sync(data.city).get("canonical_city") or ""
     if not city:
         raise HTTPException(422, "Unsupported delivery city for recipient.")
     core_in = [s.strip().casefold().replace(" ", "_") for s in data.allergens]
@@ -340,9 +343,12 @@ def list_recipients(request: Request):
 
 
 @router.post("/api/recipients")
-def create_recipient(request: Request, body: RecipientCreate):
-    user = auth.owner(request)
-    validated = _validate_recipient(body)
+async def create_recipient(request: Request, body: RecipientCreate):
+    user = await run_in_threadpool(auth.owner, request)
+    res = await ml_location.resolve_city_name_async(body.city)
+    if res.get("canonical_city"):
+        body = body.model_copy(update={"city": res["canonical_city"]})
+    validated = await run_in_threadpool(_validate_recipient, body)
     rid = uuid.uuid4().hex
     now = int(time.time())
     row = {
@@ -359,8 +365,10 @@ def create_recipient(request: Request, body: RecipientCreate):
         "custom_allergens": validated["custom_allergens"],
         "created_at": now,
     }
-    with transaction() as conn:
-        conn.execute(saved_recipients.insert().values(**row))
+    def _ins():
+        with transaction() as conn:
+            conn.execute(saved_recipients.insert().values(**row))
+    await run_in_threadpool(_ins)
     return {"recipient": row}
 
 
@@ -401,6 +409,12 @@ def delete_recipient(request: Request, recipient_id: str):
 @router.post("/api/session/recipient")
 async def switch_session_recipient(request: Request, body: SessionRecipientRequest):
     user = await run_in_threadpool(auth.owner, request)
+    if body.mode == "one_time" and body.recipient is not None:
+        res = await ml_location.resolve_city_name_async(body.recipient.city)
+        if res.get("canonical_city"):
+            body = body.model_copy(
+                update={"recipient": body.recipient.model_copy(update={"city": res["canonical_city"]})}
+            )
 
     def switch_tx():
         with transaction() as conn:

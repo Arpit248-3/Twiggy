@@ -6,7 +6,8 @@ from pathlib import Path
 
 from dotenv import find_dotenv, load_dotenv
 
-load_dotenv(find_dotenv(usecwd=True) or (Path(__file__).resolve().parents[1] / ".env"), override=False)
+if os.getenv("TWIGGY_SKIP_DOTENV", "") != "1":
+    load_dotenv(find_dotenv(usecwd=True) or (Path(__file__).resolve().parents[1] / ".env"), override=False)
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -20,7 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .catalogue import Filters, Menu, Search, read, search
-from . import auth, commerce, ml_allergens, orders, preferences, tracking, guardian, translate
+from . import auth, commerce, ml_allergens, ml_location, orders, preferences, tracking, guardian, translate
 from .data import ROOT, as_profile, Profile, choices, new_guest, resolve, seed
 
 web = ROOT / "web" / "dist"
@@ -69,8 +70,21 @@ def search_restaurants(
 ) -> Search:
     """Open restaurants and eligible dishes. Price cap is inclusive, rating is for the store."""
     state = ctx.request_context.request.state
+    clean_query = query.strip()
+    if clean_query:
+        # If query carries a same-city historical/alternate phrase (e.g. 'dosa in Bangalore' in Bengaluru),
+        # normalize away the redundant same-city phrase without altering profile city.
+        from .intent import extract_location_candidates, pattern
+        import re
+        cands = extract_location_candidates(clean_query.casefold(), [])
+        for cand in cands:
+            resolved = ml_location.resolve_city_name_sync(cand)
+            if resolved.get("canonical_city") == state.profile.city:
+                clean_query = re.sub(rf"\b(?:in|at|near|to|for)\s+{re.escape(cand)}\b", " ", clean_query, flags=re.I)
+                clean_query = re.sub(pattern(re.escape(cand)), " ", clean_query, flags=re.I)
+                clean_query = " ".join(clean_query.split())
     filters = Filters(
-        query=query,
+        query=clean_query,
         cuisine=cuisine,
         max_price=max_price,
         max_eta_min=max_eta_min,
@@ -96,6 +110,7 @@ transport = mcp.streamable_http_app()
 async def lifespan(app):
     seed()
     app.state.catalogue_options = choices()
+    ml_location.get_city_centroids()
     ml_allergens.ensure_trained()
     async with mcp.session_manager.run():
         yield
@@ -104,6 +119,7 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan)
 app.include_router(auth.router)
 app.include_router(preferences.router)
+app.include_router(ml_location.router)
 app.include_router(tracking.router)
 app.include_router(translate.router)
 
@@ -147,11 +163,15 @@ def health():
 
 
 @app.post("/api/eval/token")
-def issue(request: Request, p: Profile):
+async def issue(request: Request, p: Profile):
     auth.rate(request,"eval",120)
+    resolved = await ml_location.resolve_city_name_async(p.city)
+    if resolved.get("canonical_city"):
+        p.city = resolved["canonical_city"]
     try:
+        tok = await run_in_threadpool(new_guest, p)
         return JSONResponse(
-            {"token": new_guest(p)}, headers={"Cache-Control": "no-store"}
+            {"token": tok}, headers={"Cache-Control": "no-store"}
         )
     except ValueError as err:
         raise HTTPException(422, str(err)) from err
