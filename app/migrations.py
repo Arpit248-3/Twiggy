@@ -3,7 +3,7 @@ from contextlib import contextmanager
 import time
 
 from sqlalchemy import (Table, Column, String, Integer, JSON, Boolean, ForeignKey,
-                        CheckConstraint, select, event)
+                        CheckConstraint, select, event, UniqueConstraint)
 
 from .data import engine, schema, guests, restaurants, dishes
 
@@ -29,6 +29,31 @@ lines = Table("cart_lines", schema,
     Column("quantity", Integer, nullable=False),
     Column("locked", Boolean, nullable=False, default=False),
     CheckConstraint("quantity BETWEEN 1 AND 99"))
+
+quotes = Table("quotes", schema,
+    Column("id", String, primary_key=True),
+    Column("user_id", ForeignKey("users.id"), nullable=False, index=True),
+    Column("created", Integer, nullable=False),
+    Column("expires", Integer, nullable=False),
+    Column("snapshot", JSON, nullable=False),
+    Column("state", String, nullable=False),
+    Column("challenge", String))
+orders = Table("orders", schema,
+    Column("id", String, primary_key=True),
+    Column("user_id", ForeignKey("users.id"), nullable=False, index=True),
+    Column("quote_id", ForeignKey("quotes.id"), nullable=False, unique=True),
+    Column("cart", JSON, nullable=False),
+    Column("created", Integer, nullable=False),
+    Column("status", String, nullable=False))
+order_lines = Table("order_lines", schema,
+    Column("order_id", ForeignKey("orders.id"), primary_key=True),
+    Column("dish_id", ForeignKey("dishes.id"), primary_key=True),
+    Column("snapshot", JSON, nullable=False))
+events = Table("order_events", schema,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("order_id", ForeignKey("orders.id"), nullable=False,index=True),
+    Column("status",String,nullable=False), Column("at", Integer, nullable=False),
+    UniqueConstraint("order_id","status"))
 
 if engine.dialect.name == "sqlite":
     @event.listens_for(engine, "connect")
@@ -61,3 +86,8 @@ def migrate(conn):
             conn.execute(carts.insert().values(user_id=row.id))
             conn.execute(sessions.insert().values(user_id=row.id,token_hash=row.token_hash,expires=row.expires))
         conn.execute(revisions.insert().values(version=1))
+
+    if 2 not in done:
+        for table in (quotes, orders, order_lines, events):
+            table.create(conn)
+        conn.execute(revisions.insert().values(version=2))

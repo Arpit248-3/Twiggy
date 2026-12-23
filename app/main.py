@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .catalogue import Filters, Menu, Search, read, search
-from . import auth, commerce
+from . import auth, commerce, orders
 from .data import ROOT, as_profile, Profile, choices, new_guest, resolve, seed
 
 web = ROOT / "web" / "dist"
@@ -69,6 +69,7 @@ def search_restaurants(
 
 
 commerce.register(mcp)
+orders.register(mcp)
 transport = mcp.streamable_http_app()
 
 
@@ -162,9 +163,14 @@ async def menu(request: Request, restaurant_id: str):
 
 @app.post("/api/tools/{name}")
 async def gateway(request: Request, name: str, arguments: dict):
-    if name not in {"add_to_cart","view_cart","edit_cart"}:
+    if name not in {"add_to_cart","view_cart","edit_cart","preview_order","place_order","track_order","cancel_order"}:
         raise HTTPException(404,"Unknown tool")
     return await via_mcp(request,name,arguments)
+
+
+@app.get("/api/orders")
+def history(request: Request):
+    return orders.history(auth.owner(request).id)
 
 
 @app.get("/")

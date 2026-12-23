@@ -18,3 +18,6 @@ This is a starting record. Add your own real decisions, commands, failures and c
 
 
 - 23 Dec 2026 · Codex · Implemented and tested transactional carts and identity. Added frontend controls, real MCP calls, disposable PostgreSQL checks and deployment scaffold. Failures retained in verification notes.
+
+
+- 23 Dec 2026 · Codex · Implemented checkout, snapshot verification and timestamp-based reconciliation. SQLite, temporary PostgreSQL, real HTTP SDK and browser evidence recorded.

@@ -1,9 +1,9 @@
 # Current checkpoint
 
-P1 · 23 Dec 2026 · Windows, main
+P2 · 23 Dec 2026 · Windows, main
 
-M1–M3 and M5, local. Added migrations, hashed passwords, expiring revocable browser and evaluator credentials, profiles, strict origin check, cart service, SDK tools, Shop UI and container files. Test-first signup initially returned 404, multiple test lifespans also failed. A shared SDK lifespan fixed discovery. python start.py test and scripts/test_postgres.py each passed nine tests including owner isolation, failed swap and race, then tests.test_restart passed separately. A new process read ₹343 at version 1. Independent SQL verified owner, D0001 and quantity. Closed, vegetarian, peanut, missing labels, price changes and stale writes covered. PostgreSQL 17 uses its installed libpq after Windows denied the binary wheel. Upgraded the disposable P0 database. HTTP audit 19/19. Build passed. Original browser suite 18/18. Both new UI tests initially selected a heading as well as the submit button. Changed to button role, rerun pending. Deployment untested.
+M2/M3/M5, local. Revision 2 adds quotes, unique orders, snapshots and events. P1 browser rerun first hit Enter during a disabled refresh, SQL still showed one ₹343 line. Explicit enabled checks restored keyboard timing. npm run test:e2e -- --workers=1 shop.spec.ts passed 2/2, both ₹686 reload screenshots inspected. python start.py test and scripts/test_postgres.py passed 14/14 each. New restart and altered merchant/budget coverage passed 6/6 via -m unittest tests.test_restart tests.test_checkout. Check --require-eight passed 21 checks. python -m tests.live_checkout 8771 placed one simulated order, rejected replay and foreign access, then cancelled. Separate SQL read found one CANCELLED order and two events. Concurrency persisted exactly one purchase. ₹2,001 required a separate challenge, ₹2,000 did not. No live verification.
 
-Next step — P2 checkout and race tests. Continue P1 browser verification separately. Keep paid model runs pending.
+Next step — P3 OpenAI Responses adapter, consent state and isolated scorer. User explicitly deferred paid requests. Browser ordering and pushed events follow in P4.
 
 See docs/VERIFICATION.md for prior phases. No remote or publication. Use the project .venv Python. Keep the original local.db and dataset private.

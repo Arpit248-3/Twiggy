@@ -30,8 +30,10 @@ async function basket(page:Page){
 
 test("saved profile, quantity, guard and reload use the real server",async({page},info)=>{
   const sheet=await basket(page);
+  await expect(sheet.getByLabel("Increase quantity")).toBeEnabled();
   await sheet.getByLabel("Increase quantity").press("Enter");
   await expect(sheet.locator("h3")).toContainText("₹686");
+  await expect(sheet.getByLabel("Increase quantity")).toBeEnabled();
   await sheet.getByLabel("Increase quantity").press("Enter");
   await expect(sheet).toContainText("₹29 over");
   await page.reload();

@@ -1,0 +1,170 @@
+"""Single-use approvals and a durable, timestamp-driven simulated delivery timeline."""
+import json
+import secrets
+import time
+import uuid
+
+from mcp.server.fastmcp import Context
+from pydantic import BaseModel
+from sqlalchemy import select
+
+from .auth import digest
+from .commerce import Cart, Limits, locked
+from .migrations import events, order_lines, orders, quotes, transaction
+
+
+class Event(BaseModel):
+    id: int
+    status: str
+    at: int
+
+
+class Order(BaseModel):
+    order_id: str
+    status: str
+    cart: Cart
+    created: int
+    can_cancel: bool
+    simulated: bool = True
+    events: list[Event]
+
+
+class Result(BaseModel):
+    code: str = "OK"
+    message: str = ""
+    cart: Cart | None = None
+    order: Order | None = None
+    confirmation_id: str | None = None
+    challenge_id: str | None = None
+    expires: int | None = None
+    second_approval: bool = False
+
+
+def snapshot(b,cart):
+    # Bind the destination and catalogue coordinates without sending the address to a tool.
+    store=b.stores[cart.restaurant_id]
+    identity=[b.profile.model_dump(),b.pin,store.lat,store.lng,store.name,store.is_open]
+    return {"cart":cart.model_dump(),"binding":digest(json.dumps(identity,sort_keys=True))}
+
+
+def preview(uid):
+    with locked(uid) as b:
+        cart=b.calculate()
+        if not cart.lines:
+            return Result(code="CART_EMPTY",message="Add an eligible dish first.",cart=cart)
+        if cart.code!="OK":
+            return Result(code=cart.code,message=cart.message,cart=cart)
+        now=int(time.time())
+        token=secrets.token_urlsafe(32)
+        b.conn.execute(quotes.update().where(quotes.c.user_id==uid,quotes.c.state.in_(["OPEN","SECOND"]))
+                       .values(state="INVALID"))
+        b.conn.execute(quotes.insert().values(id=digest(token),user_id=uid,created=now,expires=now+300,
+                                              snapshot=snapshot(b,cart),state="OPEN"))
+        return Result(cart=cart,confirmation_id=token,expires=now+300,second_approval=cart.total>2000)
+
+
+def place(uid,confirmation_id,challenge_id=None):
+    key=digest(confirmation_id)
+    with locked(uid) as b:
+        db=b.conn
+        q=db.execute(select(quotes).where(quotes.c.id==key,quotes.c.user_id==uid)
+                     .with_for_update()).mappings().first()
+        if not q or q.state not in ("OPEN","SECOND"):
+            return Result(code="QUOTE_INVALID",message="Request a fresh preview.")
+        if time.time()>=q.expires:
+            return Result(code="QUOTE_EXPIRED",message="Preview expired. Review the basket again.")
+        if b.version!=q.snapshot["cart"]["version"]:
+            return Result(code="STALE_CART",message="Your basket or profile changed. Preview again.")
+        cart=b.calculate()
+        if cart.code!="OK":
+            return Result(code=cart.code,message=cart.message,cart=cart)
+        if not cart.lines or snapshot(b,cart)!=q.snapshot:
+            return Result(code="QUOTE_CHANGED",message="Menu or delivery details changed. Preview again.",cart=cart)
+        update=quotes.update().where(quotes.c.id==key,quotes.c.user_id==uid)
+        if cart.total>2000:
+            if q.state=="OPEN":
+                challenge=secrets.token_urlsafe(32)
+                db.execute(update.values(state="SECOND",challenge=digest(challenge)))
+                return Result(code="SECOND_APPROVAL_REQUIRED",challenge_id=challenge,expires=q.expires,
+                              cart=cart,second_approval=True,message="Above ₹2,000. Approve the full amount a second time.")
+            if not challenge_id:
+                return Result(code="SECOND_APPROVAL_REQUIRED",message="Respond to the existing challenge or preview again.")
+            if not secrets.compare_digest(q.challenge,digest(challenge_id)):
+                return Result(code="CHALLENGE_INVALID",message="Check the second approval or preview again.")
+        now=time.time()
+        if now>=q.expires:
+            return Result(code="QUOTE_EXPIRED",message="Preview expired.")
+        if cart.limits.deadline is not None and now+60*cart.eta_min>cart.limits.deadline:
+            return Result(code="DEADLINE_MISSED",message="Estimated arrival is too late.")
+        oid=uuid.uuid4().hex
+        db.execute(orders.insert().values(id=oid,user_id=uid,quote_id=key,cart=cart.model_dump(),
+                                          created=int(now),status="PLACED"))
+        db.execute(order_lines.insert(),[dict(order_id=oid,dish_id=line.id,snapshot=line.model_dump()) for line in cart.lines])
+        db.execute(events.insert().values(order_id=oid,status="PLACED",at=int(now)))
+        db.execute(update.values(state="CONSUMED",challenge=None))
+        b.write({},Limits())
+        result=Result(order=reconcile(db,uid,oid).order)
+    return result
+
+
+def reconcile(db,uid,oid,cancel=False):
+    where=(orders.c.id==oid)&(orders.c.user_id==uid)
+    row=db.execute(select(orders).where(where).with_for_update()).mappings().first()
+    if not row:
+        return Result(code="NOT_FOUND",message="Order unavailable.")
+    cart=Cart(**row.cart)
+    status=row.status
+    now=int(time.time())
+    prep=(cart.eta_min-cart.travel_min)*60
+    stages=[("PLACED",0),("ACCEPTED",min(30,prep//4)),("PREPARING",min(90,prep//2)),
+            ("OUT_FOR_DELIVERY",prep),("DELIVERED",cart.eta_min*60)]
+    def transition(stage,at):
+        db.execute(events.insert().values(order_id=oid,status=stage,at=at))
+        db.execute(orders.update().where(where).values(status=stage))
+        return stage
+    if status!="CANCELLED":
+        current=next(i for i,pair in enumerate(stages) if pair[0]==status)
+        for stage,offset in stages[current+1:]:
+            if row.created+offset>now:
+                break
+            status=transition(stage,row.created+offset)
+    eligible=status in ("PLACED","ACCEPTED")
+    if cancel and eligible:
+        status=transition("CANCELLED",now)
+    history=db.execute(select(events).where(events.c.order_id==oid).order_by(events.c.id)).mappings()
+    order=Order(order_id=oid,status=status,cart=cart,created=row.created,
+                can_cancel=eligible and not cancel,events=[Event(**event) for event in history])
+    if cancel and not eligible:
+        return Result(code="TOO_LATE",message="Only placed or accepted orders can be cancelled.",order=order)
+    return Result(order=order)
+
+
+def history(uid):
+    with transaction() as db:
+        ids=db.scalars(select(orders.c.id).where(orders.c.user_id==uid)
+                       .order_by(orders.c.created.desc(),orders.c.id).limit(50)).all()
+        return [reconcile(db,uid,oid).order for oid in ids]
+
+
+def register(mcp):
+    @mcp.tool()
+    def preview_order(ctx: Context) -> Result:
+        """Issue a five minute quote without ordering. Present it and wait for explicit consent."""
+        return preview(ctx.request_context.request.state.user_id)
+
+    @mcp.tool()
+    def place_order(ctx: Context, confirmation_id: str, challenge_id: str|None=None) -> Result:
+        """After explicit approval only. Above INR 2000 ask separately before sending the returned challenge_id."""
+        return place(ctx.request_context.request.state.user_id,confirmation_id,challenge_id)
+
+    @mcp.tool()
+    def track_order(ctx: Context, order_id: str) -> Result:
+        """Reconcile and read your own simulated order and durable timeline."""
+        with transaction() as db:
+            return reconcile(db,ctx.request_context.request.state.user_id,order_id)
+
+    @mcp.tool()
+    def cancel_order(ctx: Context, order_id: str) -> Result:
+        """Cancel your own simulated order only before preparation starts."""
+        with transaction() as db:
+            return reconcile(db,ctx.request_context.request.state.user_id,order_id,True)

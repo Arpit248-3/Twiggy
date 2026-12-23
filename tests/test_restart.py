@@ -35,3 +35,19 @@ with locked(uid) as cart:
             with sqlite3.connect(db) as c:
                 self.assertEqual(c.execute("SELECT dish_id,quantity FROM cart_lines").fetchall(),[("D0001",1)])
             c.close()
+            run("""
+from app.orders import place,preview
+from app.migrations import orders,users
+with engine.connect() as db:
+    uid=db.scalar(select(users.c.id))
+assert place(uid,preview(uid).confirmation_id).order.status=="PLACED"
+with engine.begin() as db:
+    db.execute(orders.update().values(created=1))
+""")
+            run("""
+from app.orders import history
+from app.migrations import users
+with engine.connect() as db:
+    uid=db.scalar(select(users.c.id))
+assert history(uid)[0].status=="DELIVERED"
+""")

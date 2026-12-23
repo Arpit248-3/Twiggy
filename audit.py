@@ -174,6 +174,7 @@ async def run(base, full):
         print("Still missing from the eight tools:", ", ".join(missing) or "none")
         if full:
             test(not missing, "all eight names discovered")
+            test(all(names[n].inputSchema and names[n].outputSchema for n in ALL),"all eight typed schemas")
         print("Only catalogue checks ran. No AI, cart or checkout result is implied.")
 
 
