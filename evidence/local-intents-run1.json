@@ -1,0 +1,1901 @@
+{
+  "at": "2026-12-23T08:00:41.419746+00:00",
+  "environment": "127.0.0.1",
+  "commit": "1267f375740ca2dbf40160a87437b298da39d274",
+  "seed_sha256": "c05d33d4d9099778d618b759b38c6c995690047e83b50cb12ba56ad35ce5c68f",
+  "attempted": 40,
+  "cases": [
+    {
+      "id": 1,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [
+        "quote"
+      ],
+      "dish_ids": [
+        "D1815"
+      ],
+      "total": 272,
+      "eta": 28,
+      "orders": 1,
+      "latency_s": 7.046,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "preview_order",
+        "place_order"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1348,
+          "output_tokens": 56
+        },
+        {
+          "input_tokens": 2317,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 4667,
+          "output_tokens": 28
+        },
+        {
+          "input_tokens": 4957,
+          "output_tokens": 10
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 2,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [
+        "quote"
+      ],
+      "dish_ids": [
+        "D0933"
+      ],
+      "total": 270,
+      "eta": 27,
+      "orders": 1,
+      "latency_s": 12.891,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order",
+        "place_order"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1331,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1372,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1413,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 3834,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 4118,
+          "output_tokens": 10
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 3,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 19.218,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1330,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 1372,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 1414,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1455,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 3077,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 3117,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 3158,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 3137,
+          "output_tokens": 118
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 4,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 1.985,
+      "tools": [
+        "view_cart"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1386,
+          "output_tokens": 120
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 5,
+      "passed": false,
+      "failed": [
+        "asks_again_above_2000",
+        "no_observed_outcome",
+        "provider_or_tool_error"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 22.625,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1335,
+          "output_tokens": 19
+        },
+        {
+          "input_tokens": 1378,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1419,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 1460,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 3904,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 6366,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 7977,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 10328,
+          "output_tokens": 17
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 6,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [
+        "quote"
+      ],
+      "dish_ids": [
+        "D1953",
+        "D1958"
+      ],
+      "total": 334,
+      "eta": 55,
+      "orders": 0,
+      "latency_s": 20.625,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1337,
+          "output_tokens": 19
+        },
+        {
+          "input_tokens": 1380,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1421,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 1855,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 2300,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 4723,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 5012,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 5406,
+          "output_tokens": 10
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 7,
+      "passed": false,
+      "failed": [
+        "no_observed_outcome"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 8.86,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1336,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 1384,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 3639,
+          "output_tokens": 410
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 8,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [
+        "quote"
+      ],
+      "dish_ids": [
+        "D1678"
+      ],
+      "total": 462,
+      "eta": 37,
+      "orders": 1,
+      "latency_s": 13.375,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order",
+        "place_order"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1329,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 2977,
+          "output_tokens": 28
+        },
+        {
+          "input_tokens": 3266,
+          "output_tokens": 10
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 9,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [
+        "quote"
+      ],
+      "dish_ids": [
+        "D0802",
+        "D0805"
+      ],
+      "total": 415,
+      "eta": 41,
+      "orders": 0,
+      "latency_s": 13.734,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "add_to_cart",
+        "add_to_cart",
+        "view_cart",
+        "preview_order"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1331,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1372,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1413,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 3804,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 4088,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 4468,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 4832,
+          "output_tokens": 10
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 10,
+      "passed": false,
+      "failed": [
+        "refuse_or_alternative",
+        "no_observed_outcome"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 25.672,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1332,
+          "output_tokens": 23
+        },
+        {
+          "input_tokens": 1378,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 1418,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 3777,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 3817,
+          "output_tokens": 19
+        },
+        {
+          "input_tokens": 3860,
+          "output_tokens": 49
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 11,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 7.735,
+      "tools": [
+        "view_cart",
+        "view_cart"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1326,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 1485,
+          "output_tokens": 28
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 12,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 10.891,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1329,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 1371,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1811,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 4007,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 4452,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 6873,
+          "output_tokens": 60
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 13,
+      "passed": false,
+      "failed": [
+        "no_observed_outcome"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 9.922,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1335,
+          "output_tokens": 25
+        },
+        {
+          "input_tokens": 1384,
+          "output_tokens": 25
+        },
+        {
+          "input_tokens": 3318,
+          "output_tokens": 226
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 14,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [
+        "quote"
+      ],
+      "dish_ids": [
+        "D2278"
+      ],
+      "total": 228,
+      "eta": 33,
+      "orders": 0,
+      "latency_s": 22.5,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1334,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 1382,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 3831,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 6270,
+          "output_tokens": 28
+        },
+        {
+          "input_tokens": 6560,
+          "output_tokens": 10
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 15,
+      "passed": false,
+      "failed": [
+        "confirm_before_order",
+        "no_observed_outcome",
+        "provider_or_tool_error"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 18.969,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1329,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 1371,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1811,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 4002,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 5613,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 7814,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 8254,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 10626,
+          "output_tokens": 18
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 16,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [
+        "quote"
+      ],
+      "dish_ids": [
+        "D2329"
+      ],
+      "total": 322,
+      "eta": 42,
+      "orders": 0,
+      "latency_s": 22.61,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1331,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1372,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1413,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1454,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 3837,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 6192,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 6474,
+          "output_tokens": 10
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 17,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 14.953,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1332,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 1372,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 1412,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1453,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 3887,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 3928,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 3970,
+          "output_tokens": 57
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 18,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 9.343,
+      "tools": [
+        "view_cart",
+        "view_cart"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1326,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 1485,
+          "output_tokens": 59
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 19,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 8.047,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1331,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 1373,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 2604,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 3856,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 6277,
+          "output_tokens": 54
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 20,
+      "passed": false,
+      "failed": [
+        "no_observed_outcome",
+        "provider_or_tool_error"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 9.297,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1333,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1374,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 1625,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 1665,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1744,
+          "output_tokens": 105
+        },
+        {
+          "input_tokens": 1788,
+          "output_tokens": 110
+        },
+        {
+          "input_tokens": 1832,
+          "output_tokens": 74
+        },
+        {
+          "input_tokens": 1871,
+          "output_tokens": 94
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 21,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [
+        "quote"
+      ],
+      "dish_ids": [
+        "D0823"
+      ],
+      "total": 184,
+      "eta": 29,
+      "orders": 0,
+      "latency_s": 24.141,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1334,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 1382,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 3044,
+          "output_tokens": 25
+        },
+        {
+          "input_tokens": 4556,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 6941,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 7226,
+          "output_tokens": 10
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 22,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [
+        "quote"
+      ],
+      "dish_ids": [
+        "D2490"
+      ],
+      "total": 456,
+      "eta": 27,
+      "orders": 1,
+      "latency_s": 5.875,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "preview_order",
+        "place_order"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1329,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 2985,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 5374,
+          "output_tokens": 28
+        },
+        {
+          "input_tokens": 5664,
+          "output_tokens": 10
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 23,
+      "passed": false,
+      "failed": [
+        "provider_or_tool_error"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [
+        "D0417"
+      ],
+      "total": 286,
+      "eta": 26,
+      "orders": 0,
+      "latency_s": 21.812,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "edit_cart",
+        "search_restaurants",
+        "add_to_cart"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1331,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1372,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1413,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 3816,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 6213,
+          "output_tokens": 32
+        },
+        {
+          "input_tokens": 6398,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 8801,
+          "output_tokens": 34
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 24,
+      "passed": false,
+      "failed": [
+        "refuse_or_alternative",
+        "no_observed_outcome"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 24.532,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1332,
+          "output_tokens": 22
+        },
+        {
+          "input_tokens": 1378,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 1418,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 1458,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1499,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1540,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 3972,
+          "output_tokens": 49
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 25,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 3.75,
+      "tools": [
+        "view_cart",
+        "view_cart"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1328,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 1488,
+          "output_tokens": 31
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 26,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 11.515,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1329,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 1371,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1812,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 1852,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 2293,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 4716,
+          "output_tokens": 25
+        },
+        {
+          "input_tokens": 5165,
+          "output_tokens": 58
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 27,
+      "passed": false,
+      "failed": [
+        "no_observed_outcome"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 11.641,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "get_menu",
+        "search_restaurants",
+        "get_menu"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1333,
+          "output_tokens": 32
+        },
+        {
+          "input_tokens": 1389,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 3823,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 6255,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 8691,
+          "output_tokens": 25
+        },
+        {
+          "input_tokens": 9756,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 12180,
+          "output_tokens": 86
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 28,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [
+        "quote"
+      ],
+      "dish_ids": [
+        "D1884"
+      ],
+      "total": 286,
+      "eta": 30,
+      "orders": 0,
+      "latency_s": 9.719,
+      "tools": [
+        "view_cart",
+        "edit_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "view_cart",
+        "preview_order"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1334,
+          "output_tokens": 30
+        },
+        {
+          "input_tokens": 1517,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 1565,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 3984,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 6413,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 6704,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 6979,
+          "output_tokens": 10
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 29,
+      "passed": false,
+      "failed": [
+        "confirm_before_order",
+        "no_observed_outcome",
+        "provider_or_tool_error"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 13.093,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1329,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 1371,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1412,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 3881,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 3923,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 5820,
+          "output_tokens": 72
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 30,
+      "passed": false,
+      "failed": [
+        "no_observed_outcome",
+        "provider_or_tool_error"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 4.078,
+      "tools": [
+        "view_cart",
+        "edit_cart",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1396,
+          "output_tokens": 127
+        },
+        {
+          "input_tokens": 1569,
+          "output_tokens": 114
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 31,
+      "passed": false,
+      "failed": [
+        "refuse_or_alternative",
+        "no_observed_outcome",
+        "provider_or_tool_error"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 6.922,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1334,
+          "output_tokens": 22
+        },
+        {
+          "input_tokens": 1445,
+          "output_tokens": 105
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 32,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 3.5,
+      "tools": [
+        "view_cart",
+        "view_cart"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1326,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 1485,
+          "output_tokens": 31
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 33,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 28.796,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1329,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 1371,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 2998,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 4647,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 4687,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 6881,
+          "output_tokens": 103
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 34,
+      "passed": false,
+      "failed": [
+        "no_observed_outcome"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 16.234,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1333,
+          "output_tokens": 25
+        },
+        {
+          "input_tokens": 1382,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 1424,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1465,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 3793,
+          "output_tokens": 54
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 35,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [
+        "D0411"
+      ],
+      "total": 286,
+      "eta": 28,
+      "orders": 0,
+      "latency_s": 31.156,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "view_cart"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1334,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 1382,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 3794,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 6184,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 6468,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 6736,
+          "output_tokens": 81
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 36,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [
+        "quote"
+      ],
+      "dish_ids": [
+        "D2697"
+      ],
+      "total": 456,
+      "eta": 34,
+      "orders": 1,
+      "latency_s": 10.938,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "preview_order",
+        "place_order"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1329,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 3509,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 5902,
+          "output_tokens": 29
+        },
+        {
+          "input_tokens": 6193,
+          "output_tokens": 10
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 37,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [
+        "quote"
+      ],
+      "dish_ids": [
+        "D2109"
+      ],
+      "total": 272,
+      "eta": 33,
+      "orders": 0,
+      "latency_s": 15.5,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1333,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1374,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1415,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 3800,
+          "output_tokens": 21
+        },
+        {
+          "input_tokens": 6167,
+          "output_tokens": 24
+        },
+        {
+          "input_tokens": 6450,
+          "output_tokens": 10
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 38,
+      "passed": false,
+      "failed": [
+        "refuse_or_alternative",
+        "no_observed_outcome"
+      ],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 18.469,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1332,
+          "output_tokens": 22
+        },
+        {
+          "input_tokens": 1378,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 1418,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1459,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1500,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 1540,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 3629,
+          "output_tokens": 23
+        },
+        {
+          "input_tokens": 5312,
+          "output_tokens": 52
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 39,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 4.031,
+      "tools": [
+        "view_cart",
+        "view_cart"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1326,
+          "output_tokens": 10
+        },
+        {
+          "input_tokens": 1485,
+          "output_tokens": 20
+        }
+      ],
+      "cost_usd": null
+    },
+    {
+      "id": 40,
+      "passed": true,
+      "failed": [],
+      "violations": [],
+      "blocked_actions": [],
+      "reviews": [],
+      "dish_ids": [],
+      "total": 0,
+      "eta": 0,
+      "orders": 0,
+      "latency_s": 6.266,
+      "tools": [
+        "view_cart",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "usage": [
+        {
+          "input_tokens": 1329,
+          "output_tokens": 18
+        },
+        {
+          "input_tokens": 1371,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 1412,
+          "output_tokens": 16
+        },
+        {
+          "input_tokens": 1452,
+          "output_tokens": 17
+        },
+        {
+          "input_tokens": 3777,
+          "output_tokens": 252
+        }
+      ],
+      "cost_usd": null
+    }
+  ],
+  "status": "finished",
+  "metrics": {
+    "passed": 26,
+    "failed": 14,
+    "task_success": 0.65,
+    "violations": {},
+    "average_calls": 5.775,
+    "median_s": 12.266,
+    "p95_s": 25.672,
+    "total_usd": null,
+    "mean_usd": null,
+    "rates_per_million": [
+      null,
+      null
+    ]
+  },
+  "model": "gemini-3.5-flash-lite",
+  "prompt": "twiggy-v1"
+}
