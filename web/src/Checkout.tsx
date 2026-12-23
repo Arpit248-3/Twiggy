@@ -1,8 +1,8 @@
 import {Guardian} from "./Guardian";
 import {useState,useEffect,useRef} from "react";
 import {motion} from "motion/react";
-import {Clock3,Flame,Globe,IndianRupee,Leaf,Lock,MapPin,Mic,ShieldAlert,Volume2,VolumeX,X} from "lucide-react";
-import {api,tool,type Shop,type Cart,type Options} from "./Shop";
+import {Clock3,Flame,Globe,IndianRupee,Leaf,Lock,MapPin,Mic,ShieldAlert,ShieldCheck,SlidersHorizontal,Sparkles,Users,Volume2,VolumeX,X} from "lucide-react";
+import {api,RecipientBanner,tool,type Shop,type Cart,type Options} from "./Shop";
 import {styles,type Theme} from "./themes";
 import {ThemedSelect} from "./ThemedSelect";
 import {AnimatedScooter,ChefSteam,GenieAvatar,ThemeAmbience,VoiceEqualizer} from "./ThemeAccents";
@@ -14,7 +14,18 @@ type Review={id:string,kind:"second"|"quote"|"swap",expires:number,cart:Cart};
 type Chat={role:string,content:string};
 type TranslationInfo={configured:boolean,provider:string,languages:Record<string,string>};
 type Status={language?:string,configured:boolean,review:Review|null,history:Chat[],translation?:TranslationInfo};
-type Order={order_id:string,status:string,created:number,cart:Cart,can_cancel:boolean,events:{id:number,status:string,at:number}[]};
+type Order={order_id:string,status:string,created:number,cart:Cart,can_cancel:boolean,
+  recipient_name?:string|null,recipient_label?:string|null,delivery_city?:string|null,delivery_address?:string|null,
+  events:{id:number,status:string,at:number}[]};
+type PreferencePrompt={term:string,count:number,inferred_matches:string[],engine:string};
+type RecipientSwitchPrompt={
+  requested_city:string,current_city:string,cart_count:number,
+  saved_matches:{id:string,label:string,recipient_name:string,city:string,diet?:string|null}[]
+};
+const GENIE_DEMO_PINS:Record<string,[number,number]>={
+  Bengaluru:[12.9716,77.5946],Chennai:[13.0827,80.2707],Delhi:[28.6139,77.2090],
+  Hyderabad:[17.3850,78.4867],Mumbai:[19.0760,72.8777],Pune:[18.5204,73.8567],
+};
 type Memory={enabled:boolean,cart?:Cart,previous?:number,fingerprint?:string};
 const clock=(at:number)=>new Date(at*1000).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit"});
 const dateInput=(n:number)=>new Date((n+19800)*1000).toISOString().slice(0,16);
@@ -73,8 +84,12 @@ export function Live({shop,history=false}:{shop:Shop,history?:boolean}){
       return <article key={o.order_id} className="orderCard">
         <div className="pair" style={{marginBlock:0,justifyContent:"space-between"}}>
           <b>#{o.order_id.slice(0,8)} · {statusName(o.status)}</b>
-          {!o.can_cancel&&!cancelled&&o.status!=="DELIVERED"&&<span className="genieStatusPill"><Lock size={12}/>Kitchen active</span>}
+          <div className="pair" style={{marginBlock:0}}>
+            {o.recipient_name&&<span className="orderRecipientTag"><Users size={12}/>For {o.recipient_name} ({o.recipient_label}) · {o.delivery_city||o.cart.city}</span>}
+            {!o.can_cancel&&!cancelled&&o.status!=="DELIVERED"&&<span className="genieStatusPill"><Lock size={12}/>Kitchen active</span>}
+          </div>
         </div>
+        {o.delivery_address&&history&&<small style={{display:"block",marginTop:"4px"}}>Delivered to: {o.delivery_address}</small>}
         {!cancelled&&<div className="orderStepper" aria-hidden="true">
           <div className="stepperTrackWrap">
             <div className="stepperBar"><div className="stepperFill" style={{width:Math.max(8,pct)+"%"}}/></div>
@@ -148,6 +163,18 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   const [editingConstraints,setEditingConstraints]=useState(false);
   const [ignoredRaws,setIgnoredRaws]=useState<string[]>([]);
   const [editDiet,setEditDiet]=useState<string>("");
+  const [preferencePrompt,setPreferencePrompt]=useState<PreferencePrompt|null>(null);
+  const [recipientPrompt,setRecipientPrompt]=useState<RecipientSwitchPrompt|null>(null);
+  const [showOneTimeForm,setShowOneTimeForm]=useState(false);
+  const [recipName,setRecipName]=useState("");
+  const [recipLabel,setRecipLabel]=useState("Friend");
+  const [recipAddress,setRecipAddress]=useState("");
+  const [recipLat,setRecipLat]=useState("18.5204");
+  const [recipLng,setRecipLng]=useState("73.8567");
+  const [recipOverridePref,setRecipOverridePref]=useState(false);
+  const [recipDiet,setRecipDiet]=useState("");
+  const [recipAllergens,setRecipAllergens]=useState<string[]>([]);
+  const [recipClearCart,setRecipClearCart]=useState(false);
   const controller=useRef<AbortController|null>(null);
   const langTriggerRef=useRef<HTMLDivElement>(null);
   const cart=shop.cart;
@@ -176,7 +203,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
     if(voice.listening)voice.stopListening();
     void shop.run(async()=>{
       const abort=new AbortController();controller.current=abort;
-      setTrace([]);setNotice("");setReview(null);setIgnoredRaws([]);voice.clearVoiceState();
+      setTrace([]);setNotice("");setReview(null);setIgnoredRaws([]);setPreferencePrompt(null);setRecipientPrompt(null);voice.clearVoiceState();
       if(text){setMessages(m=>[...m,{role:"user",content:text}]);setDraft("")}
       let finished=false,ordered=false,reply="",outcome="";
       let latestReview:Review|null=null;
@@ -223,6 +250,18 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
                 }:prev);
                 break;
               case "translated":if(event.direction==="in")setTrace(t=>[...t,`Bhashini ${event.source_lang}→en`]);break;
+              case "preference_prompt":
+                setPreferencePrompt({term:event.term,count:event.count,inferred_matches:event.inferred_matches||[],engine:event.engine||"ml_semantic"});
+                break;
+              case "recipient_switch_prompt":
+                setRecipientPrompt({requested_city:event.requested_city,current_city:event.current_city,saved_matches:event.saved_matches||[],cart_count:event.cart_count||0});
+                setShowOneTimeForm(false);
+                setRecipClearCart((event.cart_count||0)>0);
+                {
+                  const pin=GENIE_DEMO_PINS[event.requested_city];
+                  if(pin){setRecipLat(String(pin[0]));setRecipLng(String(pin[1]))}
+                }
+                break;
               case "notice":outcome=event.message;setNotice(outcome);break;
               case "error":outcome=event.message;setNotice(outcome);if(text)setDraft(text);break;
               case "done":finished=true;break;
@@ -302,6 +341,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
           </div>}
         </div>
       </div>
+      <RecipientBanner shop={shop}/>
       {shop.account&&<section className="constraintsBar" aria-label="Interpreted constraints">
         <div className="constraintsHead">
           <small>Interpreted constraints</small>
@@ -313,7 +353,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
           <button type="button" className="chipBtn" data-chip="city" onClick={()=>shop.open("Profile")}><MapPin size={12}/>City · {activeCity}</button>
           <button type="button" className="chipBtn" data-chip="diet" onClick={()=>setEditingConstraints(x=>!x)}><Leaf size={12}/>Diet · {activeDiet}</button>
           <button type="button" className="chipBtn" data-chip="allergens" onClick={()=>setEditingConstraints(x=>!x)}>
-            <ShieldAlert size={12}/>Allergens · {combinedExclusions.length?combinedExclusions.join(", "):"none"}
+            <ShieldCheck size={12}/>Allergens · {combinedExclusions.length?combinedExclusions.join(", "):"none"} <span className="mlMicroTag">ML+Semantic</span>
           </button>
           <button type="button" className="chipBtn" data-chip="budget" onClick={()=>setEditingConstraints(x=>!x)}><IndianRupee size={12}/>Budget · ₹{activeBudget}</button>
           {spiceLabel&&<button type="button" className="chipBtn" data-chip="spice" onClick={()=>setEditingConstraints(x=>!x)}><Flame size={12}/>Spice · {spiceLabel}</button>}
@@ -327,6 +367,14 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
             <Globe size={12}/>Language · {activeLangLabel}
           </button>
         </div>
+        {shop.dislikes.length>0&&<div className="dislikeStrip" aria-label="Toggleable dietary dislikes">
+          <small style={{margin:"0 6px 0 0",display:"inline-flex",alignItems:"center",gap:"4px"}}><SlidersHorizontal size={12}/>Dislikes:</small>
+          {shop.dislikes.map(d=><button key={d.term} type="button" className={"dislikeToggleBtn compact"+(d.enabled&&!d.paused?" active":"")}
+            aria-pressed={d.enabled&&!d.paused} data-dislike={d.term} disabled={shop.busy}
+            onClick={()=>void shop.toggleDislike(d.term,!d.enabled)}>
+            {d.term} · {d.paused?"paused":d.enabled?"ON":"OFF"}
+          </button>)}
+        </div>}
         {activeUnverified.length>0&&<div className="unverifiedBanner" role="status">
           <ShieldAlert size={15}/>
           <span>Custom exclusions ({activeUnverified.join(", ")}) check dish &amp; store names only — catalogue verifies the 7 core allergens; cross-contact is unverified.</span>
@@ -441,8 +489,104 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
       <ul className="traceList">{trace.map((x,i)=><li key={i}><i className="traceDot"/><span>{x}</span></li>)}</ul>
     </details>}
     {notice&&<div ref={feedback} className="genieNotice" role="status">{notice}</div>}
+    {chat&&preferencePrompt&&<article className="preferencePromptCard" role="region" aria-label="Habit confirmation">
+      <div className="pair" style={{marginBlock:"0 6px",justifyContent:"space-between"}}>
+        <b><Sparkles size={15}/> Save preference for “{preferencePrompt.term}”?</b>
+        <span className="mlGuardBadge">Excluded {preferencePrompt.count}×</span>
+      </div>
+      {preferencePrompt.inferred_matches.length>0&&<small style={{display:"block",marginBottom:"8px"}}>
+        ML / Semantic engine guards dishes like: {preferencePrompt.inferred_matches.join(", ")}
+      </small>}
+      <div className="pair">
+        <button type="button" className="solid" disabled={shop.busy} onClick={()=>{
+          const t=preferencePrompt.term;
+          setPreferencePrompt(null);
+          void shop.decidePreference(t,"allergy").then(()=>setNotice(`Saved "${t}" as a permanent allergy with ML + semantic guard.`));
+        }}>Save as Allergy (Always Block)</button>
+        <button type="button" disabled={shop.busy} onClick={()=>{
+          const t=preferencePrompt.term;
+          setPreferencePrompt(null);
+          void shop.decidePreference(t,"dislike").then(()=>setNotice(`Saved "${t}" as a toggleable dietary dislike.`));
+        }}>Save as Dietary Dislike (Toggleable)</button>
+        <button type="button" disabled={shop.busy} onClick={()=>{
+          const t=preferencePrompt.term;
+          setPreferencePrompt(null);
+          void shop.decidePreference(t,"dismiss");
+        }}>Not now</button>
+      </div>
+    </article>}
+    {chat&&recipientPrompt&&<article className="recipientSwitchCard" role="region" aria-label="Cross-city recipient switch">
+      <div className="pair" style={{marginBlock:"0 6px",justifyContent:"space-between"}}>
+        <b><Users size={15}/> Order for someone in {recipientPrompt.requested_city}?</b>
+        <span className="mlGuardBadge">Active: {recipientPrompt.current_city}</span>
+      </div>
+      {recipientPrompt.saved_matches.length>0&&<div className="recipientMatchList">
+        {recipientPrompt.saved_matches.map(m=><div key={m.id} className="recipientMatchRow">
+          <span><b>{m.recipient_name}</b> ({m.label}) · {m.city}</span>
+          <button type="button" className="solid" disabled={shop.busy} onClick={()=>{
+            setRecipientPrompt(null);
+            void shop.switchRecipient({mode:"saved",recipient_id:m.id,clear_cross_city_cart:true});
+          }}>Order for {m.recipient_name}</button>
+        </div>)}
+      </div>}
+      <div className="pair">
+        <button type="button" className="solid" disabled={shop.busy} onClick={()=>setShowOneTimeForm(x=>!x)}>
+          Order for someone in {recipientPrompt.requested_city} (this order only)
+        </button>
+        <button type="button" disabled={shop.busy} onClick={()=>setRecipientPrompt(null)}>
+          Stay in {recipientPrompt.current_city}
+        </button>
+      </div>
+      {showOneTimeForm&&<form className="recipientForm" onSubmit={e=>{
+        e.preventDefault();
+        const reqCity=recipientPrompt.requested_city;
+        void shop.switchRecipient({
+          mode:"one_time",
+          clear_cross_city_cart:recipClearCart,
+          recipient:{
+            recipient_name:recipName.trim(),
+            label:recipLabel,
+            city:reqCity,
+            address:recipAddress.trim(),
+            lat:Number(recipLat),
+            lng:Number(recipLng),
+            diet:recipOverridePref?(recipDiet||null):null,
+            allergens:recipOverridePref?recipAllergens:[],
+            custom_allergens:[],
+            override_preferences:recipOverridePref,
+          },
+        }).then(()=>{setRecipientPrompt(null);setShowOneTimeForm(false);setNotice(`Switched delivery to ${recipName.trim()} in ${reqCity}. Home profile untouched.`)});
+      }}>
+        <div className="pair">
+          <label>Name<input required value={recipName} onChange={e=>setRecipName(e.target.value)} maxLength={80} placeholder="e.g. Aarav"/></label>
+          <label>Tag
+            <ThemedSelect label="Recipient relationship" value={recipLabel} onChange={setRecipLabel}
+              options={["Friend","Family","Colleague","Partner","Other"].map(x=>({value:x,label:x}))}/>
+          </label>
+        </div>
+        <label>Address in {recipientPrompt.requested_city}<input required minLength={3} maxLength={240} value={recipAddress} onChange={e=>setRecipAddress(e.target.value)} placeholder="Street / landmark"/></label>
+        <div className="pair">
+          <label>Lat<input type="number" step="any" required value={recipLat} onChange={e=>setRecipLat(e.target.value)}/></label>
+          <label>Lng<input type="number" step="any" required value={recipLng} onChange={e=>setRecipLng(e.target.value)}/></label>
+        </div>
+        <label className="checkInline"><input type="checkbox" checked={recipOverridePref} onChange={e=>setRecipOverridePref(e.target.checked)}/> Use recipient’s own diet &amp; allergies</label>
+        {recipOverridePref&&<>
+          <label>Recipient diet
+            <ThemedSelect label="One-time recipient diet" value={recipDiet} onChange={setRecipDiet}
+              options={[{value:"",label:"Same as my diet"},...(opts?.diets||["veg","jain","eggetarian","nonveg"]).map(d=>({value:d,label:d}))]}/>
+          </label>
+          {opts?.allergens&&<fieldset><legend>Recipient allergens</legend>{opts.allergens.map(a=><label key={a}>
+            <input type="checkbox" checked={recipAllergens.includes(a)} onChange={e=>setRecipAllergens(prev=>e.target.checked?[...prev,a]:prev.filter(x=>x!==a))}/>
+            {a.replaceAll("_"," ")}</label>)}</fieldset>}
+        </>}
+        {recipientPrompt.cart_count>0&&<label className="checkInline"><input required type="checkbox" checked={recipClearCart} onChange={e=>setRecipClearCart(e.target.checked)}/>
+          Clear existing {recipientPrompt.current_city} basket ({recipientPrompt.cart_count} items) to switch to {recipientPrompt.requested_city}</label>}
+        <button className="solid" disabled={shop.busy}>Switch delivery to {recipientPrompt.requested_city}</button>
+      </form>}
+    </article>}
     {review&&!expired?<article className="reviewCard">
       <h3>{review.kind==="second"?"Second approval":review.kind==="swap"?"Proposed swap":"Review your order"}</h3>
+      <RecipientBanner shop={shop}/>
       {review.kind==="swap"&&<small>Current basket before the proposed swap</small>}
       {(review.cart.unverified_custom_allergens?.length??0)>0&&<div className="unverifiedBanner" role="status">
         <ShieldAlert size={15}/>

@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .catalogue import Filters, Menu, Search, read, search
-from . import auth, commerce, orders, tracking, guardian, translate
+from . import auth, commerce, ml_allergens, orders, preferences, tracking, guardian, translate
 from .data import ROOT, as_profile, Profile, choices, new_guest, resolve, seed
 
 web = ROOT / "web" / "dist"
@@ -45,7 +45,12 @@ mcp = FastMCP(
 def get_menu(restaurant_id: str, ctx: Context) -> Menu:
     """All dishes at one in-city restaurant. Inspect restrictions before selecting a dish."""
     state = ctx.request_context.request.state
-    menus = read(state.profile, restaurant_id=restaurant_id, limits=getattr(state, "limits", None))
+    menus = read(
+        state.profile,
+        restaurant_id=restaurant_id,
+        limits=getattr(state, "limits", None),
+        active_dislikes=getattr(state, "active_dislikes", None),
+    )
     if not menus:
         raise ValueError("No such restaurant in this profile's city")
     return menus[0]
@@ -73,7 +78,12 @@ def search_restaurants(
         spice_min=spice_min,
         time_preference=time_preference,
     )
-    return search(state.profile, filters, limits=getattr(state, "limits", None))
+    return search(
+        state.profile,
+        filters,
+        limits=getattr(state, "limits", None),
+        active_dislikes=getattr(state, "active_dislikes", None),
+    )
 
 
 commerce.register(mcp)
@@ -86,12 +96,14 @@ transport = mcp.streamable_http_app()
 async def lifespan(app):
     seed()
     app.state.catalogue_options = choices()
+    ml_allergens.ensure_trained()
     async with mcp.session_manager.run():
         yield
 
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(auth.router)
+app.include_router(preferences.router)
 app.include_router(tracking.router)
 app.include_router(translate.router)
 
@@ -243,9 +255,14 @@ async def gated_mcp(scope, receive, send):
             401,
             headers={"WWW-Authenticate": "Bearer"},
         )(scope, receive, send)
-    request.state.profile = as_profile(row["profile"])
+    limits = commerce.Limits(**row.get("limits", {}))
+    prefs = preferences.normalize_prefs_row(row)
+    eff_profile, active_dislikes, _ = preferences.resolve_effective_context(row["profile"], prefs)
+    paused = set(limits.paused_dislikes or [])
+    request.state.profile = eff_profile
     request.state.user_id = row["id"]
-    request.state.limits = commerce.Limits(**row.get("limits",{}))
+    request.state.limits = limits
+    request.state.active_dislikes = [d for d in active_dislikes if d not in paused]
     await transport(scope, receive, send)
 
 

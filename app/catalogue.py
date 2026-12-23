@@ -8,11 +8,12 @@ import time
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .data import Delivery, JAIN_IMPLICIT_EXCLUSIONS, Profile, dishes, engine, restaurants
+from .data import Delivery, Profile, dishes, engine, restaurants
+from . import ml_allergens
 
 
 def unverified_custom_terms(terms: list[str]) -> list[str]:
-    return sorted({t for t in terms if t not in JAIN_IMPLICIT_EXCLUSIONS})
+    return sorted({t for t in terms if t})
 
 
 class Dish(BaseModel):
@@ -27,6 +28,8 @@ class Dish(BaseModel):
     prep_minutes: int
     eta_min: int
     restrictions: list[str]
+    restriction_details: list[str] = []
+    advisories: list[str] = []
 
 
 class Menu(BaseModel):
@@ -61,8 +64,10 @@ class Filters(BaseModel):
     spice_min: int = Field(default=0, ge=0, le=5)
 
 
-def restrictions(d, r, p):
+def restrictions_detailed(d, r, p, safety_ctx=None):
     reasons = []
+    details = []
+    advisories = []
     if r["city"] != p.city:
         reasons.append("Outside selected city")
     if not r["is_open"]:
@@ -76,20 +81,25 @@ def restrictions(d, r, p):
         reasons.append("Diet conflict")
     if not isinstance(d["allergens"], list):
         reasons.append("Missing allergen data")
-    elif set(p.allergens).intersection(d["allergens"]):
-        reasons.append("Excluded allergen")
-    custom = getattr(p, "custom_allergens", []) or []
-    if custom:
-        if any(t in JAIN_IMPLICIT_EXCLUSIONS for t in custom) and not d["jain_friendly"]:
-            reasons.append("Excluded custom allergen")
-        else:
-            hay = " ".join([str(d["name"]), str(r["cuisine"]), str(r.get("description") or "")]).casefold()
-            for term in custom:
-                if re.search(rf"(?<!\w){re.escape(term)}(?:e?s)?(?!\w)", hay):
-                    reasons.append("Excluded custom allergen")
-                    break
+    else:
+        matched_tags = sorted(set(p.allergens).intersection(d["allergens"]))
+        if matched_tags:
+            reasons.append("Excluded allergen")
+            details.append(f"catalogue_label:{','.join(matched_tags)}")
+
+    ml_blocks, ml_signals, ml_adv = ml_allergens.evaluate_dish_safety(d, r, p, safety_ctx)
+    for b in ml_blocks:
+        if b not in reasons:
+            reasons.append(b)
+    details.extend(ml_signals)
+    advisories.extend(ml_adv)
     if d["price"] > p.budget:
         reasons.append("Above profile budget")
+    return reasons, details, advisories
+
+
+def restrictions(d, r, p):
+    reasons, _, _ = restrictions_detailed(d, r, p)
     return reasons
 
 
@@ -112,9 +122,13 @@ def location(p,stores):
     return tuple(sum(s[key] for s in stores)/len(stores) for key in ("lat","lng"))
 
 
-def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None = None, limits=None):
+def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None = None, limits=None, active_dislikes: list[str] | None = None):
     if limits:
-        p=limits.profile(p)
+        p = limits.profile(p)
+    dislikes = list(active_dislikes or [])
+    if limits and getattr(limits, "paused_dislikes", None):
+        paused = set(limits.paused_dislikes)
+        dislikes = [d for d in dislikes if d not in paused]
     now=time.time()
     with engine.connect() as conn:
         stores = (
@@ -140,15 +154,24 @@ def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None =
         rows = conn.execute(
             select(dishes).where(dishes.c.restaurant_id.in_(list(by_id)))
         ).mappings()
+        extra_pairs = []
         for d in rows:
             by_id[d["restaurant_id"]].append(d)
+            extra_pairs.append((ml_allergens.dish_signature(d["name"]), d["name"]))
+        safety_ctx = ml_allergens.preload_safety_context(
+            conn,
+            list(getattr(p, "allergens", []) or []),
+            list(getattr(p, "custom_allergens", []) or []),
+            dislikes,
+            extra_dishes=extra_pairs,
+        )
     unverified = unverified_custom_terms(getattr(p, "custom_allergens", []) or [])
     result = []
     for s in stores:
         minutes = travel(s, pin)
         items = []
         for d in by_id[s["id"]]:
-            flags = restrictions(d, s, p)
+            flags, details, adv = restrictions_detailed(d, s, p, safety_ctx)
             eta = d["prep_minutes"] + minutes
             if limits:
                 if not limits.spice_min <= d["spice_level"] <= limits.spice_max:
@@ -172,7 +195,7 @@ def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None =
                     f.max_eta_min is not None and eta > f.max_eta_min
                 ):
                     continue
-            items.append(Dish(**d, eta_min=eta, restrictions=flags))
+            items.append(Dish(**d, eta_min=eta, restrictions=flags, restriction_details=details, advisories=adv))
         if items:
             items.sort(key=lambda x: (-x.rating, x.eta_min, x.price, x.id))
             result.append(
@@ -208,10 +231,10 @@ def recommend(items,hour):
     return dish,f"{reason} · {dish.price} INR · {dish.eta_min} min estimated · ★ {dish.rating:.1f}"
 
 
-def search(p, filters, hour=None, limits=None):
+def search(p, filters, hour=None, limits=None, active_dislikes: list[str] | None = None):
     eff = limits.profile(p) if limits else p
     unverified = unverified_custom_terms(getattr(eff, "custom_allergens", []) or [])
-    menus = read(p, filters=filters, limits=limits)
+    menus = read(p, filters=filters, limits=limits, active_dislikes=active_dislikes)
     items = [d for m in menus for d in m.dishes]
     if hour is None:
         hour = datetime.now(timezone(timedelta(hours=5,minutes=30))).hour

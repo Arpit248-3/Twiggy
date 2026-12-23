@@ -6,9 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy import select, delete
 
 from .auth import owner_id
-from .catalogue import Dish, restrictions, location, travel, unverified_custom_terms
+from .catalogue import Dish, restrictions_detailed, location, travel, unverified_custom_terms
 from .data import dishes, normalize_custom_term, partition_allergens, restaurants, as_profile, Diet
 from .migrations import invalidate_reviews, carts, lines, users, transaction
+from . import ml_allergens
+from .preferences import load_preferences, resolve_effective_context
 
 
 class Limits(BaseModel):
@@ -17,6 +19,7 @@ class Limits(BaseModel):
     diet: Diet | None = None
     allergens: list[str] = Field(default_factory=list,max_length=24)
     custom_allergens: list[str] = Field(default_factory=list,max_length=24)
+    paused_dislikes: list[str] = Field(default_factory=list,max_length=24)
     max_eta_min: StrictInt | None = Field(None,ge=0)
     spice_min: StrictInt = Field(0,ge=0,le=5)
     spice_max: StrictInt = Field(5,ge=0,le=5)
@@ -56,15 +59,24 @@ class Cart(BaseModel):
     diet: Diet | None = None
     allergens: list[str] = []
     custom_allergens: list[str] = []
+    dislikes: list[dict] = []
+    active_dislikes: list[str] = []
     unverified_custom_allergens: list[str] = []
     limits: Limits
     restrictions: list[str] = []
+    restriction_details: list[str] = []
+    recipient_name: str | None = None
+    recipient_label: str | None = None
+    delivery_city: str | None = None
     over_by: int = 0
 
 
 CODES = {"Outside selected city":"OUTSIDE_CITY","Closed":"CLOSED","Diet conflict":"DIET_CONFLICT",
          "Missing allergen data":"UNKNOWN_ALLERGENS","Excluded allergen":"ALLERGEN_CONFLICT",
+         "Excluded by ML allergen guard":"ALLERGEN_CONFLICT",
+         "Excluded culinary derivative":"ALLERGEN_CONFLICT",
          "Excluded custom allergen":"ALLERGEN_CONFLICT",
+         "Excluded by dietary dislike":"ALLERGEN_CONFLICT",
          "Above profile budget":"BUDGET_EXCEEDED","Spice outside requested range":"SPICE_CONFLICT"}
 Action = Literal["set","remove","clear","swap","lock","unlock","limits"]
 
@@ -74,19 +86,26 @@ def locked(uid):
     with transaction() as conn:
         user = conn.execute(select(users).where(users.c.id==uid).with_for_update()).mappings().one()
         row = conn.execute(select(carts).where(carts.c.user_id==uid).with_for_update()).mappings().one()
-        yield Basket(conn, uid, as_profile(user.profile), row)
+        prefs = load_preferences(conn, uid)
+        yield Basket(conn, uid, as_profile(user.profile), row, prefs)
 
 
 class Basket:
-    def __init__(self, conn, uid, profile, row):
-        self.conn, self.uid, self.profile = conn, uid, profile
+    def __init__(self, conn, uid, home_profile, row, prefs=None):
+        self.conn, self.uid, self.home_profile = conn, uid, home_profile
+        self.prefs = prefs or {"dietary_dislikes": [], "exclusion_counts": {}, "active_recipient": None}
+        eff_profile, active_dislikes, active_recip = resolve_effective_context(home_profile.model_dump(), self.prefs)
+        self.profile = eff_profile
+        self.dislikes = list(self.prefs.get("dietary_dislikes") or [])
+        self.base_active_dislikes = active_dislikes
+        self.active_recipient = active_recip
         self.version, self.limits = row.version, Limits(**row.limits)
         self.items = {r.dish_id:(r.quantity,r.locked) for r in conn.execute(
             select(lines).where(lines.c.user_id==uid).order_by(lines.c.dish_id))}
         self.stores = {r.id:r for r in conn.execute(select(restaurants)
-                       .where(restaurants.c.city==profile.city).order_by(restaurants.c.id)
+                       .where(restaurants.c.city==self.profile.city).order_by(restaurants.c.id)
                        .with_for_update(read=True)).mappings()}
-        self.pin = location(profile,list(self.stores.values()))
+        self.pin = location(self.profile,list(self.stores.values()))
 
     def calculate(self, items=None, limits=None, now=None):
         items = self.items if items is None else items
@@ -94,11 +113,21 @@ class Basket:
         active = lim.profile(p)
         cap = active.budget
         custom_list = list(getattr(active, "custom_allergens", []) or [])
+        paused_set = set(lim.paused_dislikes or [])
+        eff_dislikes = [t for t in self.base_active_dislikes if t not in paused_set]
+        dislikes_ui = [
+            {"term": d["term"], "enabled": bool(d.get("enabled", True)), "paused": d["term"] in paused_set}
+            for d in self.dislikes
+        ]
         unverified = unverified_custom_terms(custom_list)
         cart = Cart(
             version=self.version,budget=cap,city=p.city,limits=lim,diet=active.diet,
             allergens=active.allergens,custom_allergens=custom_list,
+            dislikes=dislikes_ui,active_dislikes=eff_dislikes,
             unverified_custom_allergens=unverified,
+            recipient_name=self.active_recipient.get("recipient_name") if self.active_recipient else None,
+            recipient_label=self.active_recipient.get("label") if self.active_recipient else None,
+            delivery_city=p.city,
         )
         if not items:
             return cart
@@ -106,6 +135,10 @@ class Basket:
                                  .order_by(dishes.c.id).with_for_update(read=True)).mappings().all()
         if len(rows)!=len(items):
             return deny(cart,"NOT_FOUND","Check the dish ID.")
+        extra_pairs = [(ml_allergens.dish_signature(d.name), d.name) for d in rows]
+        safety_ctx = ml_allergens.preload_safety_context(
+            self.conn, active.allergens, custom_list, eff_dislikes, extra_dishes=extra_pairs
+        )
         for d in rows:
             store = self.stores.get(d.restaurant_id)
             if not store:
@@ -115,19 +148,22 @@ class Basket:
             cart.restaurant_id = store.id
             cart.travel_min = travel(store,self.pin)
             q, fixed = items[d.id]
-            flags = restrictions(d,store,active)
-            if not lim.spice_min <= d.spice_level <= lim.spice_max:
+            flags, details, adv = restrictions_detailed(d,store,active,safety_ctx)
+            if not lim.spice_min <= d.spice_level <= limits_max(lim):
                 flags.append("Spice outside requested range")
-            line = Line(**d,eta_min=d.prep_minutes+cart.travel_min,restrictions=flags,quantity=q,locked=fixed)
+            line = Line(**d,eta_min=d.prep_minutes+cart.travel_min,restrictions=flags,
+                        restriction_details=details,advisories=adv,quantity=q,locked=fixed)
             cart.lines.append(line)
             cart.eta_min = max(line.eta_min,cart.eta_min)
             cart.total += line.price*q
             cart.restrictions.extend(flags)
+            cart.restriction_details.extend(details)
         cart.subtotal = cart.total
         cart.over_by = max(0,cart.total-cap)
         if cart.restrictions and cart.restrictions[0]!="Above profile budget":
             reason = cart.restrictions[0]
-            return deny(cart,CODES[reason],reason)
+            msg = f"{reason} ({'; '.join(cart.restriction_details[:2])})" if cart.restriction_details else reason
+            return deny(cart,CODES[reason],msg)
         if cart.over_by:
             return deny(cart,"BUDGET_EXCEEDED",f"₹{cart.total} is ₹{cart.over_by} over the basket limit. Change the basket or review your limit.")
         if lim.max_eta_min is not None and cart.eta_min>lim.max_eta_min:
@@ -195,6 +231,10 @@ class Basket:
             return deny(before,after.code,after.message).model_copy(update={"over_by":after.over_by})
         self.write(candidate,lim)
         return after.model_copy(update={"version":self.version})
+
+
+def limits_max(lim):
+    return lim.spice_max
 
 
 def deny(cart,code,message):

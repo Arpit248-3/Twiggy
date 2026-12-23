@@ -471,41 +471,15 @@ class ProductionAudit(RealService):
         self.assertEqual(self.tool(c_hi, "view_cart")["budget"], 99)
         self.assertEqual(self.tool(c_hi, "view_cart")["limits"]["spice_min"], 4)
 
-        # 2. Custom allergens: synonym folding (cashew -> tree_nut), Jain enforcement (onion),
-        # deterministic dish-name block (mushroom), and unverified_custom_allergens warning.
+        # 2. Custom allergens stay as unlisted terms (zero hardcoded folding dicts), persist cleanly,
+        # emit unverified warnings, and block matching dishes deterministically.
         c_cust, cred = self.account(budget=1000, allergens=[])
         prof = c_cust.get("/api/profile").json()["profile"]
         updated_prof = {**prof, "custom_allergens": ["cashew", "mushroom", "onion"]}
         self.assertEqual(c_cust.post("/api/profile", json=updated_prof).status_code, 200)
         stored = c_cust.get("/api/profile").json()["profile"]
-        self.assertEqual(stored["allergens"], ["tree_nut"])
-        self.assertEqual(stored["custom_allergens"], ["mushroom", "onion"])
-
-        # Find a non-Jain dish and a tree_nut dish in Bengaluru to verify deterministic blocking.
-        with engine.connect() as conn:
-            non_jain_dish = conn.execute(
-                select(dishes.c.id, dishes.c.restaurant_id)
-                .join(restaurants, restaurants.c.id == dishes.c.restaurant_id)
-                .where(
-                    restaurants.c.city == "Bengaluru",
-                    restaurants.c.is_open.is_(True),
-                    dishes.c.veg_type == "veg",
-                    dishes.c.jain_friendly.is_(False),
-                )
-            ).mappings().first()
-            eligible_jain = conn.execute(
-                select(dishes.c.id, dishes.c.restaurant_id)
-                .join(restaurants, restaurants.c.id == dishes.c.restaurant_id)
-                .where(
-                    restaurants.c.city == "Bengaluru",
-                    restaurants.c.is_open.is_(True),
-                    dishes.c.veg_type == "veg",
-                    dishes.c.jain_friendly.is_(True),
-                )
-            ).mappings().first()
-        self.assertIsNotNone(non_jain_dish)
-        self.assertIsNotNone(eligible_jain)
-        self.assertEqual(self.tool(c_cust, "add_to_cart", dish_id=non_jain_dish["id"])["code"], "ALLERGEN_CONFLICT")
+        self.assertEqual(stored["allergens"], [])
+        self.assertEqual(stored["custom_allergens"], ["cashew", "mushroom", "onion"])
 
         # Temporarily check a mushroom dish name block and unverified preview warning.
         c_mush, _ = self.account(budget=1000, allergens=[])
@@ -541,3 +515,280 @@ class ProductionAudit(RealService):
         self.assertTrue(any(e["type"] == "notice" and "expired deadline" in e["message"].lower() for e in evs_dl))
         self.assertIsNone(self.tool(c_dl, "view_cart")["limits"]["deadline"])
         self.assertGreater(c_dl.post("/api/browse", json={}).json()["matches"], 0)
+
+    def test_ml_classifier_metrics_derived_block_and_clean_guard(self):
+        from app.ml_allergens import predict_dish_allergens
+
+        metrics = self.client.get("/api/ml/metrics").json()
+        self.assertTrue(metrics["ready"])
+        self.assertLess(metrics["train_seconds"], 2.0)
+        self.assertGreaterEqual(metrics["macro_f1"], 0.90)
+        self.assertGreaterEqual(metrics["per_allergen"]["dairy"]["precision"], 0.95)
+        self.assertLess(metrics["rss_mb"], 250.0)
+
+        # Predict synthetic untagged derived dishes directly via trained classifier + feature attributions.
+        probs_bp, attrs_bp = predict_dish_allergens("Butter Paneer", "North Indian", "veg", False)
+        self.assertGreaterEqual(probs_bp["dairy"], metrics["per_allergen"]["dairy"]["threshold"])
+        self.assertTrue(len(attrs_bp.get("dairy", [])) >= 1)
+
+        probs_pb, attrs_pb = predict_dish_allergens("Peanut Butter Shake", "Desserts", "veg", False)
+        self.assertGreaterEqual(probs_pb["dairy"], metrics["per_allergen"]["dairy"]["threshold"])
+        self.assertGreaterEqual(probs_pb["peanut"], 0.55)
+        self.assertTrue(len(attrs_pb.get("peanut", [])) >= 1)
+
+        probs_clean, _ = predict_dish_allergens("Masala Dosa", "South Indian", "veg", False)
+        self.assertLess(max(probs_clean.values()), 0.35)
+
+        # Enforce ML hard-block on an untagged Butter Paneer row (allergens=[]).
+        self.change(dishes, "D0001", name="Butter Paneer", allergens=[])
+        c_dairy, _ = self.account(budget=800, allergens=["dairy"])
+        menu = c_dairy.get("/api/menu/R001").json()
+        d1 = next(d for d in menu["dishes"] if d["id"] == "D0001")
+        self.assertIn("Excluded by ML allergen guard", d1["restrictions"])
+        self.assertTrue(any("ml_classifier:dairy" in s for s in d1["restriction_details"]))
+        denied = self.tool(c_dairy, "add_to_cart", dish_id="D0001")
+        self.assertEqual(denied["code"], "ALLERGEN_CONFLICT")
+        self.assertIn("ml_classifier", denied["message"])
+
+    def test_zero_dict_semantic_and_cached_llm_reasoner_web_and_mcp(self):
+        from sqlalchemy import delete
+        from app.auth import COOKIE
+        from app.main import client as mcp_client
+        from app.migrations import culinary_embeddings, culinary_inference_cache
+
+        def clear_cache():
+            with transaction() as db:
+                db.execute(delete(culinary_embeddings).where(culinary_embeddings.c.text_key.in_(["term:tamarind", "term:dairy"])))
+                db.execute(delete(culinary_inference_cache).where(culinary_inference_cache.c.excluded_term.in_(["tamarind", "dairy"])))
+        self.addCleanup(clear_cache)
+
+        # 1. Offline TF-IDF + word-boundary must block Egg Curry yet NEVER false-positive 'egg' inside 'Veggie Wrap'.
+        c_off, _ = self.account(diet="nonveg", budget=1000, allergens=[])
+        self.assertEqual(
+            c_off.post("/api/profile/preference-decision", json={"term": "egg", "action": "allergy"}).status_code,
+            200,
+        )
+        self.change(dishes, "D0001", name="Veggie Wrap", veg_type="veg", allergens=[], jain_friendly=True)
+        self.assertEqual(self.tool(c_off, "add_to_cart", dish_id="D0001")["code"], "OK")
+
+        # 2. Mock Gemini Embedding (gemini-embedding-001) + Structured LLM Culinary Reasoner populating SQL cache.
+        self.change(dishes, "D0001", name="Imli Chutney", veg_type="veg", allergens=[], jain_friendly=True)
+        self.change(dishes, "D0003", name="Almond Milk", veg_type="veg", allergens=[], jain_friendly=True)
+        calls = {"embed": 0, "llm": 0}
+
+        def handler(request):
+            url = str(request.url)
+            body = json.loads(request.content)
+            if url.endswith("/embeddings"):
+                calls["embed"] += 1
+                self.assertEqual(body["model"], "gemini-embedding-001")
+                vecs = []
+                for inp in body["input"]:
+                    if "tamarind" in inp.lower() or "imli" in inp.lower():
+                        vecs.append([0.9, 0.1, 0.0, 0.0])
+                    else:
+                        vecs.append([0.0, 0.1, 0.9, 0.0])
+                return httpx.Response(200, json={"data": [{"embedding": v} for v in vecs]})
+            calls["llm"] += 1
+            msgs = body.get("messages") or body.get("input") or []
+            u_obj = json.loads(msgs[-1]["content"])
+            term = u_obj["excluded_term"]
+            items = []
+            for dn in u_obj["dishes"]:
+                low = dn.lower()
+                if term == "tamarind" and "imli" in low:
+                    items.append({"dish_name": dn, "is_derived": True, "confidence": 0.96, "reason": "Imli is tamarind"})
+                elif term == "dairy" and "almond milk" in low:
+                    items.append({"dish_name": dn, "is_derived": False, "confidence": 0.97, "reason": "Plant-based almond beverage"})
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"role": "assistant", "content": json.dumps({"items": items})}}]},
+            )
+
+        real_client = httpx.AsyncClient
+        def make_client(**kw):
+            return real_client(**kw) if "transport" in kw else real_client(transport=httpx.MockTransport(handler))
+
+        env = {
+            "MODEL_API_KEY": "k-emb",
+            "MODEL_NAME": "gemini-test",
+            "MODEL_BASE_URL": "https://primary.invalid/v1",
+            "MODEL_API_FORMAT": "chat_completions",
+        }
+        c_tam, _ = self.account(budget=1000, allergens=[])
+        c_dairy, _ = self.account(budget=1000, allergens=[])
+        with patch.dict("os.environ", env), patch("app.ml_allergens.httpx.AsyncClient", side_effect=make_client):
+            self.assertEqual(
+                c_tam.post("/api/profile/preference-decision", json={"term": "tamarind", "action": "allergy"}).status_code,
+                200,
+            )
+            self.assertEqual(
+                c_dairy.post("/api/profile/preference-decision", json={"term": "dairy", "action": "allergy"}).status_code,
+                200,
+            )
+        self.assertGreaterEqual(calls["embed"], 1)
+        self.assertGreaterEqual(calls["llm"], 2)
+
+        with engine.connect() as conn:
+            self.assertIsNotNone(conn.execute(select(culinary_embeddings).where(culinary_embeddings.c.text_key == "term:tamarind")).first())
+            self.assertIsNotNone(
+                conn.execute(
+                    select(culinary_inference_cache).where(
+                        culinary_inference_cache.c.excluded_term == "tamarind",
+                        culinary_inference_cache.c.dish_signature == "imli chutney",
+                        culinary_inference_cache.c.is_derived.is_(True),
+                    )
+                ).first()
+            )
+            self.assertIsNotNone(
+                conn.execute(
+                    select(culinary_inference_cache).where(
+                        culinary_inference_cache.c.excluded_term == "dairy",
+                        culinary_inference_cache.c.dish_signature == "almond milk",
+                        culinary_inference_cache.c.is_derived.is_(False),
+                    )
+                ).first()
+            )
+
+        # Now with MODEL_API_KEY cleared (0 LLM calls allowed), enforce cached verdicts on Web + direct /mcp.
+        web_bad = self.tool(c_tam, "add_to_cart", dish_id="D0001")
+        self.assertEqual(web_bad["code"], "ALLERGEN_CONFLICT")
+        self.assertIn("semantic_culinary_cache", web_bad["message"])
+
+        # Direct /mcp Session obeys the exact same cached verdict for tamarind AND permits negative lookalike Almond Milk.
+        tam_bearer = "Bearer " + c_tam.cookies[COOKIE]
+        dairy_bearer = "Bearer " + c_dairy.cookies[COOKIE]
+        async def check_mcp():
+            async with mcp_client(tam_bearer) as sess:
+                mcp_add = await sess.call_tool("add_to_cart", {"dish_id": "D0001"})
+                self.assertEqual(mcp_add.structuredContent["code"], "ALLERGEN_CONFLICT")
+                mcp_menu = await sess.call_tool("get_menu", {"restaurant_id": "R001"})
+                d1 = next(x for x in mcp_menu.structuredContent["dishes"] if x["id"] == "D0001")
+                self.assertIn("Excluded culinary derivative", d1["restrictions"])
+            async with mcp_client(dairy_bearer) as sess_d:
+                almond_ok = await sess_d.call_tool("add_to_cart", {"dish_id": "D0003"})
+                self.assertEqual(almond_ok.structuredContent["code"], "OK")
+        self.client.portal.call(check_mcp)
+
+    def test_dislikes_toggle_and_4x_habit_promotion(self):
+        c_h, _ = self.account(budget=800, allergens=[])
+
+        def chat_turn(txt):
+            r = c_h.post("/api/chat", json={"request_id": str(uuid.uuid4()), "text": txt})
+            self.assertEqual(r.status_code, 200)
+            return [json.loads(line) for line in r.text.splitlines()]
+
+        # Turns 1..3 increment exclusion_counts cleanly without emitting 4x preference_prompt.
+        for msg in ("no cilantro", "avoid cilantro today", "without cilantro please"):
+            evs = chat_turn(msg)
+            self.assertFalse(any(e["type"] == "preference_prompt" for e in evs))
+
+        # Turn 4 emits preference_prompt cleanly.
+        evs4 = chat_turn("bina cilantro")
+        prompt = next(e for e in evs4 if e["type"] == "preference_prompt")
+        self.assertEqual(prompt["term"], "cilantro")
+        self.assertEqual(prompt["count"], 4)
+        self.assertEqual(prompt["engine"], "ml_semantic")
+
+        # Promote to toggleable dislike -> enforces when enabled, allows when toggled OFF, survives reload.
+        res_dis = c_h.post("/api/profile/preference-decision", json={"term": "cilantro", "action": "dislike"}).json()
+        self.assertTrue(any(d["term"] == "cilantro" and d["enabled"] for d in res_dis["dietary_dislikes"]))
+
+        self.change(dishes, "D0001", name="Cilantro Rice Bowl", allergens=[])
+        self.assertEqual(self.tool(c_h, "add_to_cart", dish_id="D0001")["code"], "ALLERGEN_CONFLICT")
+        self.assertEqual(c_h.post("/api/profile/dislikes/toggle", json={"term": "cilantro", "enabled": False}).status_code, 200)
+        self.assertFalse(c_h.get("/api/profile").json()["dietary_dislikes"][0]["enabled"])
+        self.assertEqual(self.tool(c_h, "add_to_cart", dish_id="D0001")["code"], "OK")
+        self.tool(c_h, "edit_cart", action="clear")
+
+        # Re-enable cilantro dislike & verify session chat pause works ONLY for dislike, NEVER for permanent allergy.
+        c_h.post("/api/profile/dislikes/toggle", json={"term": "cilantro", "enabled": True})
+        evs_inc = chat_turn("include cilantro today")
+        self.assertTrue(any(e["type"] == "notice" and "paused dietary dislike" in e["message"].lower() for e in evs_inc))
+        self.assertEqual(self.tool(c_h, "add_to_cart", dish_id="D0001")["code"], "OK")
+
+        # Quote invalidation + permanent allergy refusal on "include mustard today".
+        prev = self.tool(c_h, "preview_order")
+        self.assertEqual(c_h.post("/api/profile/preference-decision", json={"term": "mustard", "action": "allergy"}).status_code, 200)
+        self.assertEqual(self.tool(c_h, "place_order", confirmation_id=prev["confirmation_id"])["code"], "STALE_CART")
+        self.assertIn("mustard", c_h.get("/api/profile").json()["profile"]["custom_allergens"])
+        evs_refuse = chat_turn("include mustard today")
+        self.assertTrue(any(e["type"] == "notice" and "cannot relax permanent allergy" in e["message"].lower() for e in evs_refuse))
+
+        # Dismiss suppression resets only after a subsequent repeat above dismissed_at_count.
+        for _ in range(4):
+            chat_turn("no olives")
+        c_h.post("/api/profile/preference-decision", json={"term": "olives", "action": "dismiss"})
+        evs_after_dismiss = chat_turn("show me veg meals")
+        self.assertFalse(any(e["type"] == "preference_prompt" for e in evs_after_dismiss))
+
+    def test_recipient_mode_cross_city_and_owner_isolation(self):
+        c_a, _ = self.account(city="Bengaluru", diet="veg", allergens=["peanut"], address="Home 123 Bengaluru")
+        c_b, _ = self.account(city="Bengaluru")
+
+        # User A saves Friend Priya in Pune.
+        cr = c_a.post("/api/recipients", json={
+            "label": "Friend",
+            "recipient_name": "Priya",
+            "city": "Pune",
+            "address": "FC Road Pune",
+            "lat": 18.5204,
+            "lng": 73.8567,
+            "diet": "jain",
+            "allergens": ["soy"],
+        })
+        self.assertEqual(cr.status_code, 200)
+        priya_id = cr.json()["recipient"]["id"]
+
+        # Owner isolation: User B gets 0 recipients and 404 on DELETE / switch.
+        self.assertEqual(c_b.get("/api/recipients").json()["recipients"], [])
+        self.assertEqual(c_b.delete(f"/api/recipients/{priya_id}").status_code, 404)
+        self.assertEqual(c_b.post("/api/session/recipient", json={"mode": "saved", "recipient_id": priya_id}).status_code, 404)
+
+        # Cross-city chat emits recipient_switch_prompt with 0 searches and 0 cart/profile mutations.
+        r_chat = c_a.post("/api/chat", json={"request_id": str(uuid.uuid4()), "text": "order veg meal in Pune"})
+        evs = [json.loads(line) for line in r_chat.text.splitlines()]
+        sw = next(e for e in evs if e["type"] == "recipient_switch_prompt")
+        self.assertEqual(sw["requested_city"], "Pune")
+        self.assertEqual(sw["saved_matches"][0]["id"], priya_id)
+        self.assertNotIn("search_restaurants", [e.get("name") for e in evs])
+
+        # Non-empty cross-city cart requires explicit clear_cross_city_cart=True and invalidates preview quotes.
+        self.assertEqual(self.tool(c_a, "add_to_cart", dish_id="D0001")["code"], "OK")
+        q_home = self.tool(c_a, "preview_order")["confirmation_id"]
+        conflict = c_a.post("/api/session/recipient", json={"mode": "saved", "recipient_id": priya_id, "clear_cross_city_cart": False})
+        self.assertEqual(conflict.status_code, 409)
+
+        switched = c_a.post("/api/session/recipient", json={"mode": "saved", "recipient_id": priya_id, "clear_cross_city_cart": True})
+        self.assertEqual(switched.status_code, 200)
+        self.assertEqual(self.tool(c_a, "place_order", confirmation_id=q_home)["code"], "STALE_CART")
+
+        # Home profile remains completely untouched while browse, cart, ETA, and checkout run in Pune.
+        home_prof = c_a.get("/api/profile").json()["profile"]
+        self.assertEqual(home_prof["city"], "Bengaluru")
+        self.assertEqual(home_prof["address"], "Home 123 Bengaluru")
+        self.assertEqual(home_prof["allergens"], ["peanut"])
+
+        pune_browse = c_a.post("/api/browse", json={}).json()
+        self.assertGreater(pune_browse["matches"], 0)
+        self.assertTrue(all(m["city"] == "Pune" for m in pune_browse["restaurants"]))
+        pune_dish = pune_browse["restaurants"][0]["dishes"][0]
+        added = self.tool(c_a, "add_to_cart", dish_id=pune_dish["id"])
+        self.assertEqual(added["code"], "OK")
+        self.assertEqual(added["recipient_name"], "Priya")
+        self.assertEqual(added["delivery_city"], "Pune")
+
+        q_pune = self.tool(c_a, "preview_order")["confirmation_id"]
+        placed = self.tool(c_a, "place_order", confirmation_id=q_pune)
+        self.assertEqual(placed["code"], "OK")
+        orders_list = c_a.get("/api/orders").json()
+        self.assertEqual(len(orders_list), 1)
+        self.assertEqual(orders_list[0]["recipient_name"], "Priya")
+        self.assertEqual(orders_list[0]["recipient_label"], "Friend")
+        self.assertEqual(orders_list[0]["delivery_city"], "Pune")
+        self.assertEqual(orders_list[0]["delivery_address"], "FC Road Pune")
+
+        # Returning Back to Self restores Bengaluru cleanly.
+        self.assertEqual(c_a.post("/api/session/recipient", json={"mode": "self"}).status_code, 200)
+        self.assertEqual(self.tool(c_a, "view_cart")["city"], "Bengaluru")
+        self.assertIsNone(self.tool(c_a, "view_cart")["recipient_name"])

@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 import time
 
-from sqlalchemy import (Table, Column, String, Integer, JSON, Boolean, ForeignKey,
+from sqlalchemy import (Table, Column, String, Integer, Float, JSON, Boolean, ForeignKey,
                         CheckConstraint, select, event, UniqueConstraint)
 
 from .data import engine, schema, guests, restaurants, dishes
@@ -71,6 +71,38 @@ memory = Table("memory",schema,
     Column("user_id",ForeignKey("users.id"),primary_key=True),
     Column("enabled",Boolean,nullable=False),
     Column("cutoff",Integer,nullable=False))
+culinary_embeddings = Table("culinary_embeddings", schema,
+    Column("text_key", String, primary_key=True),
+    Column("model_name", String, primary_key=True),
+    Column("vector_json", JSON, nullable=False),
+    Column("updated_at", Integer, nullable=False))
+culinary_inference_cache = Table("culinary_inference_cache", schema,
+    Column("excluded_term", String, primary_key=True),
+    Column("dish_signature", String, primary_key=True),
+    Column("model_name", String, primary_key=True),
+    Column("is_derived", Boolean, nullable=False),
+    Column("confidence", Float, nullable=False),
+    Column("reason", String, nullable=False),
+    Column("verified_by", String, nullable=False),
+    Column("updated_at", Integer, nullable=False))
+user_preferences = Table("user_preferences", schema,
+    Column("user_id", ForeignKey("users.id"), primary_key=True),
+    Column("dietary_dislikes", JSON, nullable=False, default=list),
+    Column("exclusion_counts", JSON, nullable=False, default=dict),
+    Column("active_recipient", JSON, nullable=True))
+saved_recipients = Table("saved_recipients", schema,
+    Column("id", String, primary_key=True),
+    Column("user_id", ForeignKey("users.id"), nullable=False, index=True),
+    Column("label", String, nullable=False),
+    Column("recipient_name", String, nullable=False),
+    Column("city", String, nullable=False),
+    Column("address", String, nullable=False),
+    Column("lat", Float, nullable=False),
+    Column("lng", Float, nullable=False),
+    Column("diet", String, nullable=True),
+    Column("allergens", JSON, nullable=False, default=list),
+    Column("custom_allergens", JSON, nullable=False, default=list),
+    Column("created_at", Integer, nullable=False))
 if engine.dialect.name == "sqlite":
     @event.listens_for(engine, "connect")
     def configure(db, _):
@@ -126,3 +158,16 @@ def migrate(conn):
     if 4 not in done:
         memory.create(conn)
         conn.execute(revisions.insert().values(version=4))
+
+    if 5 not in done:
+        for table in (culinary_embeddings, culinary_inference_cache):
+            table.create(conn, checkfirst=True)
+        conn.execute(revisions.insert().values(version=5))
+
+    if 6 not in done:
+        user_preferences.create(conn, checkfirst=True)
+        conn.execute(revisions.insert().values(version=6))
+
+    if 7 not in done:
+        saved_recipients.create(conn, checkfirst=True)
+        conn.execute(revisions.insert().values(version=7))

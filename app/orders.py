@@ -27,6 +27,10 @@ class Order(BaseModel):
     created: int
     can_cancel: bool
     simulated: bool = True
+    recipient_name: str | None = None
+    recipient_label: str | None = None
+    delivery_city: str | None = None
+    delivery_address: str | None = None
     events: list[Event]
 
 
@@ -44,7 +48,7 @@ class Result(BaseModel):
 def snapshot(b,cart):
     # Bind the destination and catalogue coordinates without sending the address to a tool.
     store=b.stores[cart.restaurant_id]
-    identity=[b.profile.model_dump(),b.pin,store.lat,store.lng,store.name,store.is_open]
+    identity=[b.profile.model_dump(),b.pin,b.active_recipient,store.lat,store.lng,store.name,store.is_open]
     return {"cart":cart.model_dump(),"binding":digest(json.dumps(identity,sort_keys=True))}
 
 
@@ -106,7 +110,10 @@ def place(uid,confirmation_id,challenge_id=None):
         if cart.limits.deadline is not None and delivery_time()+60*cart.eta_min>cart.limits.deadline:
             return Result(code="DEADLINE_MISSED",message="Estimated arrival is too late.")
         oid=uuid.uuid4().hex
-        db.execute(orders.insert().values(id=oid,user_id=uid,quote_id=key,cart=cart.model_dump(),
+        cart_blob=cart.model_dump()
+        if b.active_recipient:
+            cart_blob["_recipient_address"]=b.active_recipient.get("address")
+        db.execute(orders.insert().values(id=oid,user_id=uid,quote_id=key,cart=cart_blob,
                                           created=int(now),status="PLACED"))
         db.execute(order_lines.insert(),[dict(order_id=oid,dish_id=line.id,snapshot=line.model_dump()) for line in cart.lines])
         db.execute(events.insert().values(order_id=oid,status="PLACED",at=int(now)))
@@ -142,7 +149,12 @@ def reconcile(db,uid,oid,cancel=False):
         status=transition("CANCELLED",now)
     history=db.execute(select(events).where(events.c.order_id==oid).order_by(events.c.id)).mappings()
     order=Order(order_id=oid,status=status,cart=cart,created=row.created,
-                can_cancel=eligible and not cancel,events=[Event(**event) for event in history])
+                can_cancel=eligible and not cancel,
+                recipient_name=cart.recipient_name,
+                recipient_label=cart.recipient_label,
+                delivery_city=cart.delivery_city or cart.city,
+                delivery_address=(row.cart or {}).get("_recipient_address") if isinstance(row.cart,dict) else None,
+                events=[Event(**event) for event in history])
     if cancel and not eligible:
         return Result(code="TOO_LATE",message="Only placed or accepted orders can be cancelled.",order=order)
     return Result(order=order)

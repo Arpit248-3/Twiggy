@@ -41,22 +41,6 @@ const ALLERGEN_ALIASES: Record<string, string> = {
   moongfali: "peanut",
   mungfali: "peanut",
   groundnut: "peanut",
-  badam: "tree_nut",
-  kaju: "tree_nut",
-  akhrot: "tree_nut",
-  almond: "tree_nut",
-  cashew: "tree_nut",
-  walnut: "tree_nut",
-  wheat: "gluten",
-  atta: "gluten",
-  maida: "gluten",
-  celiac: "gluten",
-  doodh: "dairy",
-  lactose: "dairy",
-  anda: "egg",
-  prawn: "shellfish",
-  shrimp: "shellfish",
-  crab: "shellfish",
 };
 
 const DIET_ALIASES: Record<string, string> = {

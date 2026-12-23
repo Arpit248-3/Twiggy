@@ -386,3 +386,125 @@
 .shop .timeline ol {padding-left:18px;margin:8px 0}
 .shop .timeline li {padding:3px 0;font-size:13px}
 .shop .timeline li:last-child {font-weight:bold;color:var(--hot,var(--gold))}
+
+/* Phase 2-4: Recipient Banner, ML Guard Badges, Toggleable Dislikes & Action Prompts */
+.recipientBanner {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px 12px;
+  padding:9px 13px;
+  margin:8px 0;
+  border-radius:var(--radiusUi,14px);
+  border:1.5px solid var(--brand);
+  background:color-mix(in srgb,var(--brand) 14%,var(--panel));
+  box-shadow:var(--surfaceShadow);
+  font-size:13px;
+}
+.recipientBannerMain {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  min-width:0;
+  flex-wrap:wrap;
+}
+.mlGuardBadge, .mlMicroTag {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  padding:2px 8px;
+  border-radius:var(--radiusPill,999px);
+  border:1px solid color-mix(in srgb,var(--gold) 55%,var(--line));
+  background:color-mix(in srgb,var(--gold) 14%,var(--quiet));
+  font-size:11px;
+  font-weight:700;
+  letter-spacing:.01em;
+}
+.mlMicroTag {font-size:10px;padding:1px 6px}
+.dislikeChipGrid, .dislikeStrip {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:7px;
+  margin-top:9px;
+}
+.dislikeChipWrap {
+  display:inline-flex;
+  align-items:center;
+  gap:3px;
+  padding:2px;
+  border-radius:var(--radiusPill,999px);
+  background:var(--panel);
+  border:1px solid var(--line);
+}
+.dislikeToggleBtn {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  min-height:36px !important;
+  padding:5px 11px !important;
+  border-radius:var(--radiusPill,999px) !important;
+  border:1px solid var(--line) !important;
+  background:var(--panel) !important;
+  font-size:12.5px;
+  font-weight:600;
+}
+.dislikeToggleBtn.compact {min-height:30px !important;padding:4px 10px !important;font-size:12px}
+.dislikeToggleBtn.active {
+  border-color:var(--brand) !important;
+  background:color-mix(in srgb,var(--brand) 18%,var(--panel)) !important;
+}
+.preferencePromptCard, .recipientSwitchCard {
+  padding:14px;
+  margin:12px 0;
+  border-radius:var(--radiusUi,18px);
+  border:1.5px solid var(--gold);
+  background:var(--quiet);
+  box-shadow:var(--surfaceShadow);
+}
+.recipientForm {
+  margin-top:10px;
+  padding:10px;
+  border-radius:calc(var(--radiusUi,16px) * 0.75);
+  border:1px dashed var(--line);
+  background:var(--panel);
+}
+.recipientList, .recipientMatchList {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  margin:10px 0;
+}
+.recipientRow, .recipientMatchRow {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:10px 12px;
+  border-radius:calc(var(--radiusUi,16px) * 0.75);
+  border:var(--borderEffect,1px solid var(--line));
+  background:var(--panel);
+}
+.recipientRow small {display:block;margin:2px 0 0}
+.orderRecipientTag {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:3px 9px;
+  border-radius:var(--radiusPill,999px);
+  border:1px solid var(--brand);
+  background:color-mix(in srgb,var(--brand) 14%,var(--panel));
+  font-size:11.5px;
+  font-weight:700;
+}
+.checkInline {
+  display:flex !important;
+  flex-direction:row !important;
+  align-items:center;
+  gap:8px;
+  margin-top:8px;
+  font-size:13px;
+}
+.checkInline input {width:auto !important;margin:0 !important}

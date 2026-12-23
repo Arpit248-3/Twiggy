@@ -80,25 +80,7 @@ guests = Table(
 )
 
 Diet = Literal["veg", "nonveg", "jain", "eggetarian"]
-
-ALLERGEN_FOLD: dict[str, str] = {
-    "soy": "soy", "soya": "soy", "soybean": "soy", "soybeans": "soy",
-    "peanut": "peanut", "peanuts": "peanut", "moongfali": "peanut", "mungfali": "peanut",
-    "groundnut": "peanut", "groundnuts": "peanut",
-    "tree_nut": "tree_nut", "tree_nuts": "tree_nut", "treenut": "tree_nut", "treenuts": "tree_nut",
-    "almond": "tree_nut", "almonds": "tree_nut", "badam": "tree_nut",
-    "cashew": "tree_nut", "cashews": "tree_nut", "kaju": "tree_nut",
-    "walnut": "tree_nut", "walnuts": "tree_nut", "akhrot": "tree_nut",
-    "pistachio": "tree_nut", "pistachios": "tree_nut", "pista": "tree_nut",
-    "gluten": "gluten", "wheat": "gluten", "atta": "gluten", "maida": "gluten", "celiac": "gluten",
-    "dairy": "dairy", "milk": "dairy", "lactose": "dairy", "butter": "dairy", "ghee": "dairy",
-    "cheese": "dairy", "cream": "dairy", "paneer": "dairy", "doodh": "dairy", "dudh": "dairy",
-    "egg": "egg", "eggs": "egg", "anda": "egg", "ande": "egg",
-    "shellfish": "shellfish", "prawn": "shellfish", "prawns": "shellfish",
-    "shrimp": "shellfish", "shrimps": "shellfish", "crab": "shellfish", "crabs": "shellfish",
-    "lobster": "shellfish", "lobsters": "shellfish",
-}
-JAIN_IMPLICIT_EXCLUSIONS = {"onion", "onions", "pyaz", "pyaaz", "garlic", "lehsun", "lahsun"}
+CANONICAL_ALLERGENS: tuple[str, ...] = ("dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut")
 
 
 def normalize_custom_term(raw: str) -> str:
@@ -107,26 +89,23 @@ def normalize_custom_term(raw: str) -> str:
     cleaned = re.sub(r"\s+", " ", cleaned)
     if not cleaned or not re.search(r"[a-z]", cleaned):
         return ""
-    if cleaned in {"onions", "pyaz", "pyaaz"}:
-        return "onion"
-    if cleaned in {"lehsun", "lahsun"}:
-        return "garlic"
     return cleaned
 
 
 def partition_allergens(terms: list[str]) -> tuple[list[str], list[str]]:
-    """Split arbitrary exclusion terms into folded core 7 allergens vs unlisted custom terms."""
+    """Split user terms into exact 7 dataset schema labels vs custom exclusions (zero food dicts)."""
     core: set[str] = set()
     custom: set[str] = set()
+    schema_set = set(CANONICAL_ALLERGENS)
     for raw in terms:
         norm = normalize_custom_term(raw)
         if not norm:
             continue
         key = norm.replace(" ", "_")
-        if key in ALLERGEN_FOLD:
-            core.add(ALLERGEN_FOLD[key])
-        elif key.endswith("s") and key[:-1] in ALLERGEN_FOLD:
-            core.add(ALLERGEN_FOLD[key[:-1]])
+        if key in schema_set:
+            core.add(key)
+        elif key.endswith("s") and key[:-1] in schema_set:
+            core.add(key[:-1])
         else:
             custom.add(norm)
     return sorted(core), sorted(custom)

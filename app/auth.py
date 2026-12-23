@@ -16,7 +16,9 @@ from sqlalchemy import select, delete
 from sqlalchemy.exc import IntegrityError
 
 from .data import engine, Profile, Delivery, normalize
-from .migrations import invalidate_reviews, sessions, users, carts, transaction
+from .migrations import invalidate_reviews, sessions, users, carts, transaction, user_preferences
+from . import ml_allergens
+from starlette.concurrency import run_in_threadpool
 
 router = APIRouter()
 COOKIE = "twiggy_session"
@@ -63,6 +65,7 @@ def create(p, email=None, password=None):
         conn.execute(users.insert().values(id=uid, email=email, password_hash=hashed,
                                             profile=p.model_dump(), created=int(time.time())))
         conn.execute(carts.insert().values(user_id=uid))
+        conn.execute(user_preferences.insert().values(user_id=uid, dietary_dislikes=[], exclusion_counts={}, active_recipient=None))
         return issue_session(conn,uid)
 
 
@@ -71,8 +74,14 @@ def resolve(auth):
     if scheme.lower() != "bearer" or not value or len(value)>128:
         return None
     with engine.connect() as conn:
-        return conn.execute(select(users.c.id, users.c.email, users.c.profile, carts.c.limits)
-            .join(sessions,users.c.id==sessions.c.user_id).join(carts,users.c.id==carts.c.user_id).where(sessions.c.token_hash==digest(value),
+        return conn.execute(select(users.c.id, users.c.email, users.c.profile, carts.c.limits,
+                                   user_preferences.c.dietary_dislikes,
+                                   user_preferences.c.exclusion_counts,
+                                   user_preferences.c.active_recipient)
+            .join(sessions,users.c.id==sessions.c.user_id)
+            .join(carts,users.c.id==carts.c.user_id)
+            .outerjoin(user_preferences,users.c.id==user_preferences.c.user_id)
+            .where(sessions.c.token_hash==digest(value),
                                   sessions.c.expires>int(time.time()))).mappings().first()
 
 
@@ -159,22 +168,35 @@ def logout(request: Request):
 @router.get("/api/profile")
 def profile(request: Request):
     user=owner(request)
-    return {"profile":user.profile,"email":user.email}
+    from .preferences import normalize_prefs_row
+    prefs = normalize_prefs_row(user)
+    return {
+        "profile": user.profile,
+        "email": user.email,
+        "dietary_dislikes": prefs["dietary_dislikes"],
+        "exclusion_counts": prefs["exclusion_counts"],
+        "active_recipient": prefs["active_recipient"],
+    }
 
 
 @router.post("/api/profile")
-def save(request: Request, p: Delivery):
-    user=owner(request)
+async def save(request: Request, p: Delivery):
+    user = await run_in_threadpool(owner, request)
     if not user.email:
         raise HTTPException(403,"Sign in to save a delivery address.")
-    normalize(p)
-    with transaction() as conn:
-        conn.execute(select(users).where(users.c.id==user.id).with_for_update())
-        invalidate_reviews(conn,user.id)
-        conn.execute(users.update().where(users.c.id==user.id).values(profile=p.model_dump()))
-        conn.execute(carts.update().where(carts.c.user_id==user.id).values(
-            version=carts.c.version+1,updated=int(time.time())))
-    return {"profile":p,"email":user.email}
+    await run_in_threadpool(normalize, p)
+
+    def _save_tx():
+        with transaction() as conn:
+            conn.execute(select(users).where(users.c.id==user.id).with_for_update())
+            invalidate_reviews(conn,user.id)
+            conn.execute(users.update().where(users.c.id==user.id).values(profile=p.model_dump()))
+            conn.execute(carts.update().where(carts.c.user_id==user.id).values(
+                version=carts.c.version+1,updated=int(time.time())))
+
+    await run_in_threadpool(_save_tx)
+    await ml_allergens.warm_term_intelligence([*(p.allergens or []), *(p.custom_allergens or [])])
+    return {"profile": p, "email": user.email}
 
 # Expiring read-only guest filters. Uses PREVIEW_SECRET (or SESSION_SECRET SHA-256 fallback)
 # so guest tokens survive restarts whenever a secret env var is configured.

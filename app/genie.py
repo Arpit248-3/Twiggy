@@ -18,10 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
-from . import auth
+from . import auth, ml_allergens
 from .intent import analyze_utterance, intent, targets, normalized, command, words
 from .commerce import Limits
-from .migrations import chats, invalidate_reviews, turns, transaction, users
+from .data import CANONICAL_ALLERGENS, normalize_custom_term, partition_allergens
+from .migrations import chats, invalidate_reviews, saved_recipients, turns, transaction, users, user_preferences
+from .preferences import ensure_preferences_writable, normalize_prefs_row
 from .translate import LANGUAGES, LanguageCode, TranslationError, bhashini_configured, resolve_input_language, translate
 
 PROMPT_VERSION = "twiggy-v2"
@@ -54,6 +56,7 @@ class SemanticConstraints(BaseModel):
     budget: int | None = Field(None, ge=1, le=100000)
     diet: Literal["nonveg", "eggetarian", "veg", "jain"] | None = None
     allergens: list[str] = Field(default_factory=list, max_length=12)
+    custom_exclusions: list[str] = Field(default_factory=list, max_length=12)
     spice_min: int | None = Field(None, ge=0, le=5)
     spice_max: int | None = Field(None, ge=0, le=5)
 
@@ -95,6 +98,10 @@ def _merge_semantic_constraints(
     if allowed_allergens and sem.allergens:
         valid = [a for a in sem.allergens if a in allowed_allergens]
         merged["allergens"] = sorted(set(merged["allergens"]) | set(valid))
+    if sem.custom_exclusions:
+        folded, unlisted = partition_allergens(sem.custom_exclusions)
+        merged["allergens"] = sorted(set(merged["allergens"]) | (set(folded) & allowed_allergens))
+        merged["custom_allergens"] = sorted(set(merged.get("custom_allergens") or []) | set(unlisted))
     if sem.diet:
         rank = [None, "nonveg", "eggetarian", "veg", "jain"]
         merged["diet"] = max((merged["diet"], sem.diet), key=rank.index)
@@ -424,6 +431,7 @@ class Session:
             "budget (integer INR or null; strict under N means N-1, up to/max N means N), "
             "diet (one of 'nonveg','eggetarian','veg','jain', or null), "
             f"allergens (array using only [{allergen_csv}]; lactose intolerance -> ['dairy'], celiac -> ['gluten']), "
+            "custom_exclusions (array of any specific ingredients/foods the user wants to exclude beyond the 7 allergens), "
             "spice_min (integer 0..5 or null), spice_max (integer 0..5 or null; throat hurts/mild/gentle -> 2). "
             "Return ONLY valid JSON, no prose."
         )
@@ -630,6 +638,59 @@ class Session:
             sem=await self._extract_constraints_llm(effective_text,list(allowed_tags))
             limits=_merge_semantic_constraints(limits,changes,sem,user_profile_budget,allowed_tags)
 
+        # Load permanent allergies vs toggleable dislikes from SQL & handle include/4x habit promotion cleanly.
+        with transaction() as db:
+            prefs=ensure_preferences_writable(db,user.id)
+            fresh_profile=dict(db.execute(select(users.c.profile).where(users.c.id==user.id)).scalar_one())
+        perm_allergies=set(fresh_profile.get("allergens") or []) | {normalize_custom_term(x) for x in (fresh_profile.get("custom_allergens") or []) if x}
+        saved_dislikes={d["term"]:d for d in prefs["dietary_dislikes"]}
+        paused_notice=[]
+        for inc_raw in analyzed.get("include_terms") or []:
+            inc=normalize_custom_term(inc_raw)
+            if not inc:
+                continue
+            inc_core,inc_cust=partition_allergens([inc])
+            if (set(inc_core)&perm_allergies) or (set(inc_cust)&perm_allergies):
+                paused_notice.append(f"Cannot relax permanent allergy '{inc}' in chat; manage allergies in Profile.")
+            elif inc in saved_dislikes:
+                limits["paused_dislikes"]=sorted(set(limits.get("paused_dislikes") or [])|{inc})
+                paused_notice.append(f"Paused dietary dislike '{inc}' for this session.")
+
+        # Collect excluded terms from this turn and track 4x habit promotion counter cleanly.
+        excluded_in_turn=[]
+        if turn.action=="message":
+            for raw_tag in [*(changes.get("allergens") or []), *(changes.get("custom_allergens") or [])]:
+                nk=normalize_custom_term(raw_tag.replace("_"," "))
+                key=raw_tag if raw_tag in CANONICAL_ALLERGENS else nk
+                if key and key not in excluded_in_turn:
+                    excluded_in_turn.append(key)
+        # Merge newly enabled dislikes from limits? Permanent allergies + dislikes stay in DB; session limits hold temporary terms.
+        # If semantic extractor added terms, track those too cleanly.
+        if limits.get("custom_allergens"):
+            for ct in limits["custom_allergens"]:
+                if ct in (changes.get("custom_allergens") or []) and ct not in excluded_in_turn:
+                    excluded_in_turn.append(ct)
+
+        prompt_candidate=None
+        if excluded_in_turn:
+            with transaction() as db:
+                prefs_w=ensure_preferences_writable(db,user.id)
+                counts=dict(prefs_w["exclusion_counts"])
+                for tk in excluded_in_turn:
+                    tk_norm=normalize_custom_term(tk.replace("_"," ")) or tk
+                    if tk in perm_allergies or tk_norm in perm_allergies or tk_norm in saved_dislikes:
+                        continue
+                    entry=dict(counts.get(tk_norm) or {"count":0,"dismissed_at_count":0})
+                    entry["count"]=int(entry.get("count",0))+1
+                    counts[tk_norm]=entry
+                    if entry["count"]>=4 and entry["count"]>int(entry.get("dismissed_at_count",0)):
+                        prompt_candidate=(tk_norm,entry["count"])
+                db.execute(user_preferences.update().where(user_preferences.c.user_id==user.id).values(exclusion_counts=counts))
+
+        warm_terms=[*(limits.get("allergens") or []), *(limits.get("custom_allergens") or []), *(cart.get("active_dislikes") or [])]
+        if warm_terms and configured():
+            await ml_allergens.warm_term_intelligence(warm_terms)
+
         constraints_changed=(limits!=old_limits) or profile_budget_updated
         if constraints_changed:
             async for event in self.invoke("edit_cart",{"action":"limits","limits":limits,"expected_version":cart["version"]}):
@@ -638,23 +699,47 @@ class Session:
             if cart["limits"]!=limits:
                 yield self.say(cart["message"] or "Review your targets before continuing.")
                 return
+        for pn in paused_notice:
+            yield frame("notice",message=pn)
         if stale_deadline_cleared:
             yield frame("notice",message="Cleared expired deadline; showing current menu options.")
         if cart.get("unverified_custom_allergens"):
-            yield frame("notice",message=f"Note: catalogue verifies 7 core allergens only; custom terms ({', '.join(cart['unverified_custom_allergens'])}) check names/descriptions only — cross-contact unverified.")
+            yield frame("notice",message=f"Note: catalogue verifies 7 core allergens only; custom terms ({', '.join(cart['unverified_custom_allergens'])}) check dish/store names and ML/semantic matches only — cross-contact unverified.")
         if had_profile_allergen:
             yield frame("notice",message="Saved Profile allergen exclusions remain active; update them in Profile.")
         self.state["language"]=reply_lang
         yield frame("constraints",city=cart["city"],requested_city=scoped.city,diet=cart["diet"],
                     allergens=cart["allergens"],custom_allergens=cart.get("custom_allergens",[]),
+                    dislikes=cart.get("dislikes",[]),active_dislikes=cart.get("active_dislikes",[]),
                     unverified_custom_allergens=cart.get("unverified_custom_allergens",[]),
+                    recipient_name=cart.get("recipient_name"),recipient_label=cart.get("recipient_label"),
                     budget=cart["budget"],deadline=cart["limits"]["deadline"],
                     spice_min=cart["limits"]["spice_min"],spice_max=cart["limits"]["spice_max"],language=reply_lang)
+        if prompt_candidate is not None:
+            p_term,p_count=prompt_candidate
+            with transaction() as db:
+                inferred=ml_allergens.top_inferred_matches_for_term(db,p_term,limit=3)
+            yield frame("preference_prompt",term=p_term,count=p_count,inferred_matches=inferred,engine="ml_semantic")
         if translation_error:
             yield frame("error",message=translation_error)
             return
         if scoped.city and scoped.city!=cart["city"]:
-            yield self.say(f"Your saved pin is in {cart['city']}. Change your city and pin in Profile to order in {scoped.city}. No items changed.")
+            with transaction() as db:
+                matches=db.execute(select(saved_recipients).where(
+                    saved_recipients.c.user_id==user.id,
+                    saved_recipients.c.city==scoped.city,
+                ).order_by(saved_recipients.c.created_at.desc())).mappings().all()
+            yield frame(
+                "recipient_switch_prompt",
+                requested_city=scoped.city,
+                current_city=cart["city"],
+                saved_matches=[
+                    {"id":r["id"],"label":r["label"],"recipient_name":r["recipient_name"],"city":r["city"],"diet":r["diet"]}
+                    for r in matches
+                ],
+                cart_count=len(cart["lines"]),
+            )
+            yield self.say(f"Your active pin is in {cart['city']}. Switch delivery to a recipient in {scoped.city} below or update Profile to order in {scoped.city}. No items changed.")
             return
         if ambiguous:
             yield self.say("What is your arrival deadline in IST, including AM or PM?")
@@ -688,7 +773,7 @@ class Session:
             yield self.say(f"Your cart still contains {len(cart['lines'])} line(s). Clear it first or explicitly ask to add to it.")
             return
         if not configured():
-            if constraints_changed:
+            if constraints_changed or excluded_in_turn or paused_notice or stale_deadline_cleared:
                 if verified is None:
                     async for event in self.invoke("search_restaurants",{"cuisine":scoped.cuisine,"time_preference":True}):
                         yield event
@@ -696,7 +781,7 @@ class Session:
                 if not verified["matches"]:
                     yield self.no_match(cart,scoped)
                 else:
-                    exclusions=", ".join(cart["allergens"]+cart.get("custom_allergens",[])) or "none"
+                    exclusions=", ".join(cart["allergens"]+cart.get("custom_allergens",[])+cart.get("active_dislikes",[])) or "none"
                     yield self.say(f"Updated constraints in {cart['city']} (budget ₹{cart['budget']}, {cart['diet']} diet, exclusions: {exclusions}). "
                                    f"Found {verified['matches']} eligible dish(es) across {verified['restaurant_count']} store(s). Choose from menus or ask Genie.")
                 return
@@ -859,10 +944,13 @@ def install(app,client):
         with transaction() as db:
             state=db.scalar(select(chats.c.state).where(where(user.id,conversation))) or {}
         pending=state.get("pending")
+        prefs=normalize_prefs_row(user)
         return {"configured":configured(),"fallback_configured":fallback_configured(),
                 "language":state.get("language"),
                 "model":os.getenv("MODEL_NAME") if configured() else None,
                 "prompt_version":PROMPT_VERSION,"history":state.get("history",[]),
+                "dietary_dislikes":prefs["dietary_dislikes"],
+                "active_recipient":prefs["active_recipient"],
                 "translation":{"configured":bhashini_configured(),"provider":"bhashini","languages":LANGUAGES},
                 "review":{k:v for k,v in pending.items() if k!="sealed"} if pending else None}
 

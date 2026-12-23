@@ -384,6 +384,7 @@ function App() {
   const [opts, setOpts] = useState<Options | null>(null);
   const shop = useShop();
   const saved = shop.account?.profile;
+  const effectiveSavedCity = shop.cart?.delivery_city || shop.activeRecipient?.city || saved?.city || "";
   const [city, setCity] = useState("");
   const [diet, setDiet] = useState("veg");
   const [avoid, setAvoid] = useState("");
@@ -401,12 +402,23 @@ function App() {
   const [message, setMessage] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const seq = useRef(0);
-  const profile = JSON.stringify(saved ?? {
-    diet,
-    allergens: avoid ? [avoid] : [],
-    city,
-    budget: budget ? Number(budget) : undefined,
-  });
+  const profile = JSON.stringify(
+    saved
+      ? {
+          ...saved,
+          city: effectiveSavedCity || saved.city,
+          diet: shop.cart?.diet ?? saved.diet,
+          allergens: shop.cart?.allergens ?? saved.allergens,
+          custom_allergens: shop.cart?.custom_allergens ?? saved.custom_allergens ?? [],
+          dislikes: shop.dislikes,
+        }
+      : {
+          diet,
+          allergens: avoid ? [avoid] : [],
+          city,
+          budget: budget ? Number(budget) : undefined,
+        },
+  );
   const filters = JSON.stringify({
     time_preference: !!saved,
     query: query.trim(),
@@ -426,8 +438,8 @@ function App() {
   }, []);
   useEffect(() => {
     if (!saved) return;
-    setCity(saved.city); setDiet(saved.diet); setAvoid(""); setBudget(String(saved.budget));
-  }, [JSON.stringify(saved)]);
+    setCity(effectiveSavedCity || saved.city); setDiet(shop.cart?.diet ?? saved.diet); setAvoid(""); setBudget(String(saved.budget));
+  }, [JSON.stringify(saved), effectiveSavedCity, shop.cart?.diet]);
   useEffect(()=>{
     if (!city || shop.account===undefined) return;
     if(saved){setSession({key:profile,token:""});return}
@@ -607,6 +619,7 @@ function App() {
                       ? [
                           ...(shop.cart?.allergens ?? saved.allergens),
                           ...(shop.cart?.custom_allergens ?? saved.custom_allergens ?? []),
+                          ...(shop.dislikes || []).filter((d) => d.enabled).map((d) => d.term),
                         ].join(", ") || "No exclusions"
                       : "Allergens",
                   },

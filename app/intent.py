@@ -6,17 +6,16 @@ from datetime import timedelta
 
 from .data import partition_allergens
 
-# Lexical aliases only. SQL supplies all supported locations, cuisines and candidate IDs.
+# Canonical schema label translations only (zero culinary food/derivative dicts; ML/Embeddings/LLM handle derivatives).
 ALLERGENS = {
     "soy": "soy|soya|soybeans?|सोया|सोयाबीन|சோயா|ಸೋಯಾ|সয়া|సోయా",
     "peanut": "peanuts?|peenuts?|groundnuts?|moongph?ali|moongfali|mungfali|मूंगफली|मूँगफली|शेंगदाणे|வேர்க்கடலை|ಕಡಲೆಕಾಯಿ|চিনাবাদাম|వేరుశెనగ",
-    "tree_nut": "tree[ _-]?nuts?|almonds?|cashews?|walnuts?|pistachios?|badam|kaju|akhrot|बादाम|काजू|முந்திரி|ಗೋಡಂಬಿ",
-    "gluten": "gluten|wheat|atta|maida|celiac|geh[uoon]+|गेहूँ|गेहूं|ग्लूटेन|கோதுமை|ಗೋಧಿ|গম|గోధుమ",
-    "dairy": "milk|dairy|lactose|cheese|butter|ghee|cream|paneer|doodh|dudh|दूध|डेयरी|பால்|ಹಾಲು|দুধ|పాలు",
+    "tree_nut": "tree[ _-]?nuts?",
+    "gluten": "gluten|wheat|celiac|गेहूँ|गेहूं|ग्लूटेन|கோதுமை|ಗೋಧಿ|গম|గోధుమ",
+    "dairy": "dairy|milk|lactose|दूध|डेयरी|பால்|ಹಾಲು|দুধ|పాలు",
     "egg": "eggs?|anda|ande|अंडा|अंडे|अण्डा|முட்டை|ಮೊಟ್ಟೆ|ডিম|గుడ్డు",
-    "shellfish": "shell[ -]?fish|shrimps?|prawns?|crabs?|lobsters?|झींगा|शेलफिश|இறால்|ಸೀಗಡಿ|চিংড়ি|రొయ్యలు",
+    "shellfish": "shell[ -]?fish|झींगा|शेलफिश|இறால்|ಸೀಗಡಿ|চিংড়ি|రొయ్యలు",
 }
-SAFE_FOOD_WORDS = {"milk", "cheese", "butter", "ghee", "cream", "paneer", "egg", "eggs", "wheat", "atta", "maida", "prawn", "prawns", "shrimp", "shrimps", "crab", "almond", "almonds", "cashew", "cashews", "walnut", "walnuts"}
 DIETS = {
     "jain": "jain|जैन|ஜெயின்|ಜೈನ",
     "eggetarian": "eggetarian|eggitarian",
@@ -267,16 +266,16 @@ def _extract_allergen_signals(text: str) -> tuple[list[str], list[str], bool, li
             if re.search(pattern(r"nuts?|नट्स"), re.sub(pattern(ALLERGENS["tree_nut"]), "", span)):
                 excluded.update(("peanut", "tree_nut"))
                 matched_span_core = True
-            # Custom or unlisted exclusions inside AVOID-scoped phrases (never touching SAFE_FOOD_WORDS unless paired with avoid/allergy/no)
             custom_cands: list[str] = []
-            for m in re.finditer(r"\b(?:allergic\s+to|allergy\s+(?:to|from)|intoleran\w*\s+to|exclude|avoid|without|bina|skip|no)\s+([a-z]{3,28}(?:\s+(?:and|or|aur)\s+[a-z]{3,28})?)", span):
+            for m in re.finditer(r"\b(?:allergic\s+to|allergy\s+(?:to|from)|intoleran\w*\s+to|exclude|avoid|without|bina|skip|no|hate|don['’]?t\s+(?:like|want|put|eat)|cant\s+eat)\s+([a-z]{3,28}(?:\s+[a-z]{3,28})?(?:\s+(?:and|or|aur)\s+[a-z]{3,28}(?:\s+[a-z]{3,28})?)?)", span):
                 for part in re.split(r"\s+(?:and|or|aur)\s+", m.group(1)):
-                    w = part.strip()
-                    if w and w not in NON_ALLERGEN_WORDS:
-                        custom_cands.append(w)
+                    toks = [w for w in part.split() if w not in NON_ALLERGEN_WORDS]
+                    phrase = " ".join(toks[:2]).strip()
+                    if phrase and not any(re.search(pattern(rx), phrase) for rx in ALLERGENS.values()):
+                        custom_cands.append(phrase)
             for m in re.finditer(r"\b([a-z]{3,28})\s+(?:allergy|allergies|free|nahi|nhi|mat(?:\s+daalna)?)\b", span):
                 w = m.group(1).strip()
-                if w and w not in NON_ALLERGEN_WORDS:
+                if w and w not in NON_ALLERGEN_WORDS and not any(re.search(pattern(rx), w) for rx in ALLERGENS.values()):
                     custom_cands.append(w)
             if custom_cands:
                 c_core, c_cust = partition_allergens(custom_cands)
@@ -466,6 +465,13 @@ def analyze_utterance(text: str, now) -> dict:
                 when += timedelta(days=1)
             out["deadline"] = int(when.timestamp())
 
+    include_terms: list[str] = []
+    for m in re.finditer(r"\b(?:include|allow|ok(?:ay)?\s+with|fine\s+with|eat)\s+([a-z]{3,28}(?:\s+[a-z]{3,28})?)(?:\s+(?:today|now|please|this\s+time))?\b", norm):
+        toks = [w for w in m.group(1).split() if w not in NON_ALLERGEN_WORDS]
+        phrase = " ".join(toks[:2]).strip()
+        if phrase and phrase not in include_terms:
+            include_terms.append(phrase)
+
     return {
         "limits": out,
         "ambiguous": ambiguous,
@@ -474,6 +480,7 @@ def analyze_utterance(text: str, now) -> dict:
         "clear_all_allergens": clear_all,
         "budget_relax": budget_relax,
         "quantity": quantity,
+        "include_terms": include_terms,
     }
 
 
@@ -525,6 +532,7 @@ def intent(text, cart):
             clean = re.sub(pattern(regex), " ", clean)
         for term in dietary(working).get("custom_allergens", []):
             clean = re.sub(pattern(re.escape(term)), " ", clean)
+    clean = re.sub(r"\b(?:include|allow|ok(?:ay)?\s+with|fine\s+with)\s+[a-z]{3,28}(?:\s+[a-z]{3,28})?(?:\s+(?:today|now|please))?\b", " ", clean)
     clean = re.sub(r"\b\d+\b|[0-9]+(?:am|pm)|\b(?:am|pm|nuts?)\b", " ", clean)
     terms = words(clean) - STOP
     cuisine = ""

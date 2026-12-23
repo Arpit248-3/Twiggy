@@ -1,6 +1,6 @@
 import {Checkout,Live,Usual} from "./Checkout";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ShoppingBag, UserRound, X, Lock, Unlock, MapPin, ShieldAlert, Leaf, ArrowRightLeft } from "lucide-react";
+import { ShoppingBag, UserRound, X, Lock, Unlock, MapPin, ShieldAlert, ShieldCheck, Leaf, ArrowRightLeft, Users, Trash2, Sparkles, SlidersHorizontal } from "lucide-react";
 import type { Dish, Menu } from "./main";
 import type { Theme } from "./themes";
 import { ThemedSelect } from "./ThemedSelect";
@@ -9,17 +9,34 @@ import { FoodImage } from "./Kitchen";
 import "./shop.css";
 
 export type Options = {cities:string[],diets:string[],allergens:string[]};
+export type DislikeItem = {term:string,enabled:boolean,paused?:boolean};
+export type Recipient = {
+  id?:string,mode?:"self"|"saved"|"one_time",recipient_id?:string|null,
+  label:string,recipient_name:string,city:string,address:string,lat:number,lng:number,
+  diet?:string|null,allergens?:string[],custom_allergens?:string[],override_preferences?:boolean
+};
 export type Profile = {city:string,diet:string,allergens:string[],custom_allergens?:string[],budget:number,address:string,lat:number,lng:number};
 export type PromptRequest = {id:number,text:string};
-type Account = {email:string,profile:Profile};
+type Account = {email:string,profile:Profile,dietary_dislikes?:DislikeItem[],active_recipient?:Recipient|null};
 type Line = Dish & {quantity:number,locked:boolean};
-export type Cart = {diet:string, allergens:string[], custom_allergens?:string[], unverified_custom_allergens?:string[], version:number, code:string,message:string,lines:Line[],total:number,over_by?:number,
+export type Cart = {diet:string, allergens:string[], custom_allergens?:string[], dislikes?:DislikeItem[], active_dislikes?:string[], unverified_custom_allergens?:string[], restriction_details?:string[],
+    recipient_name?:string|null, recipient_label?:string|null, delivery_city?:string|null,
+    version:number, code:string,message:string,lines:Line[],total:number,over_by?:number,
     eta_min:number, travel_min:number, restaurant_id:string,city:string,budget:number,limits:Record<string,unknown>};
-export async function api<T>(path:string,body?:unknown):Promise<T>{
-  const response = await fetch("/api/"+path,{method:body?"POST":"GET",
+export async function api<T>(path:string,body?:unknown,method?:"GET"|"POST"|"DELETE"):Promise<T>{
+  const m=method||(body?"POST":"GET");
+  const response = await fetch("/api/"+path,{method:m,
     headers:{"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
   if (response.status===401 && path!=="login") throw Error("Session expired. Sign in again.");
-  if (!response.ok) throw Error((await response.json()).detail || "Please retry.");
+  if (!response.ok){
+    const payload=await response.json().catch(()=>({}));
+    const det=payload?.detail;
+    const msg=typeof det==="string"?det:(det?.message||"Please retry.");
+    const err:Error&{status?:number,code?:string}=new Error(msg);
+    err.status=response.status;
+    if(typeof det==="object" && det?.code)err.code=det.code;
+    throw err;
+  }
   return response.json();
 }
 export const tool = <T,>(name:string,body:unknown={})=>api<T>("tools/"+name,body);
@@ -27,45 +44,67 @@ export const tool = <T,>(name:string,body:unknown={})=>api<T>("tools/"+name,body
 export function useShop(){
   const [account,setAccount]=useState<Account|null>();
   const [cart,setCart]=useState<Cart>();
+  const [dislikes,setDislikes]=useState<DislikeItem[]>([]);
+  const [recipients,setRecipients]=useState<Recipient[]>([]);
+  const [activeRecipient,setActiveRecipient]=useState<Recipient|null>(null);
+  const [pendingSelfConfirm,setPendingSelfConfirm]=useState(false);
   const [panel,setPanel]=useState("");
   const [pendingPrompt,setPendingPrompt]=useState<PromptRequest|null>(null);
   const promptSeq=useRef(0);
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
-  const active=useRef(false);
-  async function run(fn:()=>Promise<void>){
-    if(active.current)return;
-    active.current=true;
-    setBusy(true); setError("");
-    try{await fn()}catch(e){
-      const msg=e instanceof Error?e.message:"Check your connection and refresh.";
-      if(msg.startsWith("Session expired")){setAccount(null);setCart(undefined);setPanel("Sign in")}
-      setError(msg);
-    }finally{setBusy(false);active.current=false}
+  const queue=useRef<Promise<void>>(Promise.resolve());
+  function run(fn:()=>Promise<void>,{silent=false}:{silent?:boolean}={}){
+    const next=queue.current.catch(()=>{}).then(async()=>{
+      if(!silent){setBusy(true);setError("")}
+      try{await fn()}catch(e){
+        const msg=e instanceof Error?e.message:"Check your connection and refresh.";
+        if(msg.startsWith("Session expired")){setAccount(null);setCart(undefined);setActiveRecipient(null);setDislikes([]);setRecipients([]);setPanel("Sign in")}
+        setError(msg);
+      }finally{if(!silent)setBusy(false)}
+    });
+    queue.current=next;
+    return next;
   }
   async function refresh(){
     const latest=await tool<Cart>("view_cart");
     setCart(latest);
+    if(latest.dislikes)setDislikes(latest.dislikes);
     return latest;
   }
   async function sync(){
-    const user=await api<Account>("profile");
+    const [user,rec]=await Promise.all([
+      api<Account>("profile"),
+      api<{recipients:Recipient[],active_recipient:Recipient|null}>("recipients").catch(()=>({recipients:[],active_recipient:null})),
+    ]);
     setAccount(user);
+    if(user.dietary_dislikes)setDislikes(user.dietary_dislikes);
+    setRecipients(rec.recipients||[]);
+    setActiveRecipient(rec.active_recipient??user.active_recipient??null);
     await refresh();
   }
   useEffect(()=>{
-    api<Account>("profile").then(user=>{setAccount(user);void run(async()=>{await refresh()})})
+    Promise.all([
+      api<Account>("profile"),
+      api<{recipients:Recipient[],active_recipient:Recipient|null}>("recipients").catch(()=>({recipients:[],active_recipient:null})),
+    ]).then(([user,rec])=>{
+      setAccount(user);
+      if(user.dietary_dislikes)setDislikes(user.dietary_dislikes);
+      setRecipients(rec.recipients||[]);
+      setActiveRecipient(rec.active_recipient??user.active_recipient??null);
+      void run(async()=>{await refresh()},{silent:true});
+    })
     .catch(e=>{setAccount(null);if(!e.message.startsWith("Session expired"))setError("Profile unavailable. Reload to retry.")});
   },[]);
   useEffect(()=>{
-    if(!account)return;
-    const focus=()=>void run(sync);
+    if(!account?.email)return;
+    const focus=()=>void run(sync,{silent:true});
     window.addEventListener("focus",focus);
     return ()=>window.removeEventListener("focus",focus)
-  },[account]);
+  },[account?.email]);
   function open(name:string){
     setError("");setPanel(name);
-    if(account && name==="Cart")void run(sync)
+    if(account && name==="Cart")void run(sync,{silent:true})
   }
   function askGenie(text:string){
     setError("");
@@ -83,9 +122,83 @@ export function useShop(){
       await refresh();
     });
   }
-  return {account,setAccount,cart,setCart,panel,setPanel,pendingPrompt,askGenie,clearPrompt,error,busy,run,refresh,open,edit,sync};
+  async function toggleDislike(term:string,enabled:boolean){
+    await run(async()=>{
+      const res=await api<{dietary_dislikes:DislikeItem[],cart:Cart}>("profile/dislikes/toggle",{term,enabled});
+      setDislikes(res.dietary_dislikes);
+      setCart(res.cart);
+    });
+  }
+  async function deleteDislike(term:string){
+    await run(async()=>{
+      const res=await api<{dietary_dislikes:DislikeItem[],cart:Cart}>("profile/dislikes/delete",{term});
+      setDislikes(res.dietary_dislikes);
+      setCart(res.cart);
+    });
+  }
+  async function decidePreference(term:string,action:"allergy"|"dislike"|"dismiss"){
+    await run(async()=>{
+      const res=await api<{profile:Profile,dietary_dislikes:DislikeItem[],cart:Cart}>("profile/preference-decision",{term,action});
+      setAccount(prev=>prev?{...prev,profile:res.profile,dietary_dislikes:res.dietary_dislikes}:prev);
+      setDislikes(res.dietary_dislikes);
+      setCart(res.cart);
+    });
+  }
+  async function switchRecipient(payload:{mode:"self"|"saved"|"one_time",recipient_id?:string,recipient?:Omit<Recipient,"id"|"mode"|"recipient_id">,clear_cross_city_cart?:boolean}){
+    await run(async()=>{
+      const res=await api<{active_recipient:Recipient|null,profile:Profile,cart:Cart}>("session/recipient",payload);
+      setActiveRecipient(res.active_recipient);
+      setPendingSelfConfirm(false);
+      setAccount(prev=>prev?{...prev,profile:res.profile,active_recipient:res.active_recipient}:prev);
+      setCart(res.cart);
+      const rec=await api<{recipients:Recipient[],active_recipient:Recipient|null}>("recipients").catch(()=>({recipients:recipients,active_recipient:res.active_recipient}));
+      setRecipients(rec.recipients||[]);
+    });
+  }
+  async function backToSelf(forceClear=false){
+    const hasCrossItems=Boolean(cart?.lines.length && activeRecipient && activeRecipient.city!==account?.profile.city);
+    if(hasCrossItems && !forceClear){
+      setPendingSelfConfirm(true);
+      return;
+    }
+    await switchRecipient({mode:"self",clear_cross_city_cart:forceClear});
+  }
+  async function createRecipient(payload:Omit<Recipient,"id"|"mode"|"recipient_id">){
+    await run(async()=>{
+      const res=await api<{recipient:Recipient}>("recipients",payload);
+      setRecipients(prev=>[res.recipient,...prev]);
+    });
+  }
+  async function deleteRecipient(id:string){
+    await run(async()=>{
+      await api("recipients/"+encodeURIComponent(id),undefined,"DELETE");
+      setRecipients(prev=>prev.filter(r=>r.id!==id));
+      if(activeRecipient?.recipient_id===id)await sync();
+    });
+  }
+  return {
+    account,setAccount,cart,setCart,dislikes,recipients,activeRecipient,pendingSelfConfirm,setPendingSelfConfirm,
+    panel,setPanel,pendingPrompt,askGenie,clearPrompt,error,busy,run,refresh,open,edit,sync,
+    toggleDislike,deleteDislike,decidePreference,switchRecipient,backToSelf,createRecipient,deleteRecipient,
+  };
 }
 export type Shop = ReturnType<typeof useShop>;
+
+export function RecipientBanner({shop}:{shop:Shop}){
+  const r=shop.activeRecipient;
+  if(!r)return null;
+  return <div className="recipientBanner" role="status" data-testid="recipient-banner">
+    <div className="recipientBannerMain">
+      <Users size={15}/>
+      <span>Ordering for: <b>{r.recipient_name}</b> ({r.label}) · <b>{r.city}</b></span>
+    </div>
+    {shop.pendingSelfConfirm?<div className="pair" style={{marginBlock:0}}>
+      <small style={{margin:0}}>Clear {r.city} basket to return to {shop.account?.profile.city}?</small>
+      <button type="button" className="solid" disabled={shop.busy} onClick={()=>void shop.backToSelf(true)}>Clear &amp; return</button>
+      <button type="button" disabled={shop.busy} onClick={()=>shop.setPendingSelfConfirm(false)}>Stay</button>
+    </div>:<button type="button" disabled={shop.busy} onClick={()=>void shop.backToSelf(false)}>Back to Self</button>}
+  </div>;
+}
 
 export function Add({dish,shop}:{dish:Dish,shop:Shop}){
   const [n,setN]=useState(1);
@@ -164,7 +277,8 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
       await sync();setPanel(shop.pendingPrompt?"Genie":"");
     })
   }
-  return <form onSubmit={submit}>
+  return <>
+  <form onSubmit={submit}>
     {!p&&<div className="profileCard">
       <h3><UserRound size={16}/>Account access</h3>
       <label>Email<input required type="email" name="email" autoComplete="username"/></label>
@@ -203,13 +317,16 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
       </div>
 
       <div className="profileCard">
-        <h3><ShieldAlert size={16}/>Allergens &amp; custom exclusions</h3>
+        <div className="pair" style={{marginBlock:"0 6px",justifyContent:"space-between"}}>
+          <h3 style={{margin:0}}><ShieldCheck size={16}/>Permanent allergies &amp; exclusions</h3>
+          <span className="mlGuardBadge"><Sparkles size={12}/>ML + Semantic Guard</span>
+        </div>
         <fieldset style={{margin:"6px 0 10px"}}><legend>Verified catalogue allergens</legend>{opts.allergens.map(x=><label key={x}>
           <input type="checkbox" name="exclude" value={x} defaultChecked={p?.allergens.includes(x)}/>{x.replaceAll("_"," ")}</label>)}</fieldset>
-        <label>Add custom allergen / exclusion
+        <label>Add custom permanent allergy
           <div className="customTagRow">
             <input aria-label="Add custom allergen" value={customInput} onChange={e=>setCustomInput(e.target.value)}
-              maxLength={40} placeholder="e.g. sesame, mustard, mushroom, onion"
+              maxLength={40} placeholder="e.g. sesame, mustard, mushroom, tamarind"
               onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addCustomTag()}}}/>
             <button type="button" onClick={addCustomTag}>Add exclusion</button>
           </div>
@@ -221,7 +338,7 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
               onClick={()=>setCustomTags(prev=>prev.filter(x=>x!==tag))}><X size={13}/></button>
           </span>)}
         </div>}
-        <small>Synonyms like cashew or milk fold automatically into the 7 verified allergens; onion/garlic enforce Jain filtering; unlisted terms check dish and kitchen names/descriptions only (cross-contact is unverified).</small>
+        <small>Permanent allergies always block verified labels + 3-layer ML/vector/LLM culinary derivatives. Unlisted terms also check dish &amp; kitchen names (cross-contact unverified).</small>
       </div>
     </>}
     {p?null:shop.pendingPrompt&&<p role="status">Sign in or create an account to send your prompt to Genie.</p>}
@@ -230,6 +347,131 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
       <button type="button" onClick={()=>shop.open(panel==="Sign in"?"Create account":"Sign in")}>
         {panel==="Sign in"?"Create account":"Sign in"}</button>}</div>
   </form>
+  {p&&<ProfilePreferencesAndRecipients shop={shop} opts={opts}/>}
+  </>
+}
+
+function ProfilePreferencesAndRecipients({shop,opts}:{shop:Shop,opts:Options}){
+  const [dislikeInput,setDislikeInput]=useState("");
+  const [addingRecip,setAddingRecip]=useState(false);
+  const [rName,setRName]=useState("");
+  const [rLabel,setRLabel]=useState("Friend");
+  const [rCity,setRCity]=useState(opts.cities[0]||"Pune");
+  const [rAddr,setRAddr]=useState("");
+  const [rLat,setRLat]=useState(String(CITY_DEMO_PINS[opts.cities[0]||"Bengaluru"]?.[0]??18.5204));
+  const [rLng,setRLng]=useState(String(CITY_DEMO_PINS[opts.cities[0]||"Bengaluru"]?.[1]??73.8567));
+  const [rDiet,setRDiet]=useState("");
+  const [rAllergens,setRAllergens]=useState<string[]>([]);
+
+  function addDislike(e:FormEvent){
+    e.preventDefault();
+    const cleaned=dislikeInput.trim().toLowerCase().replace(/[^a-z0-9_ ]+/g," ").replace(/\s+/g," ").trim();
+    if(!cleaned||!/[a-z]/.test(cleaned))return;
+    setDislikeInput("");
+    void shop.toggleDislike(cleaned,true);
+  }
+
+  function saveRecipient(e:FormEvent){
+    e.preventDefault();
+    void shop.createRecipient({
+      recipient_name:rName.trim(),
+      label:rLabel,
+      city:rCity,
+      address:rAddr.trim(),
+      lat:Number(rLat),
+      lng:Number(rLng),
+      diet:rDiet||null,
+      allergens:rAllergens,
+      custom_allergens:[],
+      override_preferences:Boolean(rDiet||rAllergens.length),
+    }).then(()=>{
+      setAddingRecip(false);setRName("");setRAddr("");setRAllergens([]);setRDiet("");
+    });
+  }
+
+  return <>
+    <section className="profileCard" aria-label="Dietary dislikes">
+      <div className="pair" style={{marginBlock:"0 6px",justifyContent:"space-between"}}>
+        <h3 style={{margin:0}}><SlidersHorizontal size={16}/>Toggleable dietary dislikes</h3>
+        <small style={{margin:0}}>Flip ON/OFF anytime</small>
+      </div>
+      <form className="customTagRow" onSubmit={addDislike}>
+        <input aria-label="Add dietary dislike" value={dislikeInput} onChange={e=>setDislikeInput(e.target.value)}
+          maxLength={40} placeholder="e.g. cilantro, olives, bitter gourd"/>
+        <button type="submit" disabled={shop.busy}>Add dislike</button>
+      </form>
+      <div className="dislikeChipGrid">
+        {shop.dislikes.length===0&&<small>No saved dislikes yet. Exclude an ingredient 4 times in chat or add one above.</small>}
+        {shop.dislikes.map(d=><span key={d.term} className="dislikeChipWrap">
+          <button type="button" className={"dislikeToggleBtn"+(d.enabled?" active":"")} aria-pressed={d.enabled}
+            disabled={shop.busy} onClick={()=>void shop.toggleDislike(d.term,!d.enabled)}>
+            <span>{d.term}</span>
+            <small style={{margin:0}}>{d.enabled?"ON":"OFF"}</small>
+          </button>
+          <button type="button" className="customTagRemove" aria-label={"Delete dislike "+d.term}
+            disabled={shop.busy} onClick={()=>void shop.deleteDislike(d.term)}><X size={13}/></button>
+        </span>)}
+      </div>
+    </section>
+
+    <section className="profileCard" aria-label="Saved recipients">
+      <div className="pair" style={{marginBlock:"0 6px",justifyContent:"space-between"}}>
+        <h3 style={{margin:0}}><Users size={16}/>Saved Recipients (Friends &amp; Family)</h3>
+        <button type="button" onClick={()=>setAddingRecip(x=>!x)}>{addingRecip?"Cancel":"Add recipient"}</button>
+      </div>
+      <RecipientBanner shop={shop}/>
+      {addingRecip&&<form onSubmit={saveRecipient} className="recipientForm">
+        <div className="pair">
+          <label>Recipient name<input required value={rName} onChange={e=>setRName(e.target.value)} maxLength={80} placeholder="e.g. Priya"/></label>
+          <label>Relationship
+            <ThemedSelect label="Relationship" value={rLabel} onChange={setRLabel}
+              options={["Friend","Family","Colleague","Partner","Other"].map(x=>({value:x,label:x}))}/>
+          </label>
+        </div>
+        <div className="pair">
+          <label>Recipient city
+            <ThemedSelect label="Recipient city" value={rCity} onChange={c=>{
+              setRCity(c);
+              const pin=CITY_DEMO_PINS[c];
+              if(pin){setRLat(String(pin[0]));setRLng(String(pin[1]))}
+            }} options={opts.cities.map(c=>({value:c,label:c,icon:<MapPin size={13}/>}))}/>
+          </label>
+          <label>Optional diet
+            <ThemedSelect label="Optional recipient diet" value={rDiet} onChange={setRDiet}
+              options={[{value:"",label:"Use my diet"},...opts.diets.map(d=>({value:d,label:d}))]}/>
+          </label>
+        </div>
+        <label>Delivery address<input required minLength={3} maxLength={240} value={rAddr} onChange={e=>setRAddr(e.target.value)} placeholder="Street / landmark"/></label>
+        <div className="pair">
+          <label>Lat<input type="number" step="any" required value={rLat} onChange={e=>setRLat(e.target.value)}/></label>
+          <label>Lng<input type="number" step="any" required value={rLng} onChange={e=>setRLng(e.target.value)}/></label>
+        </div>
+        <fieldset><legend>Recipient allergens</legend>{opts.allergens.map(a=><label key={a}>
+          <input type="checkbox" checked={rAllergens.includes(a)} onChange={e=>setRAllergens(prev=>e.target.checked?[...prev,a]:prev.filter(x=>x!==a))}/>
+          {a.replaceAll("_"," ")}</label>)}</fieldset>
+        <button className="solid" disabled={shop.busy}>Save recipient</button>
+      </form>}
+      <div className="recipientList">
+        {shop.recipients.length===0&&<small>Save addresses in other cities to switch delivery without overwriting your Home profile.</small>}
+        {shop.recipients.map(r=>{
+          const isCurrent=shop.activeRecipient?.recipient_id===r.id;
+          return <div key={r.id} className="recipientRow">
+            <div>
+              <b>{r.recipient_name} · {r.label}</b>
+              <small>{r.city} · {r.diet||"Inherited diet"}{r.allergens?.length?` · No ${r.allergens.join(", ")}`:""}</small>
+            </div>
+            <div className="pair" style={{marginBlock:0}}>
+              <button type="button" className={isCurrent?"":"solid"} disabled={shop.busy||isCurrent}
+                onClick={()=>void shop.switchRecipient({mode:"saved",recipient_id:r.id,clear_cross_city_cart:true})}>
+                {isCurrent?"Active":"Order for "+r.recipient_name}</button>
+              <button type="button" aria-label={"Delete recipient "+r.recipient_name} disabled={shop.busy}
+                onClick={()=>r.id&&void shop.deleteRecipient(r.id)}><Trash2 size={14}/></button>
+            </div>
+          </div>;
+        })}
+      </div>
+    </section>
+  </>;
 }
 
 function Basket({shop,theme="ember"}:{shop:Shop,theme?:Theme}){
@@ -252,6 +494,7 @@ function Basket({shop,theme="ember"}:{shop:Shop,theme?:Theme}){
   const near=!over&&pct>=85;
   const unverified=cart.unverified_custom_allergens||[];
   return <>
+    <RecipientBanner shop={shop}/>
     <div className="budgetMeterCard">
       <div className="pair" style={{marginBlock:0,justifyContent:"space-between"}}>
         <b>Budget usage · {pct}%</b>
@@ -323,11 +566,12 @@ export function ShopBar({shop,opts,theme="ember"}:{shop:Shop,opts:Options,theme?
   },[panel]);
   return <div className="shop">
     <div className="pair shopBar">
-      <span>{account?"Saved preferences · "+account.profile.diet:"Guest browsing · Sign in to order"}</span>
+      <span>{account?(shop.activeRecipient?`For ${shop.activeRecipient.recipient_name} · ${shop.activeRecipient.city}`:"Saved preferences · "+account.profile.diet):"Guest browsing · Sign in to order"}</span>
       <button onClick={()=>open(account?"Profile":"Sign in")}><UserRound size={16}/>{account?"Profile":"Sign in"}</button>
       {account&&<><button onClick={()=>open("Genie")}>Genie</button><button onClick={()=>open("Orders")}>Orders</button></>}
       {account&&<button className="solid" onClick={()=>open("Cart")}><ShoppingBag size={16}/>Cart · ₹{cart?.total??"…"}</button>}
     </div>
+    <RecipientBanner shop={shop}/>
     {!panel&&shop.error&&<p role="alert">{shop.error}</p>}
     {panel&&<dialog className="drawer" aria-label={panel} ref={dialog}
       onClose={()=>setPanel("")}
