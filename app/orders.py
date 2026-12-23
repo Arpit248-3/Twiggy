@@ -70,6 +70,8 @@ def place(uid,confirmation_id,challenge_id=None):
         db=b.conn
         q=db.execute(select(quotes).where(quotes.c.id==key,quotes.c.user_id==uid)
                      .with_for_update()).mappings().first()
+        if q and q.state=="STALE":
+            return Result(code="STALE_CART",message="Your basket or profile changed. Preview again.")
         if not q or q.state not in ("OPEN","SECOND"):
             return Result(code="QUOTE_INVALID",message="Request a fresh preview.")
         if time.time()>=q.expires:
@@ -103,7 +105,7 @@ def place(uid,confirmation_id,challenge_id=None):
         db.execute(order_lines.insert(),[dict(order_id=oid,dish_id=line.id,snapshot=line.model_dump()) for line in cart.lines])
         db.execute(events.insert().values(order_id=oid,status="PLACED",at=int(now)))
         db.execute(update.values(state="CONSUMED",challenge=None))
-        b.write({},Limits())
+        b.write({},Limits(allergens=b.limits.allergens,diet=b.limits.diet))
         result=Result(order=reconcile(db,uid,oid).order)
     return result
 

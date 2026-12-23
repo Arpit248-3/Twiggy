@@ -47,7 +47,9 @@ for _k in _TEST_CLEARED_ENV:
     os.environ[_k] = ""
 
 from app.data import engine
-from app.main import app
+from unittest.mock import patch
+with patch.dict(os.environ, PYTHON_DOTENV_DISABLED="1"):
+    from app.main import app
 
 for _k in _TEST_CLEARED_ENV:
     os.environ.pop(_k, None)

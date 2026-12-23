@@ -1,5 +1,16 @@
 # Current checkpoint
 
+## 23 December 2026 · Production audit of main at 614f86b
+
+Local changes and the proposed README update are documented in [the production audit](docs/PRODUCTION-AUDIT.md). No commit or deployment was made. The recorded Render health response applies to the previous deployment.
+
+- P0–P2 rechecked with real SDK calls, disposable SQLite and PostgreSQL 17. Both suites passed 49/49. Catalogue audit passed 21/21. Independent checkout, isolation, replay rejection and cancellation passed.
+- P3 chat now persists explicit restrictions through MCP, blocks cross-city and unrequested substitutions, bounds searches and presents server-backed review explanations. Four Chinese and soy cases refused after one real search each with the provider disabled. OpenAI Responses and Chat Completions paths remain configured through server environment settings. Paid runs are deferred by owner request. The archived 26/40 and 25/40 results are unchanged.
+- P4 and P5 passed type-check, production web build, 34/34 Chromium tests and 59/59 synthetic deadline checks. All five themes remain. See the audit for language, voice and provider coverage limits.
+- P6 remains open. Docker was unavailable. Verify the image, live provider behavior, clean startup with a test PostgreSQL database, proxy cookies, public MCP and SSE on an authorized test deployment. Do not run mutation tests against production. No secrets or provider credentials are needed to reproduce the local tests.
+
+## Earlier checkpoint before the production audit
+
 P5D Voice Agent, Failover, UX & Proxy Streaming verified locally · 23 Dec 2026 · Windows, main
 
 Verified locally:

@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import math
+import time
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -94,7 +95,10 @@ def location(p,stores):
     return tuple(sum(s[key] for s in stores)/len(stores) for key in ("lat","lng"))
 
 
-def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None = None):
+def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None = None, limits=None):
+    if limits:
+        p=limits.profile(p)
+    now=time.time()
     with engine.connect() as conn:
         stores = (
             conn.execute(select(restaurants).where(restaurants.c.city == p.city))
@@ -128,6 +132,13 @@ def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None =
         for d in by_id[s["id"]]:
             flags = restrictions(d, s, p)
             eta = d["prep_minutes"] + minutes
+            if limits:
+                if not limits.spice_min <= d["spice_level"] <= limits.spice_max:
+                    flags.append("Spice outside requested range")
+                if limits.max_eta_min is not None and eta>limits.max_eta_min:
+                    flags.append("Above ETA limit")
+                if limits.deadline is not None and now+60*eta>limits.deadline:
+                    flags.append("Deadline missed")
             if filters:
                 f = filters
                 text = " ".join(
@@ -178,8 +189,8 @@ def recommend(items,hour):
     return dish,f"{reason} · {dish.price} INR · {dish.eta_min} min estimated · ★ {dish.rating:.1f}"
 
 
-def search(p, filters, hour=None):
-    menus = read(p, filters=filters)
+def search(p, filters, hour=None, limits=None):
+    menus = read(p, filters=filters, limits=limits)
     items = [d for m in menus for d in m.dishes]
     if hour is None:
         hour = datetime.now(timezone(timedelta(hours=5,minutes=30))).hour

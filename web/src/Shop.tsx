@@ -9,7 +9,7 @@ export type Profile = {city:string,diet:string,allergens:string[],budget:number,
 export type PromptRequest = {id:number,text:string};
 type Account = {email:string,profile:Profile};
 type Line = Dish & {quantity:number,locked:boolean};
-export type Cart = {version:number, code:string,message:string,lines:Line[],total:number,
+export type Cart = {diet:string, allergens:string[], version:number, code:string,message:string,lines:Line[],total:number,
     eta_min:number, travel_min:number, restaurant_id:string,city:string,budget:number,limits:Record<string,unknown>};
 export async function api<T>(path:string,body?:unknown):Promise<T>{
   const response = await fetch("/api/"+path,{method:body?"POST":"GET",

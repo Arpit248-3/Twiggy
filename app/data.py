@@ -37,7 +37,9 @@ OFFICIAL_SHA256 = "c05d33d4d9099778d618b759b38c6c995690047e83b50cb12ba56ad35ce5c
 db_url = os.getenv("DATABASE_URL") or f"sqlite:///{ROOT / 'local.db'}"
 if db_url.startswith(("postgresql://", "postgres://")):
     db_url = "postgresql+psycopg://" + db_url.split("://", 1)[1]
-engine = create_engine(db_url, pool_pre_ping=True)
+engine = create_engine(db_url, pool_pre_ping=True, hide_parameters=True,
+                       **({"pool_recycle":300,"connect_args":{"prepare_threshold":None,"connect_timeout":10}}
+                          if db_url.startswith("postgresql+psycopg:") else {}))
 schema = MetaData()
 restaurants = Table(
     "restaurants",
@@ -175,7 +177,7 @@ def choices():
         tags = sorted(
             {v for row in conn.scalars(select(dishes.c.allergens)) if row for v in row}
         )
-        return {"cities": cities, "allergens": tags, "diets": list(Diet.__args__)}
+        return {"cuisines":sorted(conn.scalars(select(restaurants.c.cuisine).distinct())), "cities": cities, "allergens": tags, "diets": list(Diet.__args__)}
 
 
 def normalize(p: Profile):

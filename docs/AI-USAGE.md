@@ -1,5 +1,7 @@
 # AI assistance log
 
+- 23 December 2026 · OpenAI Codex · Reviewed the owner's production audit request against 614f86b. Implemented server-side chat constraints, scoped MCP proposals, quote invalidation, visible review and cart controls, usage coverage reporting and regression tests. An intermediate cart response mismatch and a misplaced stacking check were corrected before rerunning both database suites. Verified 49 tests on each database, 21 catalogue checks, independent SDK checkout, 59 isolated deadline cases, TypeScript, Vite and 34 Chromium scenarios. Replayed four refusal cases locally with the provider disabled and repriced existing metadata without changing the archived evidence. Wrote the audit report and handoff. No paid model run, production mutation, publication or Docker build.
+
 This is a starting record. Add your own real decisions, commands, failures and changes. Do not claim that you personally ran tests until you do.
 
 - 22 December 2026 • ChatGPT / Codex. Helped interpret the project brief, construct the playbook and design a read-only starter. Generated starter code for the menu, temporary tokens, two MCP tools, tests, React explorer, and shared guidance. Used an AI-created decorative food illustration. The starter intentionally omits purchasing and AI chat.

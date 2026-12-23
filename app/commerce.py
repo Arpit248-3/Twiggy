@@ -8,7 +8,7 @@ from sqlalchemy import select, delete
 from .auth import owner_id
 from .catalogue import Dish, restrictions, location, travel
 from .data import dishes, restaurants, as_profile, Diet
-from .migrations import carts, lines, users, transaction
+from .migrations import invalidate_reviews, carts, lines, users, transaction
 
 
 class Limits(BaseModel):
@@ -20,6 +20,15 @@ class Limits(BaseModel):
     spice_min: StrictInt = Field(0,ge=0,le=5)
     spice_max: StrictInt = Field(5,ge=0,le=5)
     deadline: StrictInt | None = Field(None,ge=0)
+
+
+    def profile(self,p):
+        diets = ("nonveg","eggetarian","veg","jain")
+        return p.model_copy(update={
+            "diet":max(p.diet,self.diet or p.diet,key=diets.index),
+            "budget":min(p.budget,self.budget) if self.budget is not None else p.budget,
+            "allergens":sorted(set(p.allergens+self.allergens)),
+        })
 
 
 class Line(Dish):
@@ -40,6 +49,8 @@ class Cart(BaseModel):
     eta_min: int = 0
     travel_min: int = 0
     city: str
+    diet: Diet | None = None
+    allergens: list[str] = []
     limits: Limits
     restrictions: list[str] = []
     over_by: int = 0
@@ -73,11 +84,11 @@ class Basket:
     def calculate(self, items=None, limits=None, now=None):
         items = self.items if items is None else items
         p, lim = self.profile, limits or self.limits
-        cap = p.budget if lim.budget is None else min(lim.budget,p.budget)
-        cart = Cart(version=self.version,budget=cap,city=p.city,limits=lim)
+        active = lim.profile(p)
+        cap = active.budget
+        cart = Cart(version=self.version,budget=cap,city=p.city,limits=lim,diet=active.diet,allergens=active.allergens)
         if not items:
             return cart
-        active = p.model_copy(update={"diet":lim.diet or p.diet, "allergens":p.allergens+lim.allergens})
         rows = self.conn.execute(select(dishes).where(dishes.c.id.in_(items))
                                  .order_by(dishes.c.id).with_for_update(read=True)).mappings().all()
         if len(rows)!=len(items):
@@ -91,7 +102,7 @@ class Basket:
             cart.restaurant_id = store.id
             cart.travel_min = travel(store,self.pin)
             q, fixed = items[d.id]
-            flags = list(dict.fromkeys(restrictions(d,store,p)+restrictions(d,store,active)))
+            flags = restrictions(d,store,active)
             if not lim.spice_min <= d.spice_level <= lim.spice_max:
                 flags.append("Spice outside requested range")
             line = Line(**d,eta_min=d.prep_minutes+cart.travel_min,restrictions=flags,quantity=q,locked=fixed)
@@ -113,6 +124,7 @@ class Basket:
         return cart
 
     def write(self, items, limits):
+        invalidate_reviews(self.conn,self.uid)
         self.conn.execute(delete(lines).where(lines.c.user_id==self.uid))
         if items:
             self.conn.execute(lines.insert(),[dict(user_id=self.uid,dish_id=k,quantity=v[0],locked=v[1])
@@ -140,7 +152,7 @@ class Basket:
             lim = limits
         elif action=="clear":
             candidate = {}
-            lim = Limits()
+            lim = Limits(allergens=self.limits.allergens,diet=self.limits.diet)
         elif action=="remove":
             del candidate[dish_id]
         elif action=="swap":

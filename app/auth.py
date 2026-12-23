@@ -16,7 +16,7 @@ from sqlalchemy import select, delete
 from sqlalchemy.exc import IntegrityError
 
 from .data import engine, Profile, Delivery, normalize
-from .migrations import sessions, users, carts, transaction
+from .migrations import invalidate_reviews, sessions, users, carts, transaction
 
 router = APIRouter()
 COOKIE = "twiggy_session"
@@ -71,14 +71,14 @@ def resolve(auth):
     if scheme.lower() != "bearer" or not value or len(value)>128:
         return None
     with engine.connect() as conn:
-        return conn.execute(select(users.c.id, users.c.email, users.c.profile)
-            .join(sessions).where(sessions.c.token_hash==digest(value),
+        return conn.execute(select(users.c.id, users.c.email, users.c.profile, carts.c.limits)
+            .join(sessions,users.c.id==sessions.c.user_id).join(carts,users.c.id==carts.c.user_id).where(sessions.c.token_hash==digest(value),
                                   sessions.c.expires>int(time.time()))).mappings().first()
 
 
 def is_https(request):
     host = request.headers.get("host","")
-    if host.startswith(("127.0.0.1","localhost")):
+    if host.partition(":")[0].lower() in ("127.0.0.1","localhost"):
         return request.url.scheme == "https"
     return bool(os.getenv("PUBLIC_HOSTS")) or request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https"
 
@@ -170,6 +170,7 @@ def save(request: Request, p: Delivery):
     normalize(p)
     with transaction() as conn:
         conn.execute(select(users).where(users.c.id==user.id).with_for_update())
+        invalidate_reviews(conn,user.id)
         conn.execute(users.update().where(users.c.id==user.id).values(profile=p.model_dump()))
         conn.execute(carts.update().where(carts.c.user_id==user.id).values(
             version=carts.c.version+1,updated=int(time.time())))

@@ -394,7 +394,7 @@ function App() {
     max_eta_min: minutes ? Number(minutes) : null,
     spice_min: spicy ? 4 : 0,
   });
-  const key = profile + filters;
+  const key = profile + filters + (shop.cart?.version??"");
   const data = response?.key === key ? response.data : null;
   useEffect(() => {
     request<Options>("/api/options")
@@ -564,7 +564,7 @@ function App() {
             <label className="pick">
               <select
                 aria-label="Diet" disabled={!!saved}
-                value={diet}
+                value={saved ? shop.cart?.diet ?? saved.diet : diet}
                 onChange={(e) => setDiet(e.target.value)}
               >
                 {opts?.diets.map((d) => (
@@ -581,7 +581,7 @@ function App() {
                 value={avoid}
                 onChange={(e) => setAvoid(e.target.value)}
               >
-                <option value="">{saved?saved.allergens.join(", ")||"No exclusions":"Allergens"}</option>
+                <option value="">{saved?(shop.cart?.allergens ?? saved.allergens).join(", ")||"No exclusions":"Allergens"}</option>
                 {opts?.allergens.map((a) => (
                   <option key={a} value={a}>
                     No {a.replaceAll("_", " ")}

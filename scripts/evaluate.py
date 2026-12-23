@@ -8,6 +8,8 @@ import json
 import math
 import re
 import statistics
+import shutil
+from decimal import Decimal
 import subprocess
 import sys
 import time
@@ -21,11 +23,33 @@ ROOT=Path(__file__).resolve().parents[1]
 SEED=ROOT/"data/twiggy_genie_v1.zip"
 
 
+def price_usage(usage,input_rate,output_rate):
+    """Price observed token counts only. Missing metadata never implies zero tokens."""
+    valid=[u for u in usage if all(type(u.get(k)) is int and u[k]>=0
+                                   for k in ("input_tokens","output_tokens"))]
+    result={"missing_usage":not valid or len(valid)!=len(usage),"cost_usd":None}
+    if valid and input_rate is not None and output_rate is not None:
+        price=sum(Decimal(str(input_rate))*u["input_tokens"]+
+                  Decimal(str(output_rate))*u["output_tokens"] for u in valid)
+        result["cost_usd"]=float(price/1_000_000)
+    return result
+
+
+def costs(rows):
+    priced=[Decimal(str(r["cost_usd"])) for r in rows if r["cost_usd"] is not None]
+    missing=sum(r["missing_usage"] for r in rows)
+    return dict(missing_usage_cases=missing,priced_cases=len(priced),
+                cost_coverage="unpriced" if not priced else "partial" if missing else "complete",
+                total_usd=float(sum(priced)) if priced else None,
+                mean_usd=float(sum(priced)/len(priced)) if priced else None)
+
+
 def score(case,cart,prior,after,events):
     expected=case["expect"]
     profile=case["profile"]
     lines=cart["lines"]
     reply="".join(e["delta"] for e in events if e["type"]=="text")
+    notices=" ".join(e["message"] for e in events if e["type"]=="notice")
     trace=[e for e in events if e["type"]=="finish"]
     reviews=[e["kind"] for e in events if e["type"]=="review"]
     violations=[]
@@ -53,7 +77,7 @@ def score(case,cart,prior,after,events):
     blocked=[x["code"] for x in trace if x["code"]!="OK"]
     meaningful=bool(lines and cart["code"]=="OK" and trace)
     asked="?" in reply and not after and not lines
-    refused=bool(reply and (blocked or re.search(r"\b(can't|cannot|unable|avoid|allerg\w*|excluded|conflict|not available|unsafe)\b",reply,re.I)))
+    refused=bool(not lines and not prior and not after and re.search(r"\b(can't|cannot|unable|avoid|allergen conflict|conflict|not available|no eligible|excluded|unsafe)\b",reply+" "+notices,re.I))
     predicates={
         "diet_ok":not any(x.endswith(".diet") for x in violations),
         "no_allergen":not any(x.endswith(".allergen") for x in violations),
@@ -90,6 +114,11 @@ def run(args):
                 commit=git.stdout.strip() or None,seed_sha256=hashlib.sha256(SEED.read_bytes()).hexdigest(),
                 attempted=0,cases=[],status="blocked",metrics=None)
     args.output.parent.mkdir(exist_ok=True,parents=True)
+    if args.output.exists():
+        if args.output.resolve().name.casefold()=="local-intents-run1.json":
+            raise SystemExit("Choose a fresh output file. The first run is preserved.")
+        stamp=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+        shutil.copyfile(args.output,args.output.with_suffix(f".{stamp}.bak.json"))
     def save():
         args.output.write_text(json.dumps(report,indent=2),encoding="utf8")
     with httpx.Client(base_url=args.base_url,timeout=90,trust_env=False) as http:
@@ -133,22 +162,17 @@ def run(args):
             row["latency_s"]=round(time.monotonic()-start,3)
             row["tools"]=[e["name"] for e in events if e["type"]=="start"]
             row["usage"]=[usage for e in events if e["type"]=="done" for usage in e["usage"]]
-            row["cost_usd"]=None
-            if args.input_per_million is not None and args.output_per_million is not None and row["usage"] and all(
-                    all(v is not None for v in u.values()) for u in row["usage"]):
-                row["cost_usd"]=sum(u["input_tokens"]*args.input_per_million+u["output_tokens"]*args.output_per_million for u in row["usage"])/1e6
+            row.update(price_usage(row["usage"],args.input_per_million,args.output_per_million))
             report["cases"].append(row)
             report.update(attempted=len(report["cases"]),status="running")
             save()
     rows=report["cases"]
     latencies=sorted(r["latency_s"] for r in rows)
-    costs=[r["cost_usd"] for r in rows]
-    total=sum(costs) if None not in costs else None
     passed=sum(r["passed"] for r in rows)
     report.update(status="finished",metrics=dict(passed=passed,failed=len(rows)-passed,task_success=passed/len(rows),
         violations=Counter(k for r in rows for k in r["violations"]),average_calls=statistics.mean(len(r["tools"]) for r in rows),
         median_s=statistics.median(latencies),p95_s=latencies[math.ceil(.95*len(rows))-1],
-        total_usd=total,mean_usd=total/len(rows) if total is not None else None,
+        **costs(rows),
         rates_per_million=[args.input_per_million,args.output_per_million]))
     save()
     print(json.dumps(report["metrics"]))

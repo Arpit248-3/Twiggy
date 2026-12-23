@@ -45,7 +45,7 @@ mcp = FastMCP(
 def get_menu(restaurant_id: str, ctx: Context) -> Menu:
     """All dishes at one in-city restaurant. Inspect restrictions before selecting a dish."""
     profile = ctx.request_context.request.state.profile
-    menus = read(profile, restaurant_id=restaurant_id)
+    menus = read(profile, restaurant_id=restaurant_id,limits=ctx.request_context.request.state.limits)
     if not menus:
         raise ValueError("No such restaurant in this profile's city")
     return menus[0]
@@ -72,7 +72,7 @@ def search_restaurants(
         spice_min=spice_min,
         time_preference=time_preference,
     )
-    return search(ctx.request_context.request.state.profile, filters)
+    return search(ctx.request_context.request.state.profile, filters,limits=ctx.request_context.request.state.limits)
 
 
 commerce.register(mcp)
@@ -84,6 +84,7 @@ transport = mcp.streamable_http_app()
 @asynccontextmanager
 async def lifespan(app):
     seed()
+    app.state.catalogue_options = choices()
     async with mcp.session_manager.run():
         yield
 
@@ -115,7 +116,7 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
 
 @app.get("/health")
 def health():
-    return {"service": "twiggy", "cities": len(choices()["cities"])}
+    return {"service": "twiggy", "cities": len(app.state.catalogue_options["cities"])}
 
 
 @app.post("/api/eval/token")
@@ -229,6 +230,7 @@ async def gated_mcp(scope, receive, send):
         )(scope, receive, send)
     request.state.profile = as_profile(row["profile"])
     request.state.user_id = row["id"]
+    request.state.limits = commerce.Limits(**row.get("limits",{}))
     await transport(scope, receive, send)
 
 

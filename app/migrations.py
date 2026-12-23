@@ -86,6 +86,16 @@ def transaction():
         yield conn
 
 
+def invalidate_reviews(conn, uid):
+    conn.execute(quotes.update().where(quotes.c.user_id==uid,
+        quotes.c.state.in_(["OPEN","SECOND"])).values(state="STALE",challenge=None))
+    # Clear the browser's opaque handle too, including reviews in other conversations.
+    for row in conn.execute(select(chats).where(chats.c.user_id==uid)).mappings():
+        if row.state.get("pending"):
+            conn.execute(chats.update().where(chats.c.user_id==uid,
+                chats.c.conversation==row.conversation).values(state={**row.state,"pending":None}))
+
+
 def migrate(conn):
     if conn.dialect.name == "postgresql":
         conn.exec_driver_sql("SELECT pg_advisory_xact_lock(47413422)")

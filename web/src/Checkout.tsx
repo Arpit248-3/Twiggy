@@ -7,7 +7,7 @@ import {useVoiceGenie} from "./useVoiceGenie";
 type Review={id:string,kind:"second"|"quote"|"swap",expires:number,cart:Cart};
 type Chat={role:string,content:string};
 type TranslationInfo={configured:boolean,provider:string,languages:Record<string,string>};
-type Status={configured:boolean,review:Review|null,history:Chat[],translation?:TranslationInfo};
+type Status={language?:string,configured:boolean,review:Review|null,history:Chat[],translation?:TranslationInfo};
 type Order={order_id:string,status:string,created:number,cart:Cart,can_cancel:boolean,events:{id:number,status:string,at:number}[]};
 type Memory={enabled:boolean,cart?:Cart,previous?:number,fingerprint?:string};
 const clock=(at:number)=>new Date(at*1000).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit"});
@@ -86,6 +86,10 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
   const [enabled,setEnabled]=useState<boolean>();
   const [translation,setTranslation]=useState<TranslationInfo>();
   const [lang,setLang]=useState("auto");
+  const [detected,setDetected]=useState("");
+  const feedback=useRef<HTMLDivElement>(null);
+  const lastReply=useRef<HTMLParagraphElement>(null);
+  const reveal=(node:HTMLElement|null)=>requestAnimationFrame(()=>node?.scrollIntoView({block:"nearest",behavior:"instant"}));
   const [review,setReview]=useState<Review|null>(null);
   const [trace,setTrace]=useState<string[]>([]);
   const [messages,setMessages]=useState<Chat[]>([]);
@@ -104,7 +108,7 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
   useEffect(()=>{
     let live=true;
     api<Status>("genie").then(x=>{
-      if(live){setEnabled(x.configured);setMessages(x.history);setReview(x.review);setTranslation(x.translation)}
+      if(live){setEnabled(x.configured);setDetected(x.language||"");setMessages(x.history);setReview(x.review);setTranslation(x.translation)}
     }).catch(()=>setNotice("Review unavailable. Reopen this panel to try again."));
     return ()=>{live=false;controller.current?.abort()}
   },[]);
@@ -120,7 +124,7 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
       const abort=new AbortController();controller.current=abort;
       setTrace([]);setNotice("");setReview(null);voice.clearVoiceState();
       if(text){setMessages(m=>[...m,{role:"user",content:text}]);setDraft("")}
-      let finished=false,ordered=false,reply="";
+      let finished=false,ordered=false,reply="",outcome="";
       let latestReview:Review|null=null;
       try{
         const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -135,18 +139,19 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
             const event=JSON.parse(line);
             switch(event.type){
               case "text":
-                reply+=event.delta;
+                const continuing=!!reply;reply+=event.delta;
                 const content=reply;
-                setMessages(m=>[...(m.at(-1)?.role==="assistant"?m.slice(0,-1):m),{role:"assistant",content}]);break;
+                setMessages(m=>[...(continuing&&m.at(-1)?.role==="assistant"?m.slice(0,-1):m),{role:"assistant",content}]);break;
               case "start":setTrace(t=>[...t,event.name+" …"]);break;
               case "finish":setTrace(t=>[...t.slice(0,-1),event.name+" · "+event.code+" · "+event.ms+" ms"]);break;
               case "swap":setNotice("Replace "+event.original+" with "+event.replacement.name+" · ₹"+event.replacement.price+" each?");break;
               case "review":latestReview=event;setReview(event);setNow(Date.now()/1000);break;
               case "order":ordered=true;break;
               case "cart":shop.setCart(event.cart);break;
-              case "translated":if(event.direction==="in")setTrace(t=>[...t,`Bhashini ${event.source_lang}→en: ${event.text}`]);break;
-              case "notice":setNotice(event.message);break;
-              case "error":setNotice(event.message);if(text)setDraft(text);break;
+              case "constraints":setDetected(event.language);break;
+              case "translated":if(event.direction==="in")setTrace(t=>[...t,`Bhashini ${event.source_lang}→en`]);break;
+              case "notice":outcome=event.message;setNotice(outcome);break;
+              case "error":outcome=event.message;setNotice(outcome);if(text)setDraft(text);break;
               case "done":finished=true;break;
             }
           }
@@ -167,6 +172,7 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
         controller.current=null;
         await shop.refresh();
         if(ordered)shop.open("Orders")
+        else requestAnimationFrame(()=>reveal(outcome?feedback.current:lastReply.current));
       }
     })
   }
@@ -179,16 +185,16 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
     if(enabled)send("message",prompt.text);
   },[chat,shop.pendingPrompt,enabled]);
   const expired=review&&(now>=review.expires||cart?.version!==review.cart.version||cart?.total!==review.cart.total||
-    cart?.code!=="OK"||(!!cart?.limits.deadline&&now+cart.eta_min*60>Number(cart.limits.deadline)));
+    (review.kind!=="swap"&&(cart?.code!=="OK"||(!!cart?.limits.deadline&&now+cart.eta_min*60>Number(cart.limits.deadline)))));
   const activeCity=cart?.city||shop.account?.profile.city||"";
-  const activeDiet=String(cart?.limits?.diet||shop.account?.profile.diet||"");
+  const activeDiet=String(cart?.diet||shop.account?.profile.diet||"");
   const profileAllergens=shop.account?.profile.allergens||[];
   const extraAllergens=Array.isArray(cart?.limits?.allergens)?cart.limits.allergens.map(String):[];
-  const activeAllergens=Array.from(new Set([...profileAllergens,...extraAllergens])).sort();
+  const activeAllergens=cart?.allergens??profileAllergens;
   const activeBudget=cart?.budget??shop.account?.profile.budget??500;
   const activeDeadline=cart?.limits?.deadline?Number(cart.limits.deadline):0;
   const activeMaxEta=cart?.limits?.max_eta_min?Number(cart.limits.max_eta_min):0;
-  const activeLangLabel=lang==="auto"?"Auto":translation?.languages?.[lang]||lang;
+  const activeLangLabel=lang==="auto"?(detected?translation?.languages?.[detected]||detected:"Auto"):translation?.languages?.[lang]||lang;
   return <section>
     {chat&&<>
       {cart&&<div className="miniBasket"><button onClick={()=>shop.open("Cart")}>Cart · ₹{cart.total}</button>
@@ -208,7 +214,7 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
           </button>
           <button type="button" className="chipBtn" data-chip="budget" onClick={()=>setEditingConstraints(x=>!x)}>Budget · ₹{activeBudget}</button>
           <button type="button" className="chipBtn" data-chip="deadline" onClick={()=>setEditingConstraints(x=>!x)}>
-            Deadline · {activeDeadline?clock(activeDeadline).slice(0,5)+" IST":activeMaxEta?activeMaxEta+" min":"Any time"}
+            Deadline · {activeDeadline?dateInput(activeDeadline).slice(11,16)+" IST":activeMaxEta?activeMaxEta+" min":"Any time"}
           </button>
           <button type="button" className="chipBtn" data-chip="language" onClick={()=>langSelectRef.current?.focus()}>
             Language · {activeLangLabel}
@@ -218,7 +224,7 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
           e.preventDefault();
           const fd=new FormData(e.currentTarget);
           const cap=fd.get("cap"),eta=fd.get("eta"),dt=fd.get("diet");
-          const pickedAllergens=fd.getAll("extra_allergen").map(String);
+          const pickedAllergens=opts?.allergens.length?fd.getAll("extra_allergen").map(String):extraAllergens;
           shop.edit({action:"limits",limits:{...cart.limits,
             budget:cap?Number(cap):null,
             max_eta_min:eta?Number(eta):null,
@@ -258,9 +264,9 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
           </div>
         </form>}
       </section>}
-      <div aria-live="polite">{messages.map((m,i)=><p key={i}><b>{m.role==="user"?"You":"Genie"} · </b>{m.content}</p>)}</div>
-      {enabled===false&&<p role="status">Genie is offline. You can still draft requests, browse, edit your cart and review an order.</p>}
-      <form onSubmit={e=>{e.preventDefault();if(enabled)send("message")}}>
+      <div className="chatLog" aria-live="polite">{messages.map((m,i)=><p key={i} ref={i===messages.length-1?lastReply:null}><b>{m.role==="user"?"You":"Genie"} · </b>{m.content}</p>)}</div>
+      {enabled===false&&<p role="status">AI is offline. You can still set constraints, remove items and clear the cart.</p>}
+      <form onSubmit={e=>{e.preventDefault();if(enabled!==undefined)send("message")}}>
         <label>Language<select ref={langSelectRef} value={lang} onChange={e=>setLang(e.target.value)}>
           <option value="auto">Auto (English / Hinglish / Indic script)</option>
           {Object.entries(translation?.languages||{en:"English",hi:"हिन्दी (Hindi)"}).map(([code,label])=>
@@ -284,22 +290,23 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
         {voice.voiceNote&&<small role="status">{voice.voiceNote}</small>}
         <small>{translation?.configured?"Bhashini Indic translation active. ":""}Keep addresses and payment details out of chat.</small>
         <div className="pair">
-          <button className="solid" disabled={enabled!==true||shop.busy||!draft.trim()}>Send</button>
+          <button className="solid" disabled={enabled===undefined||shop.busy||!draft.trim()}>Send</button>
           {controller.current&&<button type="button" onClick={()=>controller.current?.abort()}>Stop</button>}
         </div>
       </form>
     </>}
     {!!cart?.lines.length&&<Guardian shop={shop} onAccepted={()=>send("review")}/>}
     {trace.length>0&&<details open><summary>Tool activity</summary>{trace.map((x,i)=><small key={i}>{x}</small>)}</details>}
-    {notice&&<p role="status">{notice}</p>}
+    {notice&&<div ref={feedback} className="genieNotice" role="status">{notice}</div>}
     {review&&!expired?<article>
       <h3>{review.kind==="second"?"Second approval":review.kind==="swap"?"Proposed swap":"Review your order"}</h3>
+      {review.kind==="swap"&&<small>Current basket before the proposed swap</small>}
       <Receipt cart={review.cart}/>
       <small>Expires at {clock(review.expires)} IST · Simulation only · No payment</small>
       {review.cart.total>2000&&<p>Above ₹2,000. Two separate approvals are required.</p>}
       <div className="pair">
         <button className="solid" disabled={shop.busy} onClick={()=>send("approve")}>
-          {review.kind==="second"?"Confirm again":review.kind==="swap"?"Accept swap":"Approve"} · ₹{review.cart.total}</button>
+          {review.kind==="swap"?"Accept swap and review":(review.kind==="second"?"Confirm again":"Approve")+" · ₹"+review.cart.total}</button>
         <button disabled={shop.busy} onClick={()=>send("decline")}>Decline</button>
       </div>
     </article>:<>
@@ -307,6 +314,12 @@ export function Checkout({shop,opts,chat=false}:{shop:Shop,opts?:Options,chat?:b
       {!!cart?.lines.length&&<button className="solid" disabled={shop.busy||cart.code!=="OK"||enabled===undefined}
         onClick={()=>send("review")}>Preview simulated order</button>}
     </>}
+    {chat&&!!cart?.lines.length&&<details className="manageLines">
+      <summary>Manage cart · {cart.lines.length} {cart.lines.length===1?"line":"lines"}</summary>
+      {cart.lines.map(line=><div className="pair" key={line.id}><span>{line.quantity} × {line.name}</span>
+        <button disabled={shop.busy} onClick={()=>shop.edit({action:"remove",dish_id:line.id})}>Remove {line.id}</button></div>)}
+      <button disabled={shop.busy} onClick={()=>shop.edit({action:"clear"})}>Clear cart</button>
+    </details>}
     {chat&&<Live shop={shop}/>}
   </section>
 }

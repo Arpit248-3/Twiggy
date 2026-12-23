@@ -34,7 +34,12 @@
 .shop .timeline ol {padding-left:20px}
 .shop .timeline li {padding:4px 0}
 .shop .timeline li:last-child {font-weight:bold;color:var(--hot,var(--gold))}
-.shop .miniBasket {position:sticky;top:80px;background:var(--panel,#211a27);padding:10px 0}
+.shop .drawer {scroll-padding-block:92px 32px;overflow-x:hidden}
+.shop .drawer :is(p,small,button,summary,.genieNotice) {overflow-wrap:anywhere;white-space:normal;line-height:1.5}
+.shop .drawer .chatLog p,.shop .genieNotice {display:block;white-space:pre-wrap;overflow:visible;height:auto;max-height:none;line-height:1.55;padding:10px 12px;background:var(--quiet,var(--surface));border-radius:12px;margin-block:12px}
+.shop .drawer .chatLog p b {color:var(--hot,var(--gold))}
+.shop .drawer .genieNotice {border-left:3px solid var(--hot,var(--gold))}
+.shop .miniBasket {position:relative;background:var(--panel,#211a27);padding:10px 0}
 .shop summary {cursor:pointer;font-weight:bold}
 .shop .constraintsBar {margin:10px 0 14px;padding:12px;background:var(--quiet,var(--surface));border:1px solid var(--line);border-radius:16px}
 .shop .constraintsHead {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
