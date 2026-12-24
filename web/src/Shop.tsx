@@ -1,3 +1,4 @@
+import {TasteDNA} from "./Decisions";
 import {Checkout,Live,Usual} from "./Checkout";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ShoppingBag, UserRound, X, Lock, Unlock, MapPin, ShieldAlert, ShieldCheck, Leaf, ArrowRightLeft, Users, Trash2, Sparkles, SlidersHorizontal } from "lucide-react";
@@ -9,7 +10,7 @@ import { FoodImage } from "./Kitchen";
 import { MapLocationPicker } from "./MapLocationPicker";
 import "./shop.css";
 
-export type Options = {cities:string[],diets:string[],allergens:string[],city_pins?:Record<string,[number,number]>};
+export type Options = {cuisines?:string[],cities:string[],diets:string[],allergens:string[],city_pins?:Record<string,[number,number]>};
 export type DislikeItem = {term:string,enabled:boolean,paused?:boolean};
 export type Recipient = {
   id?:string,mode?:"self"|"saved"|"one_time",recipient_id?:string|null,
@@ -366,6 +367,7 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
       <button type="button" onClick={()=>shop.open(panel==="Sign in"?"Create account":"Sign in")}>
         {panel==="Sign in"?"Create account":"Sign in"}</button>}</div>
   </form>
+  {p&&<TasteDNA shop={shop}/>}
   {p&&<ProfilePreferencesAndRecipients shop={shop} opts={opts}/>}
   </>
 }

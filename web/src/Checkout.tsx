@@ -1,3 +1,4 @@
+import {MealChoices,Scorecard,SquadFeast,TasteDNA,Tradeoffs,type Meal,type Trace,type Trade} from "./Decisions";
 import {Guardian} from "./Guardian";
 import {useState,useEffect,useRef} from "react";
 import {motion} from "motion/react";
@@ -14,7 +15,7 @@ import {MapLocationPicker} from "./MapLocationPicker";
 type Review={id:string,kind:"second"|"quote"|"swap",expires:number,cart:Cart};
 type Chat={role:string,content:string};
 type TranslationInfo={configured:boolean,provider:string,languages:Record<string,string>};
-type Status={language?:string,configured:boolean,review:Review|null,history:Chat[],translation?:TranslationInfo};
+type Status={glass_box_trace?:Trace,language?:string,configured:boolean,review:Review|null,history:Chat[],translation?:TranslationInfo};
 type Order={order_id:string,status:string,created:number,cart:Cart,can_cancel:boolean,
   recipient_name?:string|null,recipient_label?:string|null,delivery_city?:string|null,delivery_address?:string|null,
   events:{id:number,status:string,at:number}[]};
@@ -135,14 +136,6 @@ export function Usual({shop}:{shop:Shop}){
   </section>
 }
 
-const THEME_STARTERS:Record<Theme,string[]>={
-  ember:["veg spicy meal under 250","show me veg options bina peanut","order biryani or dosa under 300"],
-  candy:["veg desserts in Bengaluru under 300","mild vegetarian meal under 250","no dairy veg lunch under 300"],
-  garden:["healthy jain lunch under 300","no onion veg meal within 30 min","no gluten dinner under 350"],
-  wok:["fast spicy meal within 25 min","quick veg noodles under 250","show me Chinese options in Bengaluru"],
-  dosa:["south indian breakfast under 200","kam teekha idli or dosa under 250","no peanut veg lunch under 300"],
-};
-
 export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:Options,chat?:boolean,theme?:Theme}){
   const [enabled,setEnabled]=useState<boolean>();
   const [translation,setTranslation]=useState<TranslationInfo>();
@@ -152,6 +145,9 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   const lastReply=useRef<HTMLParagraphElement>(null);
   const reveal=(node:HTMLElement|null)=>requestAnimationFrame(()=>node?.scrollIntoView({block:"nearest",behavior:"instant"}));
   const [review,setReview]=useState<Review|null>(null);
+  const [meal,setMeal]=useState<Meal>();
+  const [audit,setAudit]=useState<Trace>();
+  const [cards,setCards]=useState<Trade[]>([]);
   const [trace,setTrace]=useState<string[]>([]);
   const [messages,setMessages]=useState<Chat[]>([]);
   const [draft,setDraft]=useState("");
@@ -189,7 +185,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   useEffect(()=>{
     let live=true;
     api<Status>("genie").then(x=>{
-      if(live){setEnabled(x.configured);setDetected(x.language||"");setMessages(x.history);setReview(x.review);setTranslation(x.translation)}
+      if(live){setAudit(x.glass_box_trace);setEnabled(x.configured);setDetected(x.language||"");setMessages(x.history);setReview(x.review);setTranslation(x.translation)}
     }).catch(()=>setNotice("Review unavailable. Reopen this panel to try again."));
     return ()=>{live=false;controller.current?.abort()}
   },[]);
@@ -203,6 +199,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
     if(voice.listening)voice.stopListening();
     void shop.run(async()=>{
       const abort=new AbortController();controller.current=abort;
+      setMeal(undefined);setAudit(undefined);setCards([]);
       setTrace([]);setNotice("");setReview(null);setIgnoredRaws([]);setPreferencePrompt(null);setRecipientPrompt(null);voice.clearVoiceState();
       if(text){setMessages(m=>[...m,{role:"user",content:text}]);setDraft("")}
       let finished=false,ordered=false,reply="",outcome="";
@@ -219,6 +216,9 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
           for(const line of lines){
             const event=JSON.parse(line);
             switch(event.type){
+              case "meal_clarifier":case "combo_proposals":setMeal(event);break;
+              case "glass_box_trace":setAudit(event);break;
+              case "counterfactual_cards":setCards(event.cards);break;
               case "text":
                 const continuing=!!reply;reply+=event.delta;
                 const content=reply;
@@ -467,14 +467,18 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
         <ChefSteam/>
         <p>Ask naturally in English, Hinglish, or Indian scripts — set budgets, allergies, custom exclusions, or deadlines anytime.</p>
         <div className="starterGrid">
-          {THEME_STARTERS[theme].map(promptText=><button key={promptText} type="button" className="starterBtn"
+          {(opts?.cuisines??[]).slice(0,3).map(cuisine=>"Show me "+cuisine).map(promptText=><button key={promptText} type="button" className="starterBtn"
             onClick={()=>{setDraft(promptText);send("message",promptText)}}>{promptText}</button>)}
         </div>
       </div>}
+      <div className="decisionTools"><SquadFeast shop={shop}/><TasteDNA shop={shop} compact/></div>
       <div className="chatLog" aria-live="polite">{messages.map((m,i)=><motion.p key={i}
         className={m.role==="user"?"chatUser":"chatBot"}
         initial={{opacity:0,y:6}} animate={{opacity:1,y:0}} transition={{duration:0.18}}
         ref={i===messages.length-1?lastReply:null}><b>{m.role==="user"?"You":"Genie"} · </b>{m.content}</motion.p>)}</div>
+      {meal&&<MealChoices key={meal.draft_id} meal={meal} shop={shop}/>}
+      <Tradeoffs cards={cards} shop={shop}/>
+      {!review&&<Scorecard data={audit}/>}
       {enabled===false&&<p role="status">Local filter mode active — Genie updates targets &amp; checks verified catalogue matches; connect a model key for open-ended chat.</p>}
       <form className="chatDock" onSubmit={e=>{e.preventDefault();if(enabled!==undefined)send("message")}}>
         <div ref={langTriggerRef}>
@@ -622,7 +626,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
           <label>Lat<input type="number" step="any" required value={recipLat} onChange={e=>{setRecipLat(e.target.value);setRecipServiceable(true)}}/></label>
           <label>Lng<input type="number" step="any" required value={recipLng} onChange={e=>{setRecipLng(e.target.value);setRecipServiceable(true)}}/></label>
         </div>
-        <label className="checkInline"><input type="checkbox" checked={recipOverridePref} onChange={e=>setRecipOverridePref(e.target.checked)}/> Use recipient’s own diet &amp; allergies</label>
+        <label className="checkInline"><input type="checkbox" checked={recipOverridePref} onChange={e=>setRecipOverridePref(e.target.checked)}/> Use recipient diet and additional allergies</label>
         {recipOverridePref&&<>
           <label>Recipient diet
             <ThemedSelect label="One-time recipient diet" value={recipDiet} onChange={setRecipDiet}
@@ -638,6 +642,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
       </form>}
     </article>}
     {review&&!expired?<article className="reviewCard">
+      <Scorecard data={audit}/>
       <h3>{review.kind==="second"?"Second approval":review.kind==="swap"?"Proposed swap":"Review your order"}</h3>
       <RecipientBanner shop={shop}/>
       {review.kind==="swap"&&<small>Current basket before the proposed swap</small>}

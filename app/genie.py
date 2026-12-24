@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, ml_allergens, ml_location
+from . import auth, ml_allergens, ml_location, critic, planner
 from .intent import analyze_utterance, intent, targets, normalized, command, words
 from .commerce import Limits
 from .data import CANONICAL_ALLERGENS, normalize_custom_term, partition_allergens
@@ -53,6 +53,8 @@ Never interpret consent yourself. Stop after a preview. No real money or deliver
 
 class SemanticConstraints(BaseModel):
     model_config = ConfigDict(extra="ignore")
+    intent_kind: Literal["meal_composition","specific_dish","squad_feast","cart_edit","browse"]|None=None
+    requested_item_count: int|None=Field(None,ge=1,le=4)
     budget: int | None = Field(None, ge=1, le=100000)
     diet: Literal["nonveg", "eggetarian", "veg", "jain"] | None = None
     allergens: list[str] = Field(default_factory=list, max_length=12)
@@ -310,6 +312,12 @@ class Session:
         self.trace=[]
         self.usage=[]
         self.reply=""
+        self.plan=None
+        self.cart={}
+        self.verdict=None
+        self.correction=""
+        self.taste=False
+        self.warnings=[]
         self.provider=_primary_provider()
         self.options={"cities":[],"cuisines":[]}
 
@@ -345,7 +353,25 @@ class Session:
         event={"name":name,"code":self.result.get("code","OK"),"ms":round(1000*(time.monotonic()-start))}
         self.trace.append(event)
         yield frame("finish",**event)
+        if name=="search_restaurants":
+            self.taste=self.interactions>0
+            self.verdict=critic.review_search(self.result,self.cart,self.plan,self.trace,self.taste)
+            if self.verdict["self_corrected"]:
+                self.correction=self.verdict["correction_reason"]
+            if self.result["matches"]<3 or max(d["rating"] for m in self.result["restaurants"] for d in m["dishes"])<4.2:
+                original=self.result
+                async for event in self.invoke("what_if",{"filters":args}):
+                    yield event
+                if self.result["counterfactual_cards"]:
+                    yield frame("counterfactual_cards",cards=self.result["counterfactual_cards"])
+                self.result=original
+        if self.result.get("cart"):
+            self.cart=self.result["cart"]
+        if self.result.get("order"):
+            self.cart=self.result["order"]["cart"]
         if "version" in self.result:
+            self.verdict=None
+            self.cart=self.result
             self.state["cart_version"]=self.result["version"]
             yield frame("cart",cart=self.result)
         if self.result.get("order"):
@@ -364,6 +390,11 @@ class Session:
             yield event
         if self.result.get("confirmation_id"):
             cart=self.result["cart"]
+            self.plan=critic.plan_for("checkout",cart)
+            self.verdict=critic.audit(cart,self.plan,self.trace)
+            if not self.verdict["verified"]:
+                yield self.say("Review blocked. Recheck your limits and arrival time.")
+                return
             items=", ".join(f"{d['quantity']} × {d['name']}" for d in cart["lines"])
             excluded=", ".join(cart["allergens"]) or "none"
             yield self.say(f"{items} · ₹{cart['total']} · about {cart['eta_min']} min. "
@@ -427,7 +458,11 @@ class Session:
         """Bounded Layer 2 semantic extractor on raw user text only (never sees restaurant descriptions)."""
         allergen_csv = ", ".join(sorted(allowed_allergens)) or "soy, peanut, tree_nut, gluten, dairy, egg, shellfish"
         prompt = (
-            "Extract ONLY implicit food ordering constraints from the user message as a single JSON object with keys: "
+            "Extract ONLY implicit food ordering constraints from the user message and classify intent as JSON. "
+            "Set intent_kind to meal_composition for "
+            "a full meal or assortment, otherwise specific_dish, squad_feast, cart_edit or browse. "
+            "Set requested_item_count to 1..4 only if the user explicitly states a number of distinct dishes, "
+            "otherwise null. Include these keys: "
             "budget (integer INR or null; strict under N means N-1, up to/max N means N), "
             "diet (one of 'nonveg','eggetarian','veg','jain', or null), "
             f"allergens (array using only [{allergen_csv}]; lactose intolerance -> ['dairy'], celiac -> ['gluten']), "
@@ -451,6 +486,7 @@ class Session:
                             payload = {"model": model, "messages": msgs, "max_tokens": 160, "temperature": 0}
                             resp = await http.post(base + "/chat/completions", headers=headers, json=payload)
                             resp.raise_for_status()
+                            self.usage.append(tokens(resp.json(),prov))
                             raw = resp.json()["choices"][0]["message"].get("content") or ""
                         else:
                             resp_msgs = [{"role": "developer", "content": prompt}, {"role": "user", "content": text}]
@@ -472,6 +508,7 @@ class Session:
                                                 raw = raw or "".join(p.get("text", "") for p in item.get("content", []) if isinstance(p, dict))
                             else:
                                 body = resp.json()
+                                self.usage.append(tokens(body,prov))
                                 raw = body.get("output_text") or ""
                                 if not raw:
                                     for item in body.get("output", []):
@@ -508,6 +545,7 @@ class Session:
                 return await self._call_provider(http,fallback,messages,tools,defer_text)
 
     async def process(self,turn,user):
+        self.interactions=0
         pending=self.state.pop("pending",None)
         translation_error=None
         effective_text=turn.text
@@ -607,6 +645,55 @@ class Session:
                         unsupported_city_cand=cand
         command_args=command(text,cart)
 
+        self.plan=critic.plan_for("cart_edit" if command_args else "specific_dish" if scoped.order else "browse",cart)
+        from .ml_bandit import Bandit
+        with transaction() as db:
+            self.interactions=Bandit(db,user.id).n
+        previous=self.state.pop("meal_draft",None)
+        compose,count=planner.meal_intent(text,bool(previous))
+        sem=None
+        if configured() and not command_args and not turn.review_id and not unsupported_city_cand and (
+            compose or _needs_semantic_extraction(text,analyzed) or
+            (len(words(text))>=3 and not scoped.browse and not scoped.cuisine and not re.search(r"\b(lock|unlock|swap|remove|clear)\b",text))):
+            sem=await self._extract_constraints_llm(effective_text,self.options["allergens"])
+            if sem and sem.intent_kind=="meal_composition":
+                compose=True
+                count=count or sem.requested_item_count
+        if compose and not (translation_error or ambiguous or unsupported_city_cand or command_args is not None
+                            or scoped.city and scoped.city!=cart["city"]):
+            # A meal draft lives outside the cart. An explicit load applies the stricter limits.
+            amount=re.search(r"(?<![:\d])([1-9]\d{2,4})(?:\s+mein)?[.!? ]*$",text)
+            if "budget" not in changes and amount:
+                changes["budget"]=int(amount[1])
+            if sem:
+                changes=_merge_semantic_constraints(restrict({},changes),changes,sem,user.profile["budget"],
+                                                   set(self.options["allergens"]))
+            self.plan=critic.plan_for("meal_composition",cart,count)
+            args=dict(count=count,limits=changes,cuisine=scoped.cuisine,draft_id=previous if count else None)
+            async for event in self.invoke("meal_options",{"request":args}):
+                yield event
+            data=self.result
+            if data.get("code") in ("STALE","INVALID_LIMITS"):
+                yield self.say(data["message"])
+                return
+            self.plan.soft_constraints.update(data["soft_constraints"])
+            self.plan.hard_constraints.update(data["hard_constraints"])
+            self.taste=True
+            if count:
+                combos=data["proposals"]
+                if combos:
+                    self.verdict=combos[0]["critic_verdict"]
+                yield frame("combo_proposals",**data)
+                yield self.say(f"Found {len(combos)} verified options for {count} item(s) within ₹{data['budget']}."
+                               if combos else data["options"][count-1]["reason_if_infeasible"] or "No verified combination.")
+            else:
+                self.state["meal_draft"]=data["draft_id"]
+                yield frame("meal_clarifier",**data)
+                yield self.say(f"How many different dishes would you like within ₹{data['budget']}?")
+            if data.get("counterfactual_cards"):
+                yield frame("counterfactual_cards",cards=data["counterfactual_cards"])
+            return
+
         old_limits=dict(cart["limits"])
         base_limits=Limits.model_validate(old_limits).model_dump()
         user_profile_budget=int(user.profile["budget"])
@@ -653,7 +740,7 @@ class Session:
         limits=restrict(base_limits,merge_rest)
         if _needs_semantic_extraction(text,analyzed):
             allowed_tags=set(self.options.get("allergens") or [])
-            sem=await self._extract_constraints_llm(effective_text,list(allowed_tags))
+            sem=sem or await self._extract_constraints_llm(effective_text,list(allowed_tags))
             limits=_merge_semantic_constraints(limits,changes,sem,user_profile_budget,allowed_tags)
 
         # Load permanent allergies vs toggleable dislikes from SQL & handle include/4x habit promotion cleanly.
@@ -941,7 +1028,14 @@ class Session:
                         return
                     searches.add(key)
                 if name=="add_to_cart":
-                    if not scoped.order or args.get("dish_id") not in candidates:
+                    qty=args.get("quantity",1)
+                    if type(qty) is not int or not 1<=qty<=99:
+                        raise ValueError("Invalid quantity")
+                    pick=critic.correct_selection([args.get("dish_id")]*qty,candidates,cart["budget"]-cart["total"])
+                    if pick["self_corrected"]:
+                        self.verdict=None
+                        self.correction=pick["correction_reason"]
+                    if not scoped.order or len(pick["ids"])!=qty:
                         yield self.say("No items changed. Please specify which eligible dish you want to add.")
                         return
                 if name=="preview_order":
@@ -1034,13 +1128,17 @@ def install(app,client):
         pending=state.get("pending")
         prefs=normalize_prefs_row(user)
         return {"configured":configured(),"fallback_configured":fallback_configured(),
-                "language":state.get("language"),
+                "language":state.get("language"),"glass_box_trace":state.get("last_audit"),
                 "model":os.getenv("MODEL_NAME") if configured() else None,
                 "prompt_version":PROMPT_VERSION,"history":state.get("history",[]),
                 "dietary_dislikes":prefs["dietary_dislikes"],
                 "active_recipient":prefs["active_recipient"],
                 "translation":{"configured":bhashini_configured(),"provider":"bhashini","languages":LANGUAGES},
                 "review":{k:v for k,v in pending.items() if k!="sealed"} if pending else None}
+
+    @app.post("/api/preview")
+    async def preview_api(request:Request):
+        return await respond(request,Turn(action="review",request_id=uuid.uuid4()))
 
     @app.post("/api/chat")
     async def respond(request:Request,turn:Turn):
@@ -1050,6 +1148,9 @@ def install(app,client):
             if not turn.text.strip():
                 raise HTTPException(422,"Enter a message.")
             auth.rate(request,"chat",60)
+        blocked=turn.action=="message" and planner.hostile_message(turn.text)
+        if blocked:
+            turn=turn.model_copy(update={"text":"","review_id":""})
         state=await run_in_threadpool(reserve,user.id,turn)
         async def stream():
             session=None
@@ -1059,18 +1160,41 @@ def install(app,client):
                     registry={t.name:t for t in (await remote.list_tools()).tools}
                     session=Session(remote,registry,state,credential)
                     session.options=app.state.catalogue_options
-                    async for event in session.process(turn,user):
-                        if await request.is_disconnected():
-                            return
-                        yield event
-                    summary={"trace":session.trace,"usage":session.usage,"reply":session.reply}
-                    if session.reply or (turn.text and session.usage):
+                    replies=[]
+                    if blocked:
+                        session.plan=critic.plan_for("clarify",{})
+                        session.warnings=["Blocked instructions in untrusted text. Review group preferences in Squad Feast."]
+                        replies.append(session.say(session.warnings[0]))
+                    else:
+                        async for event in session.process(turn,user):
+                            if await request.is_disconnected():
+                                return
+                            if json.loads(event)["type"] in ("text","review","combo_proposals","meal_clarifier"):
+                                replies.append(event)
+                            else:
+                                yield event
+                    plan=session.plan or critic.plan_for("checkout",session.cart)
+                    verdict=session.verdict or critic.audit(session.cart,plan,session.trace,
+                        warnings=session.warnings,
+                        taste=session.taste,reason=session.correction,gate=all(t["name"]!="place_order" or
+                        (turn.review_id and t["code"] in ("OK","SECOND_APPROVAL_REQUIRED")) for t in session.trace))
+                    verdict["tool_steps"]=session.trace
+                    state["last_audit"]=verdict
+                    yield frame("glass_box_trace",**verdict)
+                    for reply in replies:
+                        yield reply
+                    summary={"trace":session.trace,"usage":session.usage,"reply":session.reply,"glass_box_trace":verdict}
+                    if not blocked and (session.reply or (turn.text and session.usage)):
                         history=state.get("history",[])+([{"role":"user","content":turn.text}] if turn.text else [])
                         if session.reply:
                             history.append({"role":"assistant","content":session.reply})
                         state["history"]=history[-10:]
             except Exception:
                 state["pending"]=None
+                failed=critic.audit({},critic.plan_for("clarify",{}),session.trace if session else [],gate=False)
+                summary["glass_box_trace"]=failed
+                state["last_audit"]=failed
+                yield frame("glass_box_trace",**failed)
                 yield frame("error",message="Genie could not finish. Check the cart and orders before retrying.")
             finally:
                 persist(user.id,turn,state,summary)

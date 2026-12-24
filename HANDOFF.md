@@ -1,5 +1,18 @@
 # Current checkpoint
 
+## 24 December 2026 · Decision tools and audited checkout
+
+Starting revision `725cfad`. Follow [the engineering contract](docs/TOP1_ENGINEERING_SPEC.md) for the acceptance ledger. The official IDs and original MCP schemas remain in place. Use a disposable SQL database, one Uvicorn worker and the project virtual environment.
+
+1. Offline grouped validation, optional background probe and owner-specific LinUCB are in place. Model reports are snapshots. Production blocking still uses a conservative threshold, not the exploratory threshold used in grouped evaluation. Paid OpenAI and Gemini runs remain pending by owner request.
+2. The three solvers consume filtered SQL menus. Independent enumeration and a catalogue price change exercised optimality and stale-offer rejection. Reproduce with `tests.test_audit.ProductionAudit.test_optimization_against_enumeration` and `test_blocked_group_message_and_budget_floor`.
+3. The SDK exposes owner-scoped resources and prompts. Chat and preview record the audit. Pasted instructions are separated from checkout. A proposal loads only into an empty cart and cannot place an order.
+4. The new drawer controls use all five themes. Early filter input during session initialization and sign-out during MCP discovery exposed two races. The latest build cancels superseded searches and maps revoked sessions to 401.
+5. All 73 tests passed on each database. All 46 browser scenarios, 59 deadline cases and 21 MCP checks passed. Independent checkout and cancellation passed. The largest isolated solver median was 2.862 ms. Under concurrent tests two solvers exceeded 10 ms. One Windows socket reset callback appeared in the final server log.
+6. Verification evidence and outstanding work are recorded in [the E2E report](docs/LIVE_E2E_REPORT.md). Private logs and screenshots stay ignored. The owner's separate playbook PDF is outside the change.
+
+### Earlier checkpoints
+
 ## 23 December 2026 · Zero-Dictionary ML+Geo City Resolver, Leaflet Map Picker & Unseen-Dish ML Generalization
 - **Phase 1 — Zero-Dictionary 4-Signal ML+Geo City Resolver (`app/ml_location.py`, `app/migrations.py`, `app/data.py`, `app/intent.py`, `app/genie.py`, `app/auth.py`, `app/preferences.py`, `app/main.py`)**:
   - Version 8 migration creates `city_resolution_cache(raw_query TEXT PK, canonical_city, relation, confidence, lat, lng, reason, source, updated_at)`.

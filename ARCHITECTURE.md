@@ -36,13 +36,38 @@ All data access and mutations derive identity strictly from server-validated cre
 
 ## Data Model & Migrations
 
-Schema revisions (`1`–`8`) are managed transactionally in [app/migrations.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/migrations.py) using `pg_advisory_xact_lock` on PostgreSQL and `BEGIN IMMEDIATE` on SQLite:
+Schema revisions (`1`–`10`) are managed transactionally in [app/migrations.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/migrations.py) using `pg_advisory_xact_lock` on PostgreSQL and `BEGIN IMMEDIATE` on SQLite:
 
 - **Catalogue (`restaurants`, `dishes`)**: Seeded idempotently from `twiggy_genie_v1.zip` (`120` restaurants `R001`–`R120`, `3,000` dishes `D0001`–`D3000`, `25` per kitchen across `6` cities). Preserves immutable IDs, structured `veg_type`, `jain_friendly`, `spice_level`, `allergens`, `price`, `prep_minutes`, `is_open`, and coordinates.
 - **Identity & Carts (`users`, `sessions`, `carts`, `cart_lines`, `user_preferences`, `saved_recipients`)**: One `carts` row per `users.id` with monotonic `version` and JSON `limits` (`budget`, `diet`, `allergens`, `custom_allergens`, `paused_dislikes`, `max_eta_min`, `spice_min`, `spice_max`, `deadline`). `user_preferences` stores toggleable `dietary_dislikes`, `exclusion_counts` (for 4x habit promotion), and `active_recipient`. `saved_recipients` enforces per-owner recipient address/preference profiles. `cart_lines` enforces `CHECK (quantity BETWEEN 1 AND 99)`.
 - **Zero-Dictionary ML, Culinary & Geo Caches (`culinary_embeddings`, `culinary_inference_cache`, `city_resolution_cache`)**: Caches `gemini-embedding-001` vectors, structured Layer 3 LLM culinary derivation verdicts `(excluded_term, dish_signature, model_name)`, and resolved historical/colloquial/neighborhood city records `(raw_query -> canonical_city, relation, confidence, lat, lng, source)` so repeat Web, Voice, and `/mcp` calls reuse cached verdicts without extra API calls.
 - **Checkout & Lifecycle (`quotes`, `orders`, `order_lines`, `order_events`)**: `quotes` stores SHA-256 token digests, 5-minute `expires`, full snapshot hash, `state` (`OPEN`, `SECOND`, `CONSUMED`, `DECLINED`, `INVALID`), and optional high-value `challenge` digest. `orders` enforces `UNIQUE (quote_id)` for one-order-per-quote idempotency and snapshots `recipient_name`, `recipient_label`, `delivery_city`, and recipient `delivery_address`. `order_events` enforces `UNIQUE (order_id, status)`.
 - **Agent & Memory (`conversations`, `turns`, `memory`)**: Per-owner conversation state, request-id idempotency (`turns` primary key `(user_id, request_id)`), and opt-in meal memory with revocation `cutoff` timestamp.
+
+- **Personal ranker (v9)** stores a 5×5 float32 matrix, five-element reward vector, count and timestamp in `user_bandit_state`. Writers lock the owner before updating. The bandit uses prep time and IST as a meal-time proxy. It reranks filtered search results after the first interaction. The optimizer uses a sigmoid to map the confidence score to a bounded term.
+- **Decision records (v10)** include `ml_model_reports` for per-layer fit metrics and inference snapshots. `decision_proposals` holds a random identifier, owner, version, five-minute expiry and JSON payload. Expired records fail immediately and are pruned on the owner's next save. No raw WhatsApp messages are stored in these records.
+
+## Decision and review flow
+
+```mermaid
+flowchart LR
+  P["Planner · AgentPlan"] --> E["Executor · authenticated MCP"]
+  E --> M["SQL eligibility and ML guards"]
+  M --> R["LinUCB and exact solvers"]
+  R --> C["Critic · six checks"]
+  C -->|reject and filter once| R
+  C -->|verified proposal| U["Human selects basket"]
+  U --> L["Owner lock and fresh calculation"]
+  L --> Q["Preview and separate confirmation"]
+```
+
+`app/planner.py` combines abstract word and character features with optional typed provider output. A missing count produces four feasibility records and an owner-bound draft. Choosing a count starts an exact per-kitchen dynamic program. A budget delta comes from a stored price floor and can only raise the draft within the current session and profile limits. The diversity term rewards tokens rare in that menu. It does not guarantee nutritional balance or specific courses.
+
+`app/solvers.py` scans one soft axis at a time and discards dominated patches. The group solver picks one serving per guest. It prunes only partial sums with a cheaper or equal, equally good or better alternative. A shared dish can serve several people, with a separate share charged for each serving. A conflict returns the best coverage and missed diners. Pasted instructions are filtered before inference. The provider has no tools in the parser and cannot subtract deterministic restrictions. Hosts must review parsed preferences before loading.
+
+`app/critic.py` checks prices, allergy and derivative restrictions, diet and dislikes, arrival slack, the intent boundary and human approval. It removes unsafe recommendations, checks the remainder once and records the reason. A stale or invalid basket fails closed. Loading rechecks the owner, cart version, menu and restrictions under lock. The commerce service independently issues and consumes quotes. A scorecard cannot authorize an order. The last audit is available with conversation history, and the per-turn outcome contains the tool timeline.
+
+`app/mcp_server.py` registers meal_options, what_if, taste_feedback, parse_squad, squad_options and load_proposal. Signed-in clients can discover `twiggy://session/constraints`, `twiggy://ml/metrics`, `twiggy://ml/taste-dna`, `plan_meal_combo` and `solve_squad_feast`. All reuse the original Streamable HTTP transport. The UI continues to send same-origin requests. No browser code computes eligibility, rewards or prices.
 
 ## Commerce Calculations & Guardrails
 
@@ -53,7 +78,7 @@ Single calculation authority in [app/catalogue.py](file:///c:/Users/arpit/Downlo
   - `jain`: `veg` with `jain_friendly == True`
   - `eggetarian`: `veg` or `egg`
   - `nonveg`: `veg`, `egg`, or `nonveg`
-  - **Allergens, Zero-Dictionary ML Guard & Dislikes ([app/ml_allergens.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/ml_allergens.py), [app/preferences.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/preferences.py))**: Authoritative dataset labels always run first (`UNKNOWN_ALLERGENS`, `ALLERGEN_CONFLICT`). On untagged or custom terms, Layer 1 (`scikit-learn` `FeatureUnion` + `TruncatedSVD(32)` + weighted `LogisticRegression`, fitted in ~1.3s with both `row_macro_f1=1.0` and `GroupKFold(2)` `unseen_dish_macro_f1=0.364`), Layer 2 (`gemini-embedding-001` or offline TF-IDF cosine + word-boundary anti-substring guard), Layer 3 (`culinary_inference_cache` zero-shot LLM verdicts), and `clarify_out_of_catalogue_query()` enforce permanent allergies (`ml_classifier`, `semantic_culinary_cache`) and active toggleable dislikes across both Web and `/mcp` while emitting `preference_prompt` on 4x repeats.
+  - **Allergens, Zero-Dictionary ML Guard & Dislikes ([app/ml_allergens.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/ml_allergens.py), [app/preferences.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/preferences.py))**: Authoritative dataset labels always run first (`UNKNOWN_ALLERGENS`, `ALLERGEN_CONFLICT`). On untagged or custom terms, Layer 1 (`scikit-learn` `FeatureUnion` + `TruncatedSVD(16)` + weighted `LogisticRegression`, nested grouped selection, optional balanced embedding probe and [measured validation](docs/TOP1_ENGINEERING_SPEC.md)), Layer 2 (`gemini-embedding-001` or offline TF-IDF cosine + word-boundary anti-substring guard), Layer 3 (`culinary_inference_cache` zero-shot LLM verdicts), and `clarify_out_of_catalogue_query()` enforce permanent allergies (`ml_classifier`, `semantic_culinary_cache`) and active toggleable dislikes across both Web and `/mcp` while emitting `preference_prompt` on 4x repeats.
   - **Zero-Dictionary 4-Signal ML+Geo City Resolver & Interactive Map ([app/ml_location.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/ml_location.py), [web/src/MapLocationPicker.tsx](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/web/src/MapLocationPicker.tsx))**: Derives all 6 canonical city centroids and metro serviceability boundaries dynamically from `restaurants`; resolves historical, colloquial, and neighborhood tokens via `city_resolution_cache`, offline `char_wb` TF-IDF + consonant-skeleton matching, Photon/Nominatim geocoding + Haversine centroid distance (`<= 45 km`), and optional `gemini-embedding-001` + LLM geographic reasoning; exposes rate-limited location search/reverse/parse-link endpoints (`422` SSRF allowlist on pasted map URLs) powering the Leaflet + OpenStreetMap picker across Profile and Recipient Mode (with optional `VITE_GOOGLE_MAPS_API_KEY` awareness).
   - **Playbook-Safe Recipient Mode**: `resolve_effective_context()` in [app/preferences.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/preferences.py) swaps delivery city/address/coordinates and optional recipient diet/allergies across Web + `/mcp` via explicit `POST /api/session/recipient` while keeping the saved Home `users.profile` intact.
   - **Kitchen & City**: Closed kitchens (`CLOSED`), out-of-city dishes (`OUTSIDE_CITY`), and multi-kitchen carts (`MIXED_KITCHENS`) are rejected before persistence.
@@ -100,7 +125,7 @@ Implemented in [app/translate.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-
 
 - **Deadline Guardian ([app/guardian.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/guardian.py))**: Evaluates `arrival = now + eta_min * 60` and `latest_checkout = deadline - eta_min * 60` (inclusive). When `DEADLINE_MISSED`, `ETA_EXCEEDED`, or `BUDGET_EXCEEDED`, it searches unlocked lines in the same kitchen for same-base-family (`name.partition("(")[0]`), same-diet, same-Jain, same-spice, exact-allergen-set, non-higher-price replacements that satisfy the full recalculated basket (`candidate.code == "OK"`). Proposals are sorted deterministically by `(total, eta_min, -replacement.rating, replacement.id, replace_id)` and bound to a basket/candidate `fingerprint` revalidated on `accept_swap`.
 - **Clock Separation**: `orders.delivery_time` supports test injection and `scripts/simulate.py` runs an isolated read-only test clock (`SIMULATION ONLY`), completely separate from `time.time()` used for security token and quote expiry.
-- **Time-of-Day Ranking ([app/catalogue.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/catalogue.py))**: `recommend()` ranks already-eligible filtered dishes using `Asia/Kolkata` breakfast/lunch/snack/dinner dish families without ever relaxing hard constraints.
+- **Time-of-Day Ranking ([app/catalogue.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/catalogue.py))**: `recommend()` ranks already-eligible filtered dishes using `Asia/Kolkata` prep-time fit and learned scores without ever relaxing hard constraints.
 
 ## Key Trade-Offs
 

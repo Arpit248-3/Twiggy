@@ -1,4 +1,5 @@
-import { Add, ShopBar, useShop } from "./Shop";
+import {Tradeoffs,type Trade} from "./Decisions";
+import { api, Add, ShopBar, useShop } from "./Shop";
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { MotionConfig, motion } from "motion/react";
@@ -53,6 +54,7 @@ export type Menu = {
   rating: number;
 };
 type Results = {
+  counterfactual_cards?: Trade[];
   suggestion?: Dish;
   reason?:string;
   matches: number;
@@ -66,8 +68,10 @@ async function request<T>(
   path: string,
   body?: unknown,
   token?: string,
+  signal?: AbortSignal,
 ): Promise<T> {
   const r = await fetch(path, {
+    signal,
     method: body ? "POST" : "GET",
     headers: {
       "Content-Type": "application/json",
@@ -389,8 +393,10 @@ function App() {
   const [diet, setDiet] = useState("veg");
   const [avoid, setAvoid] = useState("");
   const [budget, setBudget] = useState("500");
+  const budgetEdited=useRef(false);
   const [minutes, setMinutes] = useState("");
-  const [spicy, setSpicy] = useState(false);
+  const [spiceFloor,setSpiceFloor]=useState(0);
+  const spicy=spiceFloor>0;
   const [query, setQuery] = useState("");
   const [session, setSession] = useState({ key: "", token: "" });
   const [response, setResponse] = useState<{
@@ -424,7 +430,7 @@ function App() {
     query: query.trim(),
     max_price: budget ? Number(budget) : null,
     max_eta_min: minutes ? Number(minutes) : null,
-    spice_min: spicy ? 4 : 0,
+    spice_min: spiceFloor,
   });
   const key = profile + filters + (shop.cart?.version??"");
   const data = response?.key === key ? response.data : null;
@@ -438,7 +444,8 @@ function App() {
   }, []);
   useEffect(() => {
     if (!saved) return;
-    setCity(effectiveSavedCity || saved.city); setDiet(shop.cart?.diet ?? saved.diet); setAvoid(""); setBudget(String(saved.budget));
+    setCity(effectiveSavedCity || saved.city); setDiet(shop.cart?.diet ?? saved.diet); setAvoid("");
+    if(!budgetEdited.current)setBudget(String(saved.budget));
   }, [JSON.stringify(saved), effectiveSavedCity, shop.cart?.diet]);
   useEffect(()=>{
     if (!city || shop.account===undefined) return;
@@ -458,13 +465,14 @@ function App() {
       live = false;
       clearTimeout(timer);
     };
-  }, [profile,shop.account===undefined]);
+  }, [profile,city,shop.account===undefined]);
   useEffect(() => {
-    if (session.key !== profile || !city) return;
+    if (session.key !== profile || !city || (saved&&!shop.cart)) return;
+    const pending=new AbortController();
     let live = true;
     setError("");
     const timer = setTimeout(() => {
-      request<Results>("/api/browse", JSON.parse(filters), session.token)
+      request<Results>("/api/browse", JSON.parse(filters), session.token,pending.signal)
         .then((data) => {
           if (live) setResponse({ key, data });
         })
@@ -476,10 +484,11 @@ function App() {
         });
     }, 180);
     return () => {
+      pending.abort();
       live = false;
       clearTimeout(timer);
     };
-  }, [session, key]);
+  }, [session, key, city]);
 
   const [mode, setMode] = useState(0);
   const [selected, setSelected] = useState("");
@@ -520,10 +529,11 @@ function App() {
   function clearSearch() {
     setQuery("");
     setMinutes("");
-    setSpicy(false);
+    setSpiceFloor(0);
   }
   async function openMenu(m?: Menu, dishId = "") {
     setSelected(dishId);
+    if(saved&&dishId)void api("ml/feedback",{dish_id:dishId,event:"view"}).catch(()=>setMessage("Could not save your taste feedback."));
     if (dialog.current) dialog.current.scrollTop = 0;
     const id = ++seq.current;
     setDetail(null);
@@ -643,7 +653,7 @@ function App() {
                 value={budget}
                 onChange={(e) => {
                   const x = e.target.value;
-                  if (/^\d{0,5}$/.test(x)) setBudget(x);
+                  if (/^\d{0,5}$/.test(x)){budgetEdited.current=true;setBudget(x)}
                 }}
               />
             </label>
@@ -654,7 +664,7 @@ function App() {
                 onChange={setMinutes}
                 options={[
                   { value: "", label: "Any ETA" },
-                  ...[15, 20, 25, 30, 40, 45, 60].map((t) => ({
+                  ...Array.from(new Set([15, 20, 25, 30, 40, 45, 60,...(minutes?[Number(minutes)]:[])])).map((t) => ({
                     value: String(t),
                     label: `≤ ${t} min`,
                     icon: <Clock3 size={14} />,
@@ -666,12 +676,19 @@ function App() {
               type="button"
               className="heat"
               aria-pressed={spicy}
-              onClick={() => setSpicy(!spicy)}
+              onClick={() => setSpiceFloor(spicy?0:4)}
             >
               <Flame size={17} />
-              Spicy 4+
+              Spicy {spiceFloor||4}+
             </button>
           </div>
+          {saved&&!!data?.counterfactual_cards?.length&&<div className="shop">
+            <Tradeoffs cards={data.counterfactual_cards} shop={shop} onApply={p=>{
+              if(p.budget!=null)setBudget(String(p.budget));
+              if(p.minutes!=null)setMinutes(String(p.minutes));
+              if(p.spice_min!=null)setSpiceFloor(p.spice_min)
+            }}/>
+          </div>}
           {error ? (
             <div className="notice" role="alert">
               {error} <button onClick={() => location.reload()}>Reload</button>

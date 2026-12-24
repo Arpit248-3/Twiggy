@@ -128,6 +128,23 @@ def transaction():
         yield conn
 
 
+user_bandit_state=Table("user_bandit_state",schema,
+    Column("user_id",ForeignKey("users.id"),primary_key=True),
+    Column("a_matrix_json",String,nullable=False),Column("b_vector_json",String,nullable=False),
+    Column("interactions_count",Integer,nullable=False),Column("updated_at",String,nullable=False))
+
+
+ml_reports=Table("ml_model_reports",schema,Column("layer",String,primary_key=True),
+    Column("metrics",JSON,nullable=False),Column("predictions",JSON,nullable=False),
+    Column("trained_at",Integer,nullable=False))
+
+
+proposals=Table("decision_proposals",schema,
+    Column("id",String,primary_key=True),Column("user_id",ForeignKey("users.id"),index=True,nullable=False),
+    Column("kind",String,nullable=False),Column("version",Integer,nullable=False),
+    Column("expires",Integer,index=True,nullable=False),Column("payload",JSON,nullable=False))
+
+
 def invalidate_reviews(conn, uid):
     conn.execute(quotes.update().where(quotes.c.user_id==uid,
         quotes.c.state.in_(["OPEN","SECOND"])).values(state="STALE",challenge=None))
@@ -185,3 +202,12 @@ def migrate(conn):
     if 8 not in done:
         city_resolution_cache.create(conn, checkfirst=True)
         conn.execute(revisions.insert().values(version=8))
+
+    if 9 not in done:
+        user_bandit_state.create(conn,checkfirst=True)
+        conn.execute(revisions.insert().values(version=9))
+
+    if 10 not in done:
+        proposals.create(conn,checkfirst=True)
+        ml_reports.create(conn,checkfirst=True)
+        conn.execute(revisions.insert().values(version=10))

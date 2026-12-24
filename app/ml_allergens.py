@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 import gc
 import json
+import math
 import os
 import re
 import sys
@@ -26,7 +27,7 @@ from sklearn.preprocessing import Normalizer
 from sqlalchemy import select
 
 from .data import CANONICAL_ALLERGENS, dishes, engine, normalize_custom_term, restaurants
-from .migrations import culinary_embeddings, culinary_inference_cache, transaction
+from .migrations import culinary_embeddings, culinary_inference_cache, ml_reports, transaction
 
 ADVISORY_FLOOR = 0.55
 LLM_CONFIDENCE_MIN = 0.70
@@ -63,6 +64,8 @@ class _MLBundle:
     dish_texts: list[str]
     dish_signatures: list[str]
     dish_matrix: Any
+    probe: dict | None = None
+    offline_predictions: list | None = None
 
 
 def dish_text(name: str, cuisine: str, veg_type: str, jain_friendly: bool) -> str:
@@ -91,12 +94,39 @@ def _embedding_endpoint() -> tuple[str, str]:
     return f"{base}/embeddings", key
 
 
+class _Constant:
+    """Single-class training folds have no logistic decision boundary."""
+    def __init__(self,value,size):
+        self.value=value
+        self.coef_=np.zeros((1,size))
+
+    def predict_proba(self,x):
+        return np.tile([1-self.value,self.value],(x.shape[0],1))
+
+
+def label_metrics(labels,y,pred):
+    p,r,f,s=precision_recall_fscore_support(y,pred,average=None,zero_division=0)
+    return {name:dict(precision=round(float(p[j]),4),recall=round(float(r[j]),4),
+                     f1=round(float(f[j]),4),support=int(s[j]),threshold=.85)
+            for j,name in enumerate(labels)}
+
+
 class _FastOVR:
     def __init__(self, estimators: list[LogisticRegression]) -> None:
         self.estimators_ = estimators
 
     def predict_proba(self, X: Any) -> np.ndarray:
         return np.column_stack([est.predict_proba(X)[:, 1] for est in self.estimators_])
+
+
+def store_report(layer,metrics,rows):
+    # Bounded SQL snapshot, overwritten on refit. No user data or raw vectors.
+    with transaction() as db:
+        data=dict(metrics=metrics,predictions=rows,trained_at=int(time.time()))
+        if db.scalar(select(ml_reports.c.layer).where(ml_reports.c.layer==layer)):
+            db.execute(ml_reports.update().where(ml_reports.c.layer==layer).values(**data))
+        else:
+            db.execute(ml_reports.insert().values(layer=layer,**data))
 
 
 def _train_sync() -> _MLBundle | None:
@@ -133,82 +163,75 @@ def _train_sync() -> _MLBundle | None:
     def make_featurizers():
         tf = FeatureUnion([
             ("word", TfidfVectorizer(ngram_range=(1, 2), max_features=1600, dtype=np.float32, sublinear_tf=True)),
-            ("char", TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), max_features=1400, dtype=np.float32, sublinear_tf=True)),
+            ("char", TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 5), max_features=1800, dtype=np.float32, sublinear_tf=True)),
         ])
         feat = FeatureUnion([
             ("raw", "passthrough"),
-            ("svd", Pipeline([("r", TruncatedSVD(n_components=32, n_iter=2, random_state=42)), ("n", Normalizer())])),
+            ("svd", Pipeline([("r", TruncatedSVD(n_components=16, n_iter=2, random_state=42)), ("n", Normalizer())])),
         ])
+        feat.set_params(transformer_weights={"raw":1.0,"svd":0.5})
         return tf, feat
 
-    def fit_subset(tr_idx: Any, y_tr: np.ndarray) -> tuple[FeatureUnion, FeatureUnion, _FastOVR]:
+    # Index equal rows once. Each vectorizer and decomposition sees its training split only.
+    uniques = list(dict.fromkeys(texts))
+    lookup = {t:i for i,t in enumerate(uniques)}
+    ids = np.asarray([lookup[t] for t in texts])
+
+    def design(train, test):
+        unique = np.unique(ids[train])
+        val, inv = np.unique(ids[test], return_inverse=True)
         tf, feat = make_featurizers()
-        M_raw_sub = tf.fit_transform([texts[int(i)] for i in tr_idx])
-        uniq: dict[tuple[str, bytes], list[int]] = {}
-        for k, idx_row in enumerate(tr_idx):
-            uniq.setdefault((texts[int(idx_row)], y_tr[k].tobytes()), []).append(k)
-        rep = [v[0] for v in uniq.values()]
-        weights = np.array([len(v) for v in uniq.values()], dtype=np.float32)
-        M_u = feat.fit_transform(M_raw_sub[rep])
-        Y_u = y_tr[rep]
-        ests = [
-            LogisticRegression(class_weight="balanced", max_iter=250, tol=1e-3, C=1.5, solver="liblinear").fit(
-                M_u, Y_u[:, j], sample_weight=weights
-            )
-            for j in range(len(labels))
-        ]
-        del M_raw_sub, M_u
-        return tf, feat, _FastOVR(ests)
+        x = feat.fit_transform(tf.fit_transform([uniques[i] for i in unique]))
+        v = feat.transform(tf.transform([uniques[i] for i in val])) if len(val) else None
+        # Keep distinct label sets separate even for identical text.
+        keys, rep, weights = np.unique(np.column_stack((ids[train],Y[train])),axis=0,
+                                       return_index=True,return_counts=True)
+        return tf, feat, x[np.searchsorted(unique,keys[:,0])], Y[train[rep]], weights, v, inv
 
-    idx_all = np.arange(len(texts))
-    _, _, Y_tr, Y_te, i_tr, i_te = train_test_split(texts, Y, idx_all, test_size=0.2, random_state=42)
-    val_tf, val_feat, val_clf = fit_subset(i_tr, Y_tr)
-    P_te = val_clf.predict_proba(val_feat.transform(val_tf.transform([texts[int(i)] for i in i_te])))
+    def fit(data, c):
+        _, _, x, labels_y, weights, _, _ = data
+        models = []
+        for j in range(Y.shape[1]):
+            y=labels_y[:,j]
+            if y.min()==y.max():
+                models.append(_Constant(y[0],x.shape[1]))
+                continue
+            models.append(LogisticRegression(class_weight="balanced",max_iter=250,tol=1e-3,
+                          C=c,solver="liblinear",random_state=42).fit(x,y,sample_weight=weights))
+        return _FastOVR(models)
 
-    thresholds: dict[str, float] = {}
-    per_allergen: dict[str, dict[str, Any]] = {}
-    candidates = [0.85, 0.82, 0.80, 0.88, 0.90, 0.92, 0.95, 0.75, 0.70, 0.65, 0.60, 0.55]
-    for j, lbl in enumerate(labels):
-        support = int(Y_te[:, j].sum())
-        p5, r5, f5, _ = precision_recall_fscore_support(
-            Y_te[:, j], (P_te[:, j] >= 0.5).astype(int), average="binary", zero_division=0
-        )
-        best_th, best_p, best_r, best_f1 = 0.85, float(p5), float(r5), float(f5)
-        found = False
-        for floor_prec in (0.95, 0.85):
-            best_score = -1.0
-            for th in candidates:
-                pred = (P_te[:, j] >= th).astype(int)
-                if not pred.any():
-                    continue
-                p, r, f1, _ = precision_recall_fscore_support(Y_te[:, j], pred, average="binary", zero_division=0)
-                if p >= floor_prec:
-                    pref_bonus = 0.0002 if abs(th - 0.85) < 0.01 else (0.0001 if 0.80 <= th <= 0.88 else 0.0)
-                    score = float(f1) + pref_bonus
-                    if score > best_score:
-                        best_score = score
-                        best_th, best_p, best_r, best_f1 = th, float(p), float(r), float(f1)
-                        found = True
-            if found:
-                break
-        thresholds[lbl] = best_th
-        per_allergen[lbl] = {
-            "precision": round(best_p, 4),
-            "recall": round(best_r, 4),
-            "f1": round(best_f1, 4),
-            "support": support,
-            "threshold": best_th,
-        }
+    def predict(data, c):
+        return fit(data,c).predict_proba(data[-2])[data[-1]]
 
-    del val_tf, val_feat, val_clf, P_te, Y_tr, Y_te, i_tr, i_te
+    def tune(indices):
+        inner=GroupKFold(2)
+        settings=(0.35,1.5)
+        probs=np.zeros((len(settings),len(indices),len(labels)),dtype=np.float32)
+        for tr,te in inner.split(indices,groups=np.asarray(groups)[indices]):
+            split=design(indices[tr],indices[te])
+            for k,c in enumerate(settings):
+                probs[k,te]=predict(split,c)
+        y=Y[indices].astype(bool)
+        candidates=[]
+        for k,c in enumerate(settings):
+            for th in (.3,.4,.5,.6):
+                mask=probs[k]>=th
+                f1=(2*(mask & y).sum(0)/np.maximum(1,mask.sum(0)+y.sum(0))).mean()
+                candidates.append((f1,c,th))
+        return max(candidates)[1:]
 
-    # True unseen-dish out-of-fold validation grouped strictly by normalized base dish family.
-    gkf = GroupKFold(n_splits=2)
-    oof_probs = np.zeros_like(Y, dtype=np.float32)
-    for g_tr, g_te in gkf.split(texts, Y, groups):
-        g_tf, g_feat, g_clf = fit_subset(g_tr, Y[g_tr])
-        oof_probs[g_te] = g_clf.predict_proba(g_feat.transform(g_tf.transform([texts[int(i)] for i in g_te])))
-        del g_tf, g_feat, g_clf
+    idx_all=np.arange(len(rows))
+    i_tr,i_te=train_test_split(idx_all,test_size=.2,random_state=42)
+    P_te=predict(design(i_tr,i_te),1.5)
+    Y_te=Y[i_te]
+    thresholds={lbl:.85 for lbl in labels}
+    per_allergen=label_metrics(labels,Y_te,P_te>=.85)
+    oof_probs=np.zeros_like(Y,dtype=np.float32)
+    selections=[]
+    for tr,te in GroupKFold(2).split(idx_all,groups=groups):
+        c,th=tune(tr)
+        selections.append(dict(C=c,threshold=th))
+        oof_probs[te]=predict(design(tr,te),c)>=th
 
     unseen_p, unseen_r, unseen_f1, unseen_sup = precision_recall_fscore_support(
         Y, (oof_probs >= 0.5).astype(int), average=None, zero_division=0
@@ -226,9 +249,15 @@ def _train_sync() -> _MLBundle | None:
     del oof_probs
 
     # Fit final production classifier on full 3,000-row dataset and discard raw sparse matrix.
-    prod_tf, prod_feat, prod_clf = fit_subset(idx_all, Y)
-    del Y, idx_all
-
+    # Use the modal inner-fold regularization. Outer scores never select parameters.
+    selected_c=max(sorted({s["C"] for s in selections}),key=lambda c:sum(s["C"]==c for s in selections))
+    full=design(idx_all,idx_all[:0])
+    prod_tf,prod_feat=full[:2]
+    prod_clf=fit(full,selected_c)
+    fitted=prod_clf.predict_proba(full[2])
+    keys=np.unique(np.column_stack((ids,Y)),axis=0)
+    predictions=[(uniques[row[0]],prob.tolist()) for row,prob in zip(keys,fitted)]
+    del full
     # Fit lightweight offline Layer 2 semantic vector index over distinct dish signatures (~230 rows).
     unique_map: dict[str, str] = {}
     for r in rows:
@@ -247,6 +276,11 @@ def _train_sync() -> _MLBundle | None:
     row_macro_f1 = round(sum(v["f1"] for v in per_allergen.values()) / max(1, len(per_allergen)), 4)
     metrics = {
         "train_seconds": train_seconds,
+        "inner_selection": selections,
+        "production_C": selected_c,
+        "embedding_probe_unseen_macro_f1": None,
+        "embedding_probe_status": "offline_fallback",
+        "active_layer_stack": ["catalogue","tfidf_svd","semantic_similarity","cached_verdicts"],
         "dataset_rows": len(rows),
         "holdout_rows": max(1, int(round(len(rows) * 0.2))),
         "unique_dish_signatures": len(dish_signatures),
@@ -273,6 +307,7 @@ def _train_sync() -> _MLBundle | None:
         dish_signatures=dish_signatures,
         dish_matrix=dish_matrix,
     )
+    bundle.offline_predictions=predictions
     gc.collect()
     return bundle
 
@@ -312,6 +347,10 @@ def _predict_cached(
     X_raw = bundle.tfidf_vec.transform([dish_text(name, cuisine, veg_type, jain_friendly)])
     X_full = bundle.classifier_vec.transform(X_raw)
     probs_row = bundle.classifier.predict_proba(X_full)[0]
+    if bundle.probe:
+        extra=bundle.probe.get((dish_signature(name),veg_type,jain_friendly,cuisine))
+        if extra is not None:
+            probs_row=np.maximum(probs_row,extra)
     probs_items = tuple((lbl, float(probs_row[j])) for j, lbl in enumerate(bundle.labels))
     attr_items: list[tuple[str, tuple[str, ...]]] = []
     nz_indices = X_raw.nonzero()[1]
@@ -650,11 +689,16 @@ async def _fetch_gemini_embeddings(http: httpx.AsyncClient, texts: list[str], mo
         body = resp.json()
         vectors = []
         if isinstance(body.get("data"), list):
-            vectors = [item.get("embedding") for item in body["data"]]
+            indexed=sorted(body["data"],key=lambda r:r.get("index",0))
+            if any("index" in row and row["index"]!=i for i,row in enumerate(indexed)):
+                return {}
+            vectors = [item.get("embedding") for item in indexed]
         elif isinstance(body.get("embeddings"), list):
             vectors = [item.get("values") for item in body["embeddings"]]
+        if len(vectors)!=len(texts):
+            return {}
         for txt, vec in zip(texts, vectors):
-            if isinstance(vec, list) and vec and all(isinstance(v, (int, float)) for v in vec):
+            if isinstance(vec, list) and vec and all(isinstance(v, (int, float)) and math.isfinite(v) for v in vec):
                 out[txt] = [float(v) for v in vec]
     except Exception:
         return {}
@@ -843,9 +887,7 @@ async def warm_term_intelligence(terms: list[str]) -> None:
 
             if verdicts_out and verdicts_out.items:
                 now = int(time.time())
-                evaluated_bases = {dish_signature(n) for n in batch_names}
                 with transaction() as db:
-                    seen_sigs: set[str] = set()
                     for item in verdicts_out.items:
                         sig = dish_signature(item.dish_name)
                         base_k = dish_signature(item.dish_name.partition("(")[0].strip())
@@ -854,7 +896,6 @@ async def warm_term_intelligence(terms: list[str]) -> None:
                             target_sigs.add(sig)
                         if not target_sigs:
                             continue
-                        seen_sigs.update(target_sigs)
                         vals = dict(
                             is_derived=item.is_derived,
                             confidence=float(item.confidence),
@@ -887,32 +928,7 @@ async def warm_term_intelligence(terms: list[str]) -> None:
                                             excluded_term=term, dish_signature=ts, model_name=m_name, **vals
                                         )
                                     )
-                    # Record negative cache for evaluated bases omitted from positive JSON items if partial list returned.
-                    for b_sig in evaluated_bases:
-                        for ts in sigs_by_base.get(b_sig, []):
-                            if ts in seen_sigs:
-                                continue
-                            for m_name in ({primary_model, used_model} - {""}):
-                                exists = db.execute(
-                                    select(culinary_inference_cache).where(
-                                        culinary_inference_cache.c.excluded_term == term,
-                                        culinary_inference_cache.c.dish_signature == ts,
-                                        culinary_inference_cache.c.model_name == m_name,
-                                    )
-                                ).first()
-                                if not exists:
-                                    db.execute(
-                                        culinary_inference_cache.insert().values(
-                                            excluded_term=term,
-                                            dish_signature=ts,
-                                            model_name=m_name,
-                                            is_derived=False,
-                                            confidence=0.80,
-                                            reason="Not derived in evaluated batch",
-                                            verified_by="llm_reasoner",
-                                            updated_at=now,
-                                        )
-                                    )
+                    # Missing outputs are unknown. Never infer a negative from omission.
 
 
 async def clarify_out_of_catalogue_query(
@@ -1033,3 +1049,87 @@ def measure_rss_mb() -> float:
         return round(pages * os.sysconf("SC_PAGE_SIZE") / (1024 * 1024), 2)
     except Exception:
         return 0.0
+
+def fit_probe(vectors,meta,y,groups):
+    """Cross-fit on distinct signatures. Never fit metadata vocabularies on test families."""
+    from sklearn.preprocessing import OneHotEncoder,normalize
+    from sklearn.multiclass import OneVsRestClassifier
+    dense=normalize(np.asarray(vectors,dtype=np.float32))
+    meta=np.asarray(meta)
+    predictions=np.zeros_like(y)
+    def run(tr,te):
+        enc=OneHotEncoder(handle_unknown="ignore",sparse_output=False,dtype=np.float32)
+        enc.fit(meta[tr])
+        def features(idx):
+            return np.column_stack([dense[idx],enc.transform(meta[idx])])
+        clf=OneVsRestClassifier(LogisticRegression(class_weight="balanced",C=1.5,max_iter=500))
+        return clf.fit(features(tr),y[tr]).predict_proba(features(te))
+    for train,test in GroupKFold(2).split(dense,groups=groups):
+        if set(groups[train]) & set(groups[test]):
+            raise ValueError("Family overlap")
+        predictions[test]=run(train,test)>=.5
+    score=precision_recall_fscore_support(y,predictions,average="macro",zero_division=0)[2]
+    indices=np.arange(len(y))
+    return float(score),run(indices,indices)
+
+
+def refresh_probe(bundle):
+    model=embedding_model_name()
+    with engine.connect() as db:
+        q=select(culinary_embeddings.c.text_key,culinary_embeddings.c.vector_json).where(
+            culinary_embeddings.c.model_name==model,culinary_embeddings.c.text_key.like("dish:%"))
+        cache={k[5:]:np.asarray(v,np.float32) for k,v in db.execute(q)}
+        if not set(bundle.dish_signatures)<=cache.keys():
+            return False
+        rows=db.execute(select(dishes.c.name,dishes.c.veg_type,dishes.c.jain_friendly,
+            restaurants.c.cuisine,dishes.c.allergens).join(restaurants)).all()
+    distinct=list(dict.fromkeys((dish_signature(r.name),r.veg_type,r.jain_friendly,r.cuisine,
+                                tuple(sorted(r.allergens))) for r in rows if r.allergens is not None))
+    vecs=[cache.get(r[0]) for r in distinct]
+    if any(v is None or v.ndim!=1 or len(v)!=len(vecs[0]) or not np.isfinite(v).all()
+           or not np.linalg.norm(v) for v in vecs):
+        return False
+    meta=[r[1:4] for r in distinct]
+    groups=np.array([r[0].partition("(")[0].strip() for r in distinct])
+    y=np.array([[t in r[4] for t in bundle.labels] for r in distinct],dtype=np.int8)
+    started=time.monotonic()
+    score,prob=fit_probe(vecs,meta,y,groups)
+    bundle.probe={r[:4]:p for r,p in zip(distinct,prob)}
+    bundle.metrics.update(embedding_probe_status="cached",embedding_probe_unseen_macro_f1=round(score,4),
+        embedding_probe_train_seconds=round(time.monotonic()-started,3),
+        active_layer_stack=[*bundle.metrics["active_layer_stack"],"embedding_probe"])
+    store_report(model,bundle.metrics,[(list(k),p.tolist()) for k,p in bundle.probe.items()])
+    _predict_cached.cache_clear()
+    gc.collect()
+    return True
+
+
+async def warm_embeddings():
+    import asyncio
+    bundle=await asyncio.to_thread(ensure_trained)
+    if not bundle or bundle.probe:
+        return bool(bundle)
+    await asyncio.to_thread(store_report,"offline",bundle.metrics,bundle.offline_predictions)
+    model=embedding_model_name()
+    with engine.connect() as db:
+        existing=set(db.scalars(select(culinary_embeddings.c.text_key).where(
+            culinary_embeddings.c.model_name==model)))
+    missing=[s for s in bundle.dish_signatures if "dish:"+s not in existing]
+    if missing and not _embedding_endpoint()[1]:
+        return False
+    async with httpx.AsyncClient(timeout=8,trust_env=False) as http:
+        for i in range(0,len(missing),32):
+            batch=missing[i:i+32]
+            vectors=await _fetch_gemini_embeddings(http,batch,model)
+            if not vectors:
+                return False
+            with transaction() as db:
+                for sig,v in vectors.items():
+                    if not np.isfinite(v).all() or not np.linalg.norm(v):
+                        continue
+                    key="dish:"+sig
+                    if not db.scalar(select(culinary_embeddings.c.text_key).where(
+                        culinary_embeddings.c.model_name==model,culinary_embeddings.c.text_key==key)):
+                        db.execute(culinary_embeddings.insert().values(text_key=key,model_name=model,
+                            vector_json=v,updated_at=int(time.time())))
+    return await asyncio.to_thread(refresh_probe,bundle)

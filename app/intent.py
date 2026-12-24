@@ -71,7 +71,7 @@ SPICE_CUES = {"spicy", "teekha", "tikha", "mirchi", "chatpata", "masaledar", "ho
 MILD_CUES = {"kam", "less", "mild", "light", "halka", "halki", "not", "no", "bina", "nhi", "nahi",
              "nai", "na", "zero", "mat", "without", "nothing", "none", "avoid", "low", "कम"}
 QUANTITY_UNITS = {"plate", "plates", "portion", "portions", "bowl", "bowls", "piece", "pieces", "pcs",
-                  "biryani", "biryanis", "dosa", "dosas", "thali", "thalis", "roti", "rotis", "naan", "naans",
+                  "course", "courses", "dish", "dishes", "cheez", "cheezein", "combo", "combos",
                   "item", "items", "people", "pax", "log"}
 REMOVAL_VERBS = {"clear", "remove", "reset", "drop", "hatao", "hata"}
 
@@ -334,7 +334,7 @@ def _extract_budget_and_spice(sentence: str) -> tuple[list[int], int | None, int
         prev2 = raw_toks[i - 2][0] if i > 1 else ""
         next1 = raw_toks[i + 1][0] if i + 1 < len(raw_toks) else ""
         is_qty = (
-            next1 in QUANTITY_UNITS
+            next1 in QUANTITY_UNITS or prev1=="combo" or (prev2=="combo" and prev1=="of")
             or prev1 in {"for", "sirf", "only", "make"}
             or (prev2 == "make" and prev1 == "it")
         )
@@ -504,7 +504,7 @@ class Intent:
 
 def extract_location_candidates(text: str, cuisines: list[str] | None = None) -> list[str]:
     """Extract plausible place phrases grammatically without any city dictionary."""
-    stripped = re.sub(pattern(AVOID), " ", text)
+    stripped = re.sub(pattern(BROWSE+"|"+AVOID), " ", text)
     for rx in (*DIETS.values(), *ALLERGENS.values()):
         stripped = re.sub(pattern(rx), " ", stripped)
     cuisine_toks = {w for c in (cuisines or []) for w in words(c)}

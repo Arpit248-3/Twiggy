@@ -229,6 +229,11 @@ class Basket:
         after = self.calculate(candidate,lim)
         if after.code!="OK" and action not in ("remove","unlock","limits","lock"):
             return deny(before,after.code,after.message).model_copy(update={"over_by":after.over_by})
+        from .ml_bandit import learn
+        if action=="add":
+            learn(self,[d for d in after.lines if d.id==dish_id],.70,after.budget)
+        elif action in ("remove","clear"):
+            learn(self,[d for d in before.lines if d.id not in candidate],-.35,before.budget)
         self.write(candidate,lim)
         return after.model_copy(update={"version":self.version})
 

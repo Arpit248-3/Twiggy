@@ -20,6 +20,8 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+import asyncio
+from . import ml_bandit,mcp_server
 from .catalogue import Filters, Menu, Search, read, search
 from . import auth, commerce, ml_allergens, ml_location, orders, preferences, tracking, guardian, translate
 from .data import ROOT, as_profile, Profile, choices, new_guest, resolve, seed
@@ -96,24 +98,42 @@ def search_restaurants(
         state.profile,
         filters,
         limits=getattr(state, "limits", None),
-        active_dislikes=getattr(state, "active_dislikes", None),
+        active_dislikes=getattr(state, "active_dislikes", None),uid=state.user_id,
     )
 
 
 commerce.register(mcp)
 orders.register(mcp)
 guardian.register(mcp)
+mcp_server.register(mcp)
 transport = mcp.streamable_http_app()
 
 
 @asynccontextmanager
 async def lifespan(app):
-    seed()
-    app.state.catalogue_options = choices()
-    ml_location.get_city_centroids()
-    ml_allergens.ensure_trained()
-    async with mcp.session_manager.run():
-        yield
+    from .data import ZIP,engine
+    def initialize():
+        seed()
+        app.state.catalogue_options=choices()
+        ml_location.get_city_centroids()
+        ml_allergens.ensure_trained()
+        app.state.ready=True
+
+    async def background():
+        if not app.state.ready:
+            await asyncio.to_thread(initialize)
+        await ml_allergens.warm_embeddings()
+
+    app.state.ready=False
+    if ZIP.exists() and engine.url.host in (None,'127.0.0.1','localhost','::1'):
+        initialize()
+    task=asyncio.create_task(background())
+    try:
+        async with mcp.session_manager.run():
+            yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task,return_exceptions=True)
 
 
 app = FastAPI(lifespan=lifespan)
@@ -137,6 +157,9 @@ class PrivateNoStoreMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        if scope["type"]=="http" and not getattr(app.state,"ready",False):
+            return await JSONResponse({"detail":"Catalogue is starting. Retry shortly."},503,
+                                      headers={"Retry-After":"5"})(scope,receive,send)
         if scope["type"] != "http" or not scope.get("path", "").startswith(("/api/", "/mcp")):
             return await self.app(scope, receive, send)
 
@@ -205,8 +228,15 @@ async def client(credential):
 
 
 async def via_mcp(request: Request, name: str, arguments: dict):
-    async with client(auth.authorization(request)) as session:
-        result = await session.call_tool(name, arguments)
+    credential=auth.authorization(request)
+    try:
+        async with client(credential) as session:
+            result = await session.call_tool(name, arguments)
+    except ExceptionGroup:
+        # Sign-out may revoke the cookie between MCP initialization and tools/call.
+        if not await run_in_threadpool(auth.transport_identity,credential):
+            raise HTTPException(401,"Refresh to start a new catalogue session") from None
+        raise
     if result.isError or result.structuredContent is None:
         raise HTTPException(
             422, "Catalogue request failed. Check your filters and city."
@@ -216,6 +246,7 @@ async def via_mcp(request: Request, name: str, arguments: dict):
 
 from . import genie
 genie.install(app,client)
+mcp_server.install(app,via_mcp)
 
 
 @app.post("/api/browse")
@@ -228,7 +259,15 @@ async def browse(request: Request, f: Filters):
                 f = f.model_copy(update={"query": res.text[:90]})
             except translate.TranslationError as exc:
                 raise HTTPException(503, str(exc)) from exc
-    return await via_mcp(request, "search_restaurants", f.model_dump(exclude_none=True))
+    response=await via_mcp(request, "search_restaurants", f.model_dump(exclude_none=True))
+    import json
+    payload=json.loads(response.body)
+    if payload["matches"]<3 or max(d["rating"] for m in payload["restaurants"] for d in m["dishes"])<4.2:
+        if await run_in_threadpool(resolve,auth.authorization(request)):
+            cards=await via_mcp(request,"what_if",{"filters":f.model_dump()})
+            payload.update(json.loads(cards.body))
+            return JSONResponse(payload)
+    return response
 
 
 @app.get("/api/menu/{restaurant_id}")
@@ -243,6 +282,19 @@ async def gateway(request: Request, name: str, arguments: dict):
     if name not in {"add_to_cart","view_cart","edit_cart","preview_order","place_order","track_order","cancel_order","deadline_plan","accept_swap"}:
         raise HTTPException(404,"Unknown tool")
     return await via_mcp(request,name,arguments)
+
+
+@app.get("/api/ml/taste-dna")
+def taste_dna(request: Request):
+    from .data import engine
+    uid=auth.owner(request).id
+    with engine.connect() as db:
+        return ml_bandit.Bandit(db,uid).dna()
+
+
+@app.post("/api/ml/feedback")
+def feedback(request: Request,body: ml_bandit.Feedback):
+    return ml_bandit.feedback(auth.owner(request).id,body)
 
 
 @app.get("/api/orders")

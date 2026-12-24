@@ -32,6 +32,7 @@ else:
 
 _TEST_CLEARED_ENV = (
     "MODEL_API_KEY",
+    "EMBEDDING_API_KEY",
     "MODEL_NAME",
     "MODEL_BASE_URL",
     "MODEL_API_FORMAT",

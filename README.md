@@ -4,6 +4,25 @@ MCP-native AI food-ordering application with per-user isolated accounts, server-
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, schema, state machines, and trade-offs. See [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md) and [docs/PRODUCTION-AUDIT.md](docs/PRODUCTION-AUDIT.md) for the latest verification proofs.
 
+## Decision tools and verification
+
+On 24 December the local release checks passed 73/73 tests on each of SQLite and PostgreSQL 17, 59/59 deadline cases, 21/21 MCP checks, independent SDK checkout and 46/46 Playwright scenarios. Both frontend unit tests, type checking and the production build passed.
+
+See [the engineering contract](docs/TOP1_ENGINEERING_SPEC.md) for the implementation details and [the current local audit](docs/LIVE_E2E_REPORT.md) for run results. The earlier release figures below are historical.
+
+| Area | At `725cfad` | With the decision tools |
+|---|---|---|
+| Allergy evidence | Catalogue, text features and cached checks | Grouped offline tuning and an optional embedding probe |
+| Ranking | Time and rating heuristics | Per-owner LinUCB on eligible rows, with five signed weights in Profile |
+| Agent | Bounded MCP actions and checkout consent | Typed plan, tool timeline and six server checks before review |
+| Meal size | Natural language requests | Four price floors and exact-count proposals from up to two kitchens |
+| Sparse results | Filtered matches | Up to three one-change comparisons with explicit selection |
+| Group | Individual cart | Reviewed diner requirements, one kitchen and a split bill for 2–6 people |
+
+In Genie, ask for a meal without a count to see the price floors. Select a size, review the suggested dishes and add one combo to an empty cart. For a group, open **Squad Feast**, enter each diner's requirements or review a paste, then choose **Find a shared kitchen**. Inspect the warnings and amounts before loading. Checkout always requires a separate preview and approval.
+
+The six additional MCP tools are `meal_options`, `what_if`, `taste_feedback`, `parse_squad`, `squad_options` and `load_proposal`. Authenticated clients can read `twiggy://session/constraints`, `twiggy://ml/metrics` and `twiggy://ml/taste-dna`. The prompts are `plan_meal_combo` and `solve_squad_feast`.
+
 ## Live Deployment
 
 - **Live Web App & MCP Endpoint**: `https://twiggy-19eq.onrender.com` (`POST https://twiggy-19eq.onrender.com/mcp`)
@@ -89,26 +108,36 @@ All eight mandatory tools preserve their exact names and typed Pydantic schemas 
 
 With zero hand-written culinary-derivative or city-alias lookup dictionaries anywhere in `app/` or `web/src/`:
 
-1. **Layer 1 (`scikit-learn` Multi-Label Classifier + SVD Semantics)**: `FeatureUnion` (`word` `ngram_range=(1, 2)` + `char_wb` `ngram_range=(3, 5)`, capped `<= 3,000` `float32` features + L2-normalized `TruncatedSVD(n_components=32)`) inside `LogisticRegression(class_weight="balanced", solver="liblinear", C=1.5)` trained on the `3,000` seeded dishes (`1.27s`–`1.39s` train+val, live server RSS `165.39 MB` `< 220 MB` Render Free guardrail). Probabilities `>= 0.85` hard-block (`ml_classifier`); `[0.55, 0.85)` emit `ml_advisory` warnings with top learned TF-IDF features.
+1. **Offline model and optional probe** use balanced logistic regression. The offline inputs combine word (1–2) and character (2–5) sublinear TF-IDF with 16 normalized SVD features. Inner grouped splits choose C and a validation operating point. Production uses the more conservative 0.85 block threshold with advisories from 0.55. A complete cache enables an additional one-vs-rest model on L2-normalized vectors and fold-local structural metadata. It can add evidence of risk. It cannot erase an explicit allergen.
 2. **Layer 2 (Semantic Embeddings + Offline Vector Fallback)**: Persistent `culinary_embeddings` (`gemini-embedding-001` when `MODEL_API_KEY` is configured) with automatic offline TF-IDF cosine + anti-substring boundary guard (`"egg"` never blocks `"Veggie Wrap"`).
 3. **Layer 3 (Zero-Shot Culinary Reasoner + DB Cache + Out-of-Catalogue Clarification)**: Persistent `culinary_inference_cache` verifying genuine culinary derivations vs false lookalikes (e.g., `"Almond Milk"` cached `is_derived=False` for `"dairy"`) with `0` extra LLM calls across Web & `/mcp`, plus `clarify_out_of_catalogue_query()` for requests outside the 3,000-row menu.
 4. **Zero-Dictionary 4-Signal ML+Geo City Resolver (`app/ml_location.py`) & Interactive Map Picker (`web/src/MapLocationPicker.tsx`)**: Computes the 6 canonical city centroids + `45 km` metro radius dynamically from `restaurants.json`; resolves misspelled/historical/neighborhood names via Exact/SQL `city_resolution_cache` → offline `char_wb` TF-IDF + consonant-skeleton phonetic scorer → Photon/Nominatim India geocoding + Haversine centroid distance → `gemini-embedding-001` + structured LLM geo reasoner across Web, Voice (`/api/location/resolve`), and `/mcp`. In Profile and Recipient Mode, **Leaflet + OpenStreetMap** works out-of-the-box with zero API keys (debounced place search, draggable pin, browser GPS, Google Maps link/coords parser, and out-of-bounds warning; optional `VITE_GOOGLE_MAPS_API_KEY` env var supported).
 
-**Deterministic `80/20` holdout (`row_macro_f1: 1.0`) vs. Unseen-Dish `GroupKFold(n_splits=2)` grouped strictly by base dish family (`unseen_dish_macro_f1: 0.364`)**:
+### Local validation on 24 December 2026
 
-| Allergen | Row Precision | Row Recall | Row F1 | Unseen Precision | Unseen Recall | Unseen F1 | Unseen Rows |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `dairy` | 1.0000 | 1.0000 | 1.0000 | 0.3632 | 0.3349 | 0.3485 | 860 |
-| `egg` | 1.0000 | 1.0000 | 1.0000 | 1.0000 | 0.4314 | 0.6027 | 255 |
-| `gluten` | 1.0000 | 1.0000 | 1.0000 | 0.7259 | 0.3402 | 0.4633 | 732 |
-| `peanut` | 1.0000 | 1.0000 | 1.0000 | 0.2094 | 0.2527 | 0.2290 | 372 |
-| `shellfish` | 1.0000 | 1.0000 | 1.0000 | 0.4615 | 0.0628 | 0.1106 | 191 |
-| `soy` | 1.0000 | 1.0000 | 1.0000 | 1.0000 | 0.4373 | 0.6085 | 375 |
-| `tree_nut` | 1.0000 | 1.0000 | 1.0000 | 0.1678 | 0.2069 | 0.1853 | 348 |
+| Metric | Previous report | Current offline run |
+|---|---:|---:|
+| Random row holdout macro F1 | 1.0000 | 1.0000 |
+| Unseen family macro F1 | 0.3640 | 0.4794 |
+| Embedding probe unseen F1 | Unavailable | null · offline_fallback |
 
-> *Honest generalization note:* Morphological stems (`egg`, `soy`, `gluten`) transfer strongly (`0.46–0.61` F1) to completely unseen dish families, whereas rare synthetic families with disjoint dish names (`shellfish` has 2 base families in v1) demonstrate why Layer 2 Semantic Embeddings + Layer 3 Cached LLM Culinary Reasoning complement pure surface ML.
+The seed has 3,000 rows, 230 distinct signatures and 46 base families. Row splits repeat similar dishes on both sides. The grouped experiment holds out entire families, refits the vocabulary and decomposition for each training set and tunes inside it. Both outer training sets selected C = 0.35 and threshold 0.30. The 0.1154 gain compares two reported pipelines with different operating points. It does not estimate production recall at the 0.85 blocking threshold.
 
-## Verification & Measured Local & Live Results
+| Exclusion | Grouped precision | Recall | F1 | Positive rows |
+|---|---:|---:|---:|---:|
+| Dairy | 0.2771 | 0.3512 | 0.3097 | 860 |
+| Egg | 1.0000 | 0.7569 | 0.8616 | 255 |
+| Gluten | 0.5431 | 0.4044 | 0.4636 | 732 |
+| Peanut | 0.2670 | 0.5054 | 0.3494 | 372 |
+| Shellfish | 0.4201 | 0.4817 | 0.4488 | 191 |
+| Soy | 0.7684 | 0.5573 | 0.6461 | 375 |
+| Tree nut | 0.2105 | 0.4023 | 0.2764 | 348 |
+
+Dairy and tree nut predictions are especially weak. Authoritative tags, explicit exclusions and unverified ingredient notices remain essential. The measured offline training time was 0.683 s. A single local Windows Uvicorn worker reported 166.14 MiB RSS after independent SDK checkout. This is a point sample. A paid embedding run and a fresh Render measurement remain outstanding.
+
+With an initialized database and an explicitly configured compatible endpoint, `scripts/warm_embeddings.py` can fill missing vectors. Automatic warming runs after startup and can incur provider charges. Inspect `GET /api/ml/metrics` for the active stack and probe status. An incomplete cache leaves the probe score null.
+
+## Historical verification before the decision tools
 
 All local tests below ran on clean disposable SQLite and PostgreSQL 17 databases (never mutating `local.db` or the production Neon database). Live checks on `https://twiggy-19eq.onrender.com` used read-only endpoints, stateless guest tokens, and `audit.py --require-eight`:
 

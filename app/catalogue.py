@@ -213,32 +213,36 @@ def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None =
     return sorted(result, key=lambda x: (-x.rating, x.restaurant_id))
 
 
-def recommend(items,hour):
+def recommend(items,hour,scores=None):
     if not items:
         return None,None
-    if 5<=hour<11:
-        meal,terms="breakfast",("idli","dosa","upma","paratha","vada")
-    elif 11<=hour<16:
-        meal,terms="lunch",("thali","rice","biryani","bowl")
-    elif 16<=hour<19:
-        meal,terms="snack",("chaat","puri","pav","roll")
-    else:
-        meal,terms="dinner",("dal","khichdi","curry","masala","biryani")
+    from .ml_bandit import context
+    meal="breakfast" if 5<=hour<11 else "lunch" if 11<=hour<16 else "snack" if 16<=hour<19 else "dinner"
     def match(d):
-        return any(word in d.name.casefold() for word in terms)
-    dish=min(items,key=lambda d:(not match(d),-d.rating,d.eta_min,d.price,d.id))
-    reason=meal.title()+" pick" if match(dish) else "Top eligible rating"
+        return context(d,1,hour)[4]>.8
+    dish=min(items,key=lambda d:(-(scores or {}).get(d.id,0),-context(d,1,hour)[4],-d.rating,d.eta_min,d.price,d.id))
+    reason="Taste DNA pick" if scores else meal.title()+" pick" if match(dish) else "Closest prep time"
     return dish,f"{reason} · {dish.price} INR · {dish.eta_min} min estimated · ★ {dish.rating:.1f}"
 
 
-def search(p, filters, hour=None, limits=None, active_dislikes: list[str] | None = None):
+def search(p, filters, hour=None, limits=None, active_dislikes: list[str] | None = None,uid=None):
     eff = limits.profile(p) if limits else p
     unverified = unverified_custom_terms(getattr(eff, "custom_allergens", []) or [])
     menus = read(p, filters=filters, limits=limits, active_dislikes=active_dislikes)
     items = [d for m in menus for d in m.dishes]
     if hour is None:
         hour = datetime.now(timezone(timedelta(hours=5,minutes=30))).hour
-    suggestion,reason=recommend(items,hour) if filters.time_preference else (None,None)
+    scores={}
+    if uid:
+        from .ml_bandit import Bandit
+        with engine.connect() as db:
+            model=Bandit(db,uid)
+        if model.n:
+            scores=model.scores(items,eff.budget,hour)
+            for m in menus:
+                m.dishes.sort(key=lambda d:-scores[d.id])
+            menus.sort(key=lambda m:-scores[m.dishes[0].id])
+    suggestion,reason=recommend(items,hour,scores) if filters.time_preference else (None,None)
     return Search(
         suggestion=suggestion,reason=reason,
         restaurants=menus,

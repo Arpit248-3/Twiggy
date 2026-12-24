@@ -1,5 +1,45 @@
 # Twiggy Genie — Live & Automated E2E Audit Report
 
+## 24 December 2026 · Local decision tools audit
+
+Baseline `725cfad`. The following checks use ephemeral databases and a single loopback worker on Windows. See [the contract](TOP1_ENGINEERING_SPEC.md) for methodology. Earlier live observations below apply to the earlier release.
+
+| Command from repository root unless indicated | Evidence |
+|---|---|
+| `.venv\Scripts\python.exe start.py test` | Ran 73 tests in 194.755s, OK |
+| With `PG_BIN` pointing to PostgreSQL 17, `.venv\Scripts\python.exe scripts/test_postgres.py` | Ran 73 tests in 343.343s, OK. Disposable server stopped. |
+| `.venv\Scripts\python.exe scripts/evaluate_deadlines.py --output evidence/private/top1-deadlines.json` | Synthetic clock only, 40 KEEP_CART, 10 OFFER_SWAP, 9 NO_SINGLE_SWAP, failures [] |
+| `.venv\Scripts\python.exe audit.py --require-eight http://127.0.0.1:8795` | 21 PASS lines including all eight names and typed schemas |
+| `.venv\Scripts\python.exe -m tests.live_checkout 8795` | PASS independent SDK checkout, owner isolation, replay and cancellation |
+| In `web`, `npm.cmd run test:unit`, `npm.cmd run check`, `npm.cmd run build` | 2 passed, 0 failed. TypeScript exit 0. Vite built 2,140 modules in 6.57 s. Largest JS chunk 643.39 kB, 202.69 kB gzip, above Vite's 500 kB warning threshold. |
+| In `web`, `npx.cmd playwright test --workers=1 --reporter=line` | Corrected build on port 8796 passed 46/46 in 7.4 minutes, exit 0. Chromium covered 1366×900 and 390×844. |
+| `.venv\Scripts\python.exe scripts/benchmark_decisions.py` | Peak city medians 0.489 ms for frontier, 2.862 ms for combo and 1.652 ms for squad in isolation. The [timing table](TOP1_ENGINEERING_SPEC.md#solver-latency) also records slower runs under contention. |
+| `GET /api/ml/metrics` after SDK smoke | 3,000 rows, 46 families, 230 signatures. Row F1 1.0000, unseen F1 0.4794, training 0.683 s, RSS 166.14 MiB, offline_fallback, probe F1 null. |
+
+The recorded server used `.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8795 --no-access-log` with dotenv loading disabled, model credentials unset, a private SQLite path and one BLAS thread. No live checkout, model spend or current public deployment verification. The Docker CLI was unavailable.
+
+### Browser evidence and failure analysis
+
+The original single-worker pass returned 43/46. Both new scenarios passed. A first reply missed the 5 s desktop deadline. Sign-out concurrent with an initial search returned 500 in the incognito test at both widths. The local server log showed a nested MCP 401. The original checks remain in place. The second run passed all 46 tests. The final server log had a Windows asyncio socket reset callback (WinError 10054) and no unhandled ASGI exception. The browser checks include deliberate connection interruption. The exact source of the reset was not isolated.
+
+The browser's Approve & Load Squad Basket action posted to `/api/proposals/load`, called MCP `load_proposal`, locked the owner and verified the saved assignment against SQL. An independent read-only join of decision_proposals, cart_lines, dishes and user_bandit_state showed two browser owners. Each proposal and stored total was ₹200 for two servings from one restaurant. Each owner had five reward updates and zero orders.
+
+### Findings and changed files
+
+| Priority | Source | Cause and repair |
+|---|---|---|
+| High | `app/preferences.py:120` | A recipient override could subtract permanent exclusions. Effective constraints now take their union. |
+| High | `app/planner.py:78`, `app/genie.py:1144` | Imperative group text could enter the command path. Sanitize before inference, keep blocked text out of conversation storage and require host review. |
+| High | `app/critic.py:50`, `app/decisions.py:184` | Eligibility, price or owner could differ between selection and use. Recalculate the whole basket under lock and reject stale or conflicting offers. |
+| High | `app/ml_allergens.py:132,676,1053` | Repeated rows overstated generalization. Grouped inner tuning and an optional probe provide separate measurements. Incomplete provider output no longer implies a verified negative. |
+| Medium | `app/main.py:113,230`, `web/src/main.tsx:396,448,487` | Boot could wait on external dependencies. Search also raced profile initialization, cart refresh and logout. Defer external setup, retry readiness with HTTP 503, preserve typed filters, cancel obsolete requests and recheck revocation. |
+| Medium | `app/intent.py:74,337,507`, `app/genie.py:457,547` | Dish-specific quantity units and location parsing misclassified requests. Use grammatical units, typed planning and explicit count selection. Restore the established extractor task after a regression. |
+| Medium | `app/solvers.py:63,100,126` | The initial squad benchmark repeated tokenization and considered unaffordable states. Cache menu tokens, reuse query features and stop at the first unaffordable sorted choice. |
+
+Other changes include `app/migrations.py` for v9/v10, `app/ml_bandit.py` and `app/catalogue.py` for eligible ranking, `app/commerce.py` and `app/orders.py` for atomic rewards and preview auditing, and `app/mcp_server.py` for protocol extensions. `scripts/warm_embeddings.py` and `scripts/benchmark_decisions.py` provide manual cache warming and isolated profiling. `web/src/Decisions.tsx`, `decisions.css`, `Checkout.tsx` and `Shop.tsx` implement the five-theme controls and profile. `tests/support.py` isolates the embedding credential. `tests/test_audit.py`, `tests/test_top1_features.py` and `web/e2e/phase7-top1.spec.ts` cover negative cases, exactness and user flows. README, architecture, handoff, usage log, this report and the spec track the release.
+
+## Historical deployment audit
+
 - **Date:** 23 December 2026
 - **Repository:** `Arpit248-3/Twiggy` (`main`)
 - **Live URL:** `https://twiggy-19eq.onrender.com`

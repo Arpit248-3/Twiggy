@@ -115,14 +115,10 @@ def resolve_effective_context(home_profile_dict: dict, prefs: dict) -> tuple[Del
     if not active_recip:
         return home, dislikes, None
 
-    override_pref = bool(active_recip.get("override_preferences"))
     use_diet = active_recip.get("diet") or home.diet
-    if override_pref:
-        eff_allergens = list(active_recip.get("allergens") or [])
-        eff_custom = list(active_recip.get("custom_allergens") or [])
-    else:
-        eff_allergens = sorted(set(home.allergens) | set(active_recip.get("allergens") or []))
-        eff_custom = sorted(set(home.custom_allergens) | set(active_recip.get("custom_allergens") or []))
+    # Recipient preferences cannot remove the account's permanent exclusions.
+    eff_allergens = sorted(set(home.allergens) | set(active_recip.get("allergens") or []))
+    eff_custom = sorted(set(home.custom_allergens) | set(active_recip.get("custom_allergens") or []))
 
     effective = Delivery(
         city=active_recip["city"],

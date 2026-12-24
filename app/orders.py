@@ -59,6 +59,13 @@ def preview(uid):
             return Result(code="CART_EMPTY",message="Add an eligible dish first.",cart=cart)
         if cart.code!="OK":
             return Result(code=cart.code,message=cart.message,cart=cart)
+        from .critic import audit,plan_for
+        snapshot_cart=cart.model_dump()
+        verified=audit(snapshot_cart,plan_for("checkout",snapshot_cart),[],now=delivery_time())
+        if not verified["verified"]:
+            return Result(code="REVIEW_BLOCKED",message="Check the updated basket and deadline.",cart=cart)
+        from .decisions import save
+        save(b,"preview_audit",trace=verified)
         now=int(time.time())
         token=secrets.token_urlsafe(32)
         b.conn.execute(quotes.update().where(quotes.c.user_id==uid,quotes.c.state.in_(["OPEN","SECOND"]))
@@ -118,6 +125,8 @@ def place(uid,confirmation_id,challenge_id=None):
         db.execute(order_lines.insert(),[dict(order_id=oid,dish_id=line.id,snapshot=line.model_dump()) for line in cart.lines])
         db.execute(events.insert().values(order_id=oid,status="PLACED",at=int(now)))
         db.execute(update.values(state="CONSUMED",challenge=None))
+        from .ml_bandit import learn
+        learn(b,cart.lines,1.,cart.budget)
         b.write({},Limits(allergens=b.limits.allergens,custom_allergens=b.limits.custom_allergens,diet=b.limits.diet))
         result=Result(order=reconcile(db,uid,oid).order)
     return result
