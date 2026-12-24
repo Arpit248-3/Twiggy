@@ -9,7 +9,7 @@ from .auth import owner_id
 from .catalogue import Dish, restrictions_detailed, location, travel, unverified_custom_terms
 from .data import dishes, normalize_custom_term, partition_allergens, restaurants, as_profile, Diet
 from .migrations import invalidate_reviews, carts, lines, users, transaction, user_geo_session
-from . import ml_allergens
+from . import ml_allergens, ml_eta, ml_location
 from .preferences import load_preferences, resolve_effective_context
 
 
@@ -54,6 +54,7 @@ class Cart(BaseModel):
     fees: int = 0
     budget: int
     eta_min: int = 0
+    eta_band: dict | None = None
     travel_min: int = 0
     city: str
     diet: Diet | None = None
@@ -142,6 +143,8 @@ class Basket:
         safety_ctx = ml_allergens.preload_safety_context(
             self.conn, active.allergens, custom_list, eff_dislikes, extra_dishes=extra_pairs
         )
+        dl_min = ml_eta.deadline_minutes_from_limits(lim, now_ts=now)
+        cart_dist_km = 0.3
         for d in rows:
             store = self.stores.get(d.restaurant_id)
             if not store:
@@ -150,17 +153,36 @@ class Basket:
                 return deny(cart,"MIXED_KITCHENS","Choose one kitchen. Clear the cart to switch.")
             cart.restaurant_id = store.id
             cart.travel_min = travel(store,self.pin)
+            cart_dist_km = ml_location.haversine_km(self.pin[0], self.pin[1], float(store.lat), float(store.lng))
             q, fixed = items[d.id]
             flags, details, adv = restrictions_detailed(d,store,active,safety_ctx)
             if not lim.spice_min <= d.spice_level <= limits_max(lim):
                 flags.append("Spice outside requested range")
-            line = Line(**d,eta_min=d.prep_minutes+cart.travel_min,restrictions=flags,
+            line_eta = d.prep_minutes + cart.travel_min
+            line_band = ml_eta.predict_eta_band(
+                eta_min=line_eta,
+                prep_minutes=d.prep_minutes,
+                travel_min=cart.travel_min,
+                distance_km=cart_dist_km,
+                deadline_minutes=dl_min,
+            )
+            line = Line(**d,eta_min=line_eta,eta_band=line_band,restrictions=flags,
                         restriction_details=details,advisories=adv,quantity=q,locked=fixed)
             cart.lines.append(line)
             cart.eta_min = max(line.eta_min,cart.eta_min)
             cart.total += line.price*q
             cart.restrictions.extend(flags)
             cart.restriction_details.extend(details)
+        if cart.lines:
+            max_prep = max(l.prep_minutes for l in cart.lines)
+            cart.eta_band = ml_eta.predict_eta_band(
+                eta_min=cart.eta_min,
+                prep_minutes=max_prep,
+                travel_min=cart.travel_min,
+                distance_km=cart_dist_km,
+                kitchen_complexity=0.5 if len(cart.lines) > 1 else 0.0,
+                deadline_minutes=dl_min,
+            )
         cart.subtotal = cart.total
         cart.over_by = max(0,cart.total-cap)
         if cart.restrictions and cart.restrictions[0]!="Above profile budget":

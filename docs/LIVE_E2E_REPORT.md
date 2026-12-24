@@ -1,6 +1,28 @@
 # Twiggy Genie — Live & Automated E2E Audit Report
 
-## 24 December 2026 · Geo-Spatial, Multi-Branch & Voice-Resilience Upgrade Audit
+## 24 December 2026 · Top-0.5% Differentiator Sprint & Production Polish Audit
+
+All post-final-edit checks ran against clean disposable SQLite and PostgreSQL 17 databases plus an isolated `--workers 1` Uvicorn server (`TWIGGY_SKIP_DOTENV=1`, port `18770`) with `ZERO_DICT_HITS=0`, `SECRET_HITS=0`, and `NATIVE_SELECT_HITS=0`.
+
+| Command from repository root unless indicated | Observed Proof / Exit Status |
+|---|---|
+| `cd web && npx.cmd tsc -p e2e/tsconfig.json --noEmit && npm.cmd run test:unit && npm.cmd run check && npm.cmd run build` | `E2E_TSC=0`, `2/2` unit tests (`voiceNormalize.test.ts`), `tsc --noEmit` exit `0`, Vite built `2,194` modules in `7.82 s` (`dist/assets/index-Bp8V0yTk.js 719.22 kB`, `dist/assets/index-psBjvW5p.css 132.53 kB`), exit `0` |
+| `.\.venv\Scripts\python.exe scripts\benchmark_agent.py` | **48/48 passed (`100.0%`)**, `0.113s` synthetic `3072`-d SVD probe, `0.9067` conformal ETA coverage (`25.42 min` width), `rss=161.3 MB`, exit `0` |
+| `.\.venv\Scripts\python.exe start.py test` (SQLite) | **86/86 passed in `168.819 s`**, `OK`, exit `0` |
+| `$env:PG_BIN="C:\Program Files\PostgreSQL\17\bin"; .\.venv\Scripts\python.exe scripts\test_postgres.py` (PostgreSQL 17) | **86/86 passed in `185.985 s`**, `OK`, disposable PG17 cluster stopped cleanly, exit `0` |
+| `.\.venv\Scripts\python.exe scripts\evaluate_deadlines.py` | **59/59 passed**: `{'OFFER_SWAP': 10, 'NO_SINGLE_SWAP': 9, 'KEEP_CART': 40} failures []`, exit `0` |
+| Isolated Uvicorn (`127.0.0.1:18770`): `GET /api/ml/metrics` | `rss_mb=170.36` (`< 220 MB` Render limit), `eta_conformal_empirical_coverage=0.9067`, `eta_mean_interval_width_min=25.42` |
+| `.\.venv\Scripts\python.exe audit.py --require-eight http://127.0.0.1:18770` | **21/21 PASS** checks, all 8 mandatory tools & typed schemas verified, exit `0` |
+| `.\.venv\Scripts\python.exe -m tests.live_checkout 18770` | `PASS independent SDK checkout, owner isolation, replay and cancellation`, exit `0` |
+| `cd web && $env:TWIGGY_URL="http://127.0.0.1:18770"; npx.cmd playwright test --workers=1 --reporter=line` | **50/50 passed in `7.0 m`** across `laptop` (`1366×900`) and `phone` (`390×844`, `reducedMotion: "reduce"`), exit `0` |
+| Live interactive `playwright` MCP visual inspection (`127.0.0.1:18766`) | Inspected guest 0-error `Inspect Genie` drawer, authenticated telemetry KPI grid & live Judge Probes (`prompt_injection` `12.97ms`, `tight_deadline_prob` `9.36ms`), dish `EtaBandBadge`, `Beat My Last Order` baseline vs upgrades, and `Split Bill` local `<svg>` QR on `1366×900` & `390×844` `candy`; fixed mobile `Copy WhatsApp Split` touch height, conditional `<dialog>` mounting for `AgentOpsDrawer` (`experience.spec.ts` `locator('dialog')` ambiguity), and `shopBarGroup` scoping for `.shopBar` selectors |
+
+### Test Scope & Mocked / Skipped External Boundaries
+- **Adversarial Benchmark (`scripts/benchmark_agent.py`):** Runs `48/48` checks against isolated disposable SQLite under `TWIGGY_SKIP_DOTENV=1` with mocked external OSM POIs (`_osm_city_bounded_lookup`), synthetic `230×3072` timing probe for SVD speed verification, and real SQLite/app pipelines across all 8 categories.
+- **Playwright E2E (`50/50`):** Includes [phase9-top05.spec.ts](../web/e2e/phase9-top05.spec.ts) running against live Uvicorn endpoints (real `Inspect Genie` probes, real `orders` + `Beat My Last Order`, real `Split Bill` 422 VPA validation + local SVG QR + Squad Feast); earlier [phase8-geo-voice.spec.ts](../web/e2e/phase8-geo-voice.spec.ts) mocks `/api/location/*` and `window.SpeechRecognition`.
+- **External Checks:** Live Render re-verify awaits push deploy; physical microphone audio, live `BHASHINI_*`, live `MODEL_API_KEY` paid 40-intent eval, and `docker` CLI build remain skipped/deferred.
+
+## Earlier 24 December 2026 · Geo-Spatial, Multi-Branch & Voice-Resilience Upgrade Audit
 
 All post-edit automated checks ran against clean disposable SQLite and PostgreSQL 17 databases plus an isolated `--workers 1` Uvicorn server (`TWIGGY_SKIP_DOTENV=1`, port `8792`) with `ZERO_DICT_HITS=0` and `SECRET_HITS=0` across `app/`, `web/src/`, and tests.
 

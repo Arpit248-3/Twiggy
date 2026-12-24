@@ -854,11 +854,21 @@ async def resolve_locality_in_city(
         }
 
     # 3. Cached city-locked locality hit in SQL
+    t_loc = time.perf_counter()
     with engine.connect() as conn:
         cached = _read_geo_locality_cache(conn, active_city, qn)
     if cached:
         if is_landmark_hint:
             cached["relation"] = "in_city_landmark"
+        from . import ops
+        ops.record_event(
+            event_type="geo_locality",
+            user_id=uid,
+            route="geo_cache",
+            latency_ms=(time.perf_counter() - t_loc) * 1000.0,
+            cache_hit=True,
+            meta={"city": active_city},
+        )
         return cached
 
     # 4. City-locked OSM Photon / Nominatim search
@@ -869,6 +879,15 @@ async def resolve_locality_in_city(
         if hit:
             with transaction() as db:
                 _write_geo_locality_cache(db, active_city, qn, hit)
+            from . import ops
+            ops.record_event(
+                event_type="geo_locality",
+                user_id=uid,
+                route=str(hit.get("source") or "osm"),
+                latency_ms=(time.perf_counter() - t_loc) * 1000.0,
+                cache_hit=False,
+                meta={"city": active_city},
+            )
             return {**hit, "query": raw, "city": active_city}
 
     # 5. Only if city-locked search failed, check whether token names another city outside active_city
@@ -1457,8 +1476,34 @@ async def disambiguate_voice_query(
                 saved_spot_nicknames.c.city == active_city,
             )
         ).mappings().all()
+        cached_loc_rows = conn.execute(
+            select(
+                geo_locality_cache.c.short_label,
+                geo_locality_cache.c.place_type,
+                geo_locality_cache.c.lat,
+                geo_locality_cache.c.lng,
+            ).where(
+                geo_locality_cache.c.city == active_city,
+                geo_locality_cache.c.short_label.isnot(None),
+                geo_locality_cache.c.lat.isnot(None),
+                geo_locality_cache.c.lng.isnot(None),
+            )
+        ).mappings().all()
 
     local_cands: list[dict[str, Any]] = []
+    seen_cached_locs: set[str] = set()
+    for r in cached_loc_rows:
+        lbl = str(r["short_label"] or "").strip()
+        if not lbl or lbl.casefold() in seen_cached_locs:
+            continue
+        seen_cached_locs.add(lbl.casefold())
+        local_cands.append({
+            "label": lbl,
+            "canonical": lbl,
+            "kind": "landmark" if r["place_type"] == "landmark" else "locality",
+            "lat": float(r["lat"]),
+            "lng": float(r["lng"]),
+        })
     for r in spot_rows:
         local_cands.append({"label": r["nickname"], "canonical": r["nickname"], "kind": "saved_spot", "lat": float(r["lat"]), "lng": float(r["lng"])})
     for root, members in data.brand_groups.items():

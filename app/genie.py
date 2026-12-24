@@ -18,10 +18,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, geo_spatial, ml_allergens, ml_location, critic, planner
+from . import auth, geo_spatial, guardian, ml_allergens, ml_eta, ml_location, critic, ops, planner, reorder_memory
 from .intent import analyze_utterance, intent, targets, normalized, command, words
 from .catalogue import Filters, read as catalogue_read
-from .commerce import Limits
+from .commerce import Limits, locked
 from .data import CANONICAL_ALLERGENS, Delivery, normalize_custom_term, partition_allergens
 from .migrations import chats, invalidate_reviews, saved_recipients, turns, transaction, users, user_preferences, user_geo_session
 from .preferences import ensure_preferences_writable, normalize_prefs_row
@@ -54,7 +54,7 @@ Never interpret consent yourself. Stop after a preview. No real money or deliver
 
 class SemanticConstraints(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    intent_kind: Literal["meal_composition","specific_dish","squad_feast","cart_edit","browse"]|None=None
+    intent_kind: Literal["meal_composition","specific_dish","squad_feast","cart_edit","browse","beat_last_order"]|None=None
     requested_item_count: int|None=Field(None,ge=1,le=4)
     budget: int | None = Field(None, ge=1, le=100000)
     diet: Literal["nonveg", "eggetarian", "veg", "jain"] | None = None
@@ -67,6 +67,11 @@ class SemanticConstraints(BaseModel):
     shop_query: str | None = Field(default=None, max_length=120)
     corridor_start: str | None = Field(default=None, max_length=120)
     corridor_end: str | None = Field(default=None, max_length=120)
+    cheaper_by: int | None = Field(default=None, ge=1, le=10000)
+    faster_by: int | None = Field(default=None, ge=1, le=120)
+    max_spice_delta: int | None = Field(default=None, ge=-5, le=5)
+    min_rating_delta: float | None = Field(default=None, ge=0.0, le=3.0)
+    same_cuisine: bool = False
 
 
 _SLANG_CUES = re.compile(
@@ -329,6 +334,7 @@ class Session:
         self.options={"cities":[],"cuisines":[]}
         self.geo_grounding=None
         self.active_area_fence=None
+        self.user_id=None
 
     def say(self,text):
         self.reply=text
@@ -425,7 +431,18 @@ class Session:
                 return
             items=", ".join(f"{d['quantity']} × {d['name']}" for d in cart["lines"])
             excluded=", ".join(cart["allergens"]) or "none"
-            yield self.say(f"{items} · ₹{cart['total']} · about {cart['eta_min']} min. "
+            band = cart.get("eta_band") or {}
+            band_str = (
+                f" (conformal {band['eta_low']}–{band['eta_high']} min"
+                + (f", {round(band['on_time_prob']*100)}% on-time" if band.get("on_time_prob") is not None else "")
+                + ")"
+            ) if band else ""
+            if cart["code"] == "OK" and self.user_id and band.get("on_time_prob") is not None and float(band["on_time_prob"]) < 0.75:
+                with locked(self.user_id) as b:
+                    dl_plan = guardian.plan(b)
+                if dl_plan.deadline_risk_advisory:
+                    yield frame("deadline_risk_advisory", **dl_plan.deadline_risk_advisory)
+            yield self.say(f"{items} · ₹{cart['total']} · about {cart['eta_min']} min{band_str}. "
                            f"Within your ₹{cart['budget']} limit in {cart['city']}. Diet {cart['diet']}, exclusions {excluded}. "
                            "Review before approving. No order has been placed.")
             yield self.review({"confirmation_id":self.result["confirmation_id"]},"quote")
@@ -573,6 +590,7 @@ class Session:
                 return await self._call_provider(http,fallback,messages,tools,defer_text)
 
     async def process(self,turn,user):
+        self.user_id=user.id
         self.interactions=0
         pending=self.state.pop("pending",None)
         translation_error=None
@@ -687,6 +705,13 @@ class Session:
         now=datetime.now(IST)
         analyzed=analyze_utterance(text,now)
         changes,ambiguous=dict(analyzed["limits"]),bool(analyzed["ambiguous"])
+        pre_reorder=reorder_memory.extract_reorder_diff_intent(effective_text)
+        if pre_reorder is not None:
+            # Relative delta modifiers ("₹30 sasta", "kam spicy") belong to Beat-My-Last-Order comparison, not session caps.
+            if pre_reorder.get("cheaper_by") is not None and changes.get("budget") in (pre_reorder.get("cheaper_by"), int(pre_reorder["cheaper_by"]) - 1):
+                changes.pop("budget", None)
+            if pre_reorder.get("max_spice_delta") is not None:
+                changes.pop("spice_max", None)
         remove_allergens=set(analyzed["remove_allergens"])
         remove_custom=set(analyzed.get("remove_custom_allergens",[]))
         clear_all_allergens=bool(analyzed["clear_all_allergens"])
@@ -990,6 +1015,17 @@ class Session:
             yield self.say(f"Cart updated. {len(updated['lines'])} lines, ₹{updated['total']} total."
                            if updated["version"]>cart["version"] else updated["message"])
             return
+
+        # Feature 3: "Beat My Last Order" counterfactual reorder memory agent
+        if not turn.review_id and turn.action=="message" and effective_text.strip():
+            sem_dict=sem.model_dump() if sem else None
+            reorder_deltas=reorder_memory.extract_reorder_diff_intent(effective_text,sem_dict)
+            if reorder_deltas is not None:
+                bm_res=await run_in_threadpool(reorder_memory.beat_last_order,user.id,query=effective_text,deltas=reorder_deltas)
+                self.plan=critic.plan_for("browse",cart)
+                yield frame("beat_last_order",**bm_res)
+                yield self.say(bm_res["message"])
+                return
 
         # Feature 8: "On My Way Home" Corridor Search
         if spatial.get("mode")=="corridor" and spatial.get("start_query"):
@@ -1476,8 +1512,10 @@ def install(app,client):
             turn=turn.model_copy(update={"text":"","review_id":""})
         state=await run_in_threadpool(reserve,user.id,turn)
         async def stream():
+            turn_t0=time.perf_counter()
             session=None
             summary={"failed":True}
+            verdict=None
             try:
                 async with asyncio.timeout(80),client(credential) as remote:
                     registry={t.name:t for t in (await remote.list_tools()).tools}
@@ -1524,11 +1562,28 @@ def install(app,client):
             except Exception:
                 state["pending"]=None
                 failed=critic.audit({},critic.plan_for("clarify",{}),session.trace if session else [],gate=False)
+                verdict=failed
                 summary["glass_box_trace"]=failed
                 state["last_audit"]=failed
                 yield frame("glass_box_trace",**failed)
                 yield frame("error",message="Genie could not finish. Check the cart and orders before retrying.")
             finally:
                 persist(user.id,turn,state,summary)
+                lat_ms=(time.perf_counter()-turn_t0)*1000.0
+                llm_n=len(session.usage) if session else 0
+                route=(f"{session.provider['model']} ({session.provider['format']})" if (session and llm_n and session.provider) else "local_deterministic")
+                ops.record_event(
+                    event_type="chat_turn",
+                    user_id=user.id,
+                    route=route,
+                    latency_ms=lat_ms,
+                    llm_provider=route if llm_n else None,
+                    est_cost_inr=ops.estimate_turn_cost_inr(route,llm_n),
+                    cache_hit=(llm_n==0 and not blocked),
+                    critic_passed=(bool(verdict.get("verified")) if isinstance(verdict,dict) else None),
+                    self_corrected=(bool(verdict.get("self_corrected")) if isinstance(verdict,dict) else False),
+                    injection_blocked=blocked,
+                    meta={"action":turn.action,"tool_count":len(session.trace) if session else 0},
+                )
             yield frame("done",usage=session.usage if session else [])
         return StreamingResponse(stream(),media_type="application/x-ndjson",headers=STREAM_HEADERS)

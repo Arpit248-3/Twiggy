@@ -324,10 +324,13 @@ def ensure_trained(force: bool = False) -> _MLBundle | None:
 
 
 def get_ml_metrics(force: bool = False) -> dict[str, Any]:
+    from . import ml_eta
     bundle = ensure_trained(force=force)
+    rss = measure_rss_mb()
+    eta_m = ml_eta.get_eta_calibration_metrics()
     if bundle is None:
-        return {"ready": False, "per_allergen": {}, "macro_f1": 0.0}
-    return {"ready": True, **bundle.metrics}
+        return {"ready": False, "per_allergen": {}, "macro_f1": 0.0, "rss_mb": rss, **eta_m}
+    return {"ready": True, **bundle.metrics, "rss_mb": rss, **eta_m}
 
 
 def reset_ml_state() -> None:
@@ -1014,7 +1017,12 @@ async def clarify_out_of_catalogue_query(
 
 
 def measure_rss_mb() -> float:
-    """Measure current process resident set size in MiB across Windows & Linux cleanly."""
+    """Measure current process resident set size in MiB across Linux (Render) & Windows cleanly."""
+    try:
+        import psutil  # type: ignore
+        return round(psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024), 2)
+    except Exception:
+        pass
     if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
@@ -1044,14 +1052,28 @@ def measure_rss_mb() -> float:
             return round(pmc.WorkingSetSize / (1024 * 1024), 2)
         return 0.0
     try:
+        with open("/proc/self/status", "r", encoding="utf8") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        return round(int(parts[1]) / 1024.0, 2)
+    except Exception:
+        pass
+    try:
         with open("/proc/self/statm", "r", encoding="utf8") as f:
             pages = int(f.read().split()[1])
         return round(pages * os.sysconf("SC_PAGE_SIZE") / (1024 * 1024), 2)
     except Exception:
+        pass
+    try:
+        import resource  # type: ignore
+        return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 2)
+    except Exception:
         return 0.0
 
 def fit_probe(vectors,meta,y,groups):
-    """Cross-fit on distinct signatures. Never fit metadata vocabularies on test families."""
+    """Cross-fit on distinct signatures with fold-local TruncatedSVD(<=32) & fast liblinear."""
     from sklearn.preprocessing import OneHotEncoder,normalize
     from sklearn.multiclass import OneVsRestClassifier
     dense=normalize(np.asarray(vectors,dtype=np.float32))
@@ -1060,10 +1082,18 @@ def fit_probe(vectors,meta,y,groups):
     def run(tr,te):
         enc=OneHotEncoder(handle_unknown="ignore",sparse_output=False,dtype=np.float32)
         enc.fit(meta[tr])
-        def features(idx):
-            return np.column_stack([dense[idx],enc.transform(meta[idx])])
-        clf=OneVsRestClassifier(LogisticRegression(class_weight="balanced",C=1.5,max_iter=500))
-        return clf.fit(features(tr),y[tr]).predict_proba(features(te))
+        k=min(32,max(2,len(tr)-1))
+        if dense.shape[1]>k:
+            svd=TruncatedSVD(n_components=k,random_state=0).fit(dense[tr])
+            emb_tr=normalize(svd.transform(dense[tr]).astype(np.float32))
+            emb_te=normalize(svd.transform(dense[te]).astype(np.float32))
+        else:
+            emb_tr=dense[tr]
+            emb_te=dense[te]
+        def feat_block(emb_block,idx):
+            return np.column_stack([emb_block,enc.transform(meta[idx])])
+        clf=OneVsRestClassifier(LogisticRegression(class_weight="balanced",C=1.5,solver="liblinear",max_iter=300,random_state=0))
+        return clf.fit(feat_block(emb_tr,tr),y[tr]).predict_proba(feat_block(emb_te,te))
     for train,test in GroupKFold(2).split(dense,groups=groups):
         if set(groups[train]) & set(groups[test]):
             raise ValueError("Family overlap")

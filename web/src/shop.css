@@ -1,6 +1,7 @@
 .shop {color:var(--ink);font-size:15px;line-height:1.45}
 .shop .pair {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block:10px}
-.shop .shopBar {justify-content:flex-end;margin-bottom:24px}
+.shop .shopBarGroup {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:24px}
+.shop .shopBar {flex:1;min-width:0;justify-content:flex-end;margin-bottom:0}
 .shop .shopBar span {color:var(--muted);margin-right:auto}
 .shop button,.shop input:not([type=checkbox]),.shop select {font:inherit;border:var(--borderEffect,1px solid var(--line));border-radius:var(--radiusUi,14px);padding:9px 13px;min-height:42px;background:var(--quiet,var(--surface));color:var(--ink);max-width:100%}
 .shop button {display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:700;cursor:pointer}
@@ -11,7 +12,8 @@
 .shop input.qty {width:68px}
 
 /* Drawer Chrome & Backdrop */
-.shop .drawer {
+.shop .drawer,
+.shop .opsDrawer {
   position:fixed;
   width:min(490px,100%);
   max-width:100vw;
@@ -55,12 +57,13 @@
 .shop p {margin:10px 0;overflow-wrap:anywhere;white-space:pre-wrap}
 .shop [role=alert] {padding:10px 12px;background:var(--quiet,var(--surface));border-left:3px solid var(--brand);border-radius:10px}
 .shop small {display:block;color:var(--muted);font-size:13px;margin:5px 0}
-.shop .drawer :is(p,small,button,summary,.genieNotice) {overflow-wrap:anywhere;white-space:normal;line-height:1.5}
+.shop :is(.drawer,.opsDrawer) :is(p,small,button,summary,.genieNotice) {overflow-wrap:anywhere;white-space:normal;line-height:1.5}
 .shop .miniBasket {position:relative;background:transparent;padding:4px 0 8px}
 .shop summary {cursor:pointer;font-weight:700}
 
 @media(max-width:600px){
-  .shop .drawer {
+  .shop .drawer,
+  .shop .opsDrawer {
     inset:auto 0 0;
     width:100vw;
     height:auto;
@@ -70,7 +73,8 @@
     border-radius:var(--radiusUi,22px) var(--radiusUi,22px) 0 0;
     padding-inline:16px;
   }
-  .shop .shopBar {justify-content:flex-start}
+  .shop .shopBarGroup {justify-content:flex-start}
+  .shop .shopBar {flex:1 1 100%;justify-content:flex-start}
   .shop .shopBar span {width:100%}
 }
 
@@ -1080,13 +1084,681 @@ span.areaFenceMainBtn {
   .wrongLocalityActions,
   .outletCardActions,
   .voiceRescueChips,
-  .savedSpotAddRow {
+  .savedSpotAddRow,
+  .saferSwapRow,
+  .opsProbeTop,
+  .splitShareTop,
+  .upiSharePanel,
+  .splitActionRow {
     flex-direction:column;
     align-items:stretch;
   }
   .wrongLocalityActions button,
   .outletCardActions button,
-  .savedSpotAddRow button {
+  .savedSpotAddRow button,
+  .saferSwapRow button,
+  .opsProbeTop button,
+  .beatAddBtn,
+  .splitActionRow button {
     width:100%;
+    min-height:42px;
+  }
+  .opsKpiGrid,
+  .beatLastGrid,
+  .splitFeeRow,
+  .splitUpiRow {
+    grid-template-columns:1fr !important;
+  }
+}
+
+/* =========================================================================
+   Top-0.5% Differentiator Sprint UI (ETA Bands, AgentOps, Beat Last, Split Bill)
+   ========================================================================= */
+
+.shop .inspectGenieBtn {
+  background:color-mix(in oklab,var(--hot,var(--brand)) 12%,var(--panel));
+  border-color:color-mix(in oklab,var(--hot,var(--brand)) 48%,var(--line));
+  color:var(--ink);
+  border-radius:var(--radiusPill,999px);
+}
+.shop .inspectGenieBtn svg {
+  color:var(--hot,var(--brand));
+}
+
+/* Calibrated Probabilistic ETA Badge (light + dark WCAG AA contrast) */
+.etaBandPill {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:4px 10px;
+  border-radius:var(--radiusPill,999px);
+  border:1px solid transparent;
+  font-size:12px;
+  font-weight:700;
+  font-variant-numeric:tabular-nums;
+  line-height:1.2;
+  white-space:nowrap;
+  max-width:100%;
+}
+.etaBandPill.compact {
+  padding:3px 8px;
+  font-size:11.5px;
+}
+.etaBandPill.safe,
+.storeBottom span.etaBandPill.safe {
+  color:#8ff2c0;
+  background:rgba(56,189,124,0.16);
+  border-color:rgba(72,199,137,0.45);
+}
+.etaBandPill.tight,
+.storeBottom span.etaBandPill.tight {
+  color:#ffd87d;
+  background:rgba(245,176,56,0.16);
+  border-color:rgba(245,176,56,0.50);
+}
+.etaBandPill.high_risk,
+.storeBottom span.etaBandPill.high_risk {
+  color:#ffa5ab;
+  background:rgba(240,86,98,0.18);
+  border-color:rgba(240,86,98,0.52);
+}
+html:is([data-theme="candy"],[data-theme="dosa"]) .etaBandPill.safe,
+html:is([data-theme="candy"],[data-theme="dosa"]) .storeBottom span.etaBandPill.safe {
+  color:#0e5834;
+  background:#def6ea;
+  border-color:rgba(22,126,75,0.40);
+}
+html:is([data-theme="candy"],[data-theme="dosa"]) .etaBandPill.tight,
+html:is([data-theme="candy"],[data-theme="dosa"]) .storeBottom span.etaBandPill.tight {
+  color:#754100;
+  background:#ffefd2;
+  border-color:rgba(163,98,0,0.42);
+}
+html:is([data-theme="candy"],[data-theme="dosa"]) .etaBandPill.high_risk,
+html:is([data-theme="candy"],[data-theme="dosa"]) .storeBottom span.etaBandPill.high_risk {
+  color:#8b1320;
+  background:#ffe4e7;
+  border-color:rgba(175,34,49,0.44);
+}
+.etaProbTag {
+  opacity:.95;
+}
+
+/* Deadline Risk Advisory Card */
+.deadlineRiskCard {
+  margin-block:10px;
+  padding:13px;
+  border-radius:var(--radiusUi,16px);
+  border:1px solid var(--line);
+  background:var(--quiet);
+  display:grid;
+  gap:8px;
+}
+.deadlineRiskCard.tight {
+  border-inline-start:3px solid #e09a2b;
+}
+.deadlineRiskCard.high_risk {
+  border-inline-start:3px solid #e0535f;
+}
+.deadlineRiskHead {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.deadlineRiskHead b {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+}
+.deadlineRiskMsg {
+  margin:0;
+  font-size:13px;
+  color:var(--ink);
+}
+.saferSwapList {
+  display:grid;
+  gap:7px;
+  padding-top:6px;
+  border-top:1px dashed var(--line);
+}
+.saferSwapRow {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:8px 10px;
+  border-radius:12px;
+  background:var(--panel);
+  border:1px solid var(--line);
+}
+.saferSwapMeta {
+  min-width:0;
+}
+.saferSwapMeta strong {
+  display:block;
+  margin-left:0;
+  font-size:13.5px;
+}
+.saferSwapMeta small {
+  margin:2px 0 0;
+}
+
+/* Live AgentOps & Judge Proof Drawer */
+.shop .agentOpsDialog {
+  width:min(560px,100%);
+}
+.opsDrawerTitleWrap {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px;
+}
+.agentOpsBody {
+  display:grid;
+  gap:14px;
+}
+.opsGuestCard {
+  display:grid;
+  gap:10px;
+  padding:16px;
+  border-radius:var(--radiusUi,18px);
+  border:1px solid var(--line);
+  background:var(--quiet);
+}
+.opsGuestCard b {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+}
+.opsKpiGrid {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:10px;
+}
+.opsKpiCard {
+  display:grid;
+  gap:4px;
+  padding:12px;
+  border-radius:var(--radiusUi,16px);
+  border:1px solid var(--line);
+  background:var(--quiet);
+  min-width:0;
+}
+.opsKpiCard small {
+  margin:0;
+  font-size:11.5px;
+  text-transform:uppercase;
+  letter-spacing:.03em;
+  color:var(--muted);
+}
+.opsKpiCard strong {
+  margin-left:0;
+  font-size:1.08rem;
+  font-variant-numeric:tabular-nums;
+  color:var(--ink);
+}
+.opsKpiCard span {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  font-size:12px;
+  color:var(--muted);
+  overflow-wrap:anywhere;
+}
+.opsCacheCard,
+.opsProbesSection {
+  display:grid;
+  gap:10px;
+  padding:14px;
+  border-radius:var(--radiusUi,16px);
+  border:1px solid var(--line);
+  background:var(--quiet);
+}
+.opsSectionHead {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.opsSectionHead b {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+}
+.opsCacheRows {
+  display:grid;
+  gap:6px;
+}
+.opsCacheRow {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:6px 10px;
+  border-radius:10px;
+  background:var(--panel);
+  border:1px solid var(--line);
+  font-size:13px;
+}
+.opsCacheMeta {
+  color:var(--muted);
+  font-variant-numeric:tabular-nums;
+}
+.opsCacheMeta b {
+  color:var(--ink);
+}
+.opsMlFootnote {
+  margin:0;
+}
+.opsProbeList {
+  display:grid;
+  gap:10px;
+}
+.opsProbeCard {
+  display:grid;
+  gap:8px;
+  padding:12px;
+  border-radius:calc(var(--radiusUi,16px) * 0.85);
+  border:1px solid var(--line);
+  background:var(--panel);
+  margin-bottom:0 !important;
+}
+.opsProbeTop {
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:10px;
+}
+.opsProbeTop strong {
+  display:block;
+  margin-left:0;
+}
+.opsProbeTop small {
+  margin:2px 0 0;
+}
+.opsProbeTop button {
+  min-height:40px;
+  flex-shrink:0;
+}
+.opsProbeOutput {
+  display:grid;
+  gap:7px;
+  padding-top:8px;
+  border-top:1px dashed var(--line);
+}
+.opsProbeOutput p {
+  margin:0;
+  font-size:13px;
+}
+.opsProbeBadges {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+}
+.opsCheckList {
+  margin:0;
+  padding-left:16px;
+  font-size:12.5px;
+  color:var(--muted);
+  display:grid;
+  gap:2px;
+}
+.opsProofPre {
+  margin:6px 0 0;
+  padding:10px;
+  border-radius:10px;
+  background:var(--quiet);
+  border:1px solid var(--line);
+  font-size:11.5px;
+  overflow-x:auto;
+  max-height:170px;
+  white-space:pre-wrap;
+  word-break:break-word;
+}
+.opsTraceDetails {
+  padding:10px 12px;
+  border-radius:var(--radiusUi,14px);
+  border:1px solid var(--line);
+  background:var(--quiet);
+}
+.opsTraceList {
+  margin:8px 0 0;
+  padding-left:16px;
+  font-size:12.5px;
+  display:grid;
+  gap:4px;
+}
+
+/* Beat-My-Last-Order Counterfactual Diff Card */
+.shop .beatLastBtn {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  min-height:44px;
+  border-radius:var(--radiusPill,999px);
+}
+.ordersBeatBar {
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  margin-bottom:10px;
+}
+.beatLastCard {
+  display:grid;
+  gap:12px;
+  margin-block:12px;
+  padding:14px;
+  border-radius:var(--radiusUi,18px);
+  border:1px solid var(--line);
+  background:var(--quiet);
+}
+.beatLastHead {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.beatLastHead b {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+}
+.beatLastEmpty {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.beatLastEmpty p {
+  margin:0;
+}
+.beatLastGrid {
+  display:grid;
+  gap:12px;
+}
+.beatLastBaseline {
+  display:grid;
+  gap:5px;
+  padding:12px;
+  border-radius:calc(var(--radiusUi,16px) * 0.85);
+  border:1px solid var(--line);
+  background:var(--panel);
+}
+.beatTag {
+  margin:0 !important;
+  font-size:11px !important;
+  font-weight:700;
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  color:var(--brand) !important;
+}
+.beatLastBaseline strong {
+  margin-left:0;
+}
+.beatSummary {
+  margin:0 !important;
+  font-size:13.5px;
+}
+.beatMetaChips {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  font-size:12.5px;
+  font-weight:700;
+}
+.beatMetaChips span {
+  padding:3px 9px;
+  border-radius:var(--radiusPill,999px);
+  background:var(--quiet);
+  border:1px solid var(--line);
+}
+.beatUpgradesCol {
+  display:grid;
+  gap:8px;
+}
+.beatUpgradeItem {
+  display:grid;
+  gap:8px;
+  padding:12px;
+  border-radius:calc(var(--radiusUi,16px) * 0.85);
+  border:1px solid var(--line);
+  background:var(--panel);
+}
+.beatUpgradeTop {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:8px;
+}
+.beatUpgradeTop strong {
+  display:block;
+  margin-left:0;
+}
+.beatUpgradeTop small {
+  display:inline-flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:4px;
+  margin:2px 0 0;
+}
+.beatDeltaPills {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+}
+.beatDelta {
+  display:inline-flex;
+  align-items:center;
+  gap:3px;
+  padding:3px 8px;
+  border-radius:var(--radiusPill,999px);
+  font-size:11.5px;
+  font-weight:700;
+  border:1px solid var(--line);
+  background:var(--quiet);
+}
+.beatDelta.good {
+  border-color:color-mix(in oklab,var(--brand) 55%,var(--line));
+  color:var(--brand);
+}
+.beatWhy {
+  margin:0 !important;
+}
+.beatAddBtn {
+  min-height:42px;
+}
+.beatConfirmRow {
+  padding:8px 10px;
+  border-radius:12px;
+  background:var(--quiet);
+  border:1px solid var(--line);
+}
+
+/* Squad Proportional Split-Bill & Local NPCI UPI QR Card */
+.splitBillCard {
+  display:grid;
+  gap:12px;
+  margin-block:12px;
+  padding:14px;
+  border-radius:var(--radiusUi,18px);
+  border:1px solid var(--line);
+  background:var(--quiet);
+}
+.splitBillHead {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.splitBillHead b {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+}
+.splitSharesList {
+  display:grid;
+  gap:8px;
+}
+.splitShareRow {
+  display:grid;
+  gap:8px;
+  padding:11px;
+  border-radius:calc(var(--radiusUi,16px) * 0.85);
+  border:1px solid var(--line);
+  background:var(--panel);
+}
+.splitShareRow.settled {
+  opacity:.82;
+}
+.splitShareTop {
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:10px;
+}
+.splitShareTop strong {
+  display:block;
+  margin-left:0;
+}
+.splitShareTop small {
+  margin:2px 0 0;
+}
+.splitShareRight {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex-shrink:0;
+}
+.splitShareAmt {
+  font-size:1rem;
+  font-variant-numeric:tabular-nums;
+}
+.paidCheckLabel {
+  display:inline-flex !important;
+  align-items:center;
+  gap:5px;
+  font-size:12.5px;
+  font-weight:700;
+  cursor:pointer;
+  min-height:36px;
+}
+.paidCheckLabel input[type="checkbox"] {
+  width:18px;
+  height:18px;
+  accent-color:var(--brand);
+}
+.upiSharePanel {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  padding:10px;
+  border-radius:12px;
+  background:var(--quiet);
+  border:1px solid var(--line);
+}
+.upiQrBox {
+  flex:none;
+  padding:6px;
+  border-radius:10px;
+  background:#ffffff;
+  border:1px solid rgba(0,0,0,0.12);
+  display:inline-flex;
+}
+.upiQrSvg {
+  display:block;
+  width:116px;
+  height:116px;
+}
+.upiShareInfo {
+  display:grid;
+  gap:4px;
+  min-width:0;
+}
+.upiShareInfo small {
+  margin:0;
+  word-break:break-word;
+}
+.upiPayLink {
+  text-decoration:none;
+  display:inline-flex;
+  align-items:center;
+  width:fit-content;
+  margin-top:4px;
+  padding:7px 12px !important;
+  min-height:38px !important;
+}
+.splitActionRow {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.splitActionRow button {
+  min-height:40px;
+}
+.splitRecalcForm {
+  display:grid;
+  gap:9px;
+  padding-top:8px;
+  border-top:1px dashed var(--line);
+}
+.splitFeeRow {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:8px;
+}
+.splitUpiRow {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+}
+.splitRecalcForm label {
+  display:grid;
+  gap:4px;
+  font-size:12.5px;
+  font-weight:700;
+  min-width:0;
+}
+.splitFieldError {
+  margin:0 !important;
+}
+
+/* Signature 5-Theme Geometric & Surface Overrides */
+html[data-theme="ember"] :is(.beatLastCard,.splitBillCard,.opsKpiCard,.opsCacheCard,.opsProbesSection,.deadlineRiskCard) {
+  border-top:2px solid var(--gold);
+  box-shadow:0 10px 26px #0903122a;
+}
+html[data-theme="candy"] :is(.beatLastCard,.splitBillCard,.opsKpiCard,.opsCacheCard,.opsProbesSection,.deadlineRiskCard) {
+  border-radius:25px;
+  box-shadow:0 4px 0 var(--line);
+}
+html[data-theme="garden"] :is(.beatLastCard,.splitBillCard,.opsKpiCard,.opsCacheCard,.opsProbesSection,.deadlineRiskCard) {
+  border-radius:22px 6px;
+  border-inline-start:3px solid var(--brand);
+}
+html[data-theme="wok"] :is(.beatLastCard,.splitBillCard,.opsKpiCard,.opsCacheCard,.opsProbesSection,.deadlineRiskCard) {
+  border-radius:6px;
+  border-bottom:3px solid var(--brand);
+}
+html[data-theme="dosa"] :is(.beatLastCard,.splitBillCard,.opsKpiCard,.opsCacheCard,.opsProbesSection,.deadlineRiskCard) {
+  border:3px double var(--line);
+  border-radius:10px;
+}
+
+html[data-motion="off"] :is(.beatLastCard,.splitBillCard,.agentOpsDialog,.etaBandPill) * {
+  transition:none !important;
+  animation:none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.beatLastCard,.splitBillCard,.agentOpsDialog,.etaBandPill) * {
+    transition:none !important;
+    animation:none !important;
   }
 }

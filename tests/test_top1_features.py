@@ -155,7 +155,7 @@ class DecisionTests(RealService):
         async def read(client_a):
             async with client("Bearer "+client_a.cookies.get(COOKIE)) as session:
                 resources={str(i.uri) for i in (await session.list_resources()).resources}
-                self.assertEqual(resources,{"twiggy://session/constraints","twiggy://ml/metrics","twiggy://ml/taste-dna"})
+                self.assertEqual(resources,{"twiggy://session/constraints","twiggy://ml/metrics","twiggy://ml/taste-dna","twiggy://ops/metrics"})
                 self.assertTrue({"plan_meal_combo","solve_squad_feast"}<={p.name for p in (await session.list_prompts()).prompts})
                 self.assertTrue((await session.get_prompt("plan_meal_combo")).messages)
                 data={u:json.loads((await session.read_resource(u)).contents[0].text) for u in resources}

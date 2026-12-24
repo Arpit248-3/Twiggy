@@ -1,6 +1,22 @@
 # Current checkpoint
 
-## 24 December 2026 · Geo-Spatial, Multi-Branch & Voice-Resilience Upgrade (Turns 1 & 2 Complete — Ready for Review)
+## 24 December 2026 · Top-0.5% Differentiator Sprint & Production Polish (Turns 1 & 2 Complete & Pushed)
+
+Starting revision `57ed710`. Completed both Turn 1 (Polish Addendum + 5 Backend Engines + Migration v12 + 48-case Benchmark + SQLite/PostgreSQL 17 suites) and Turn 2 (`qrcode` + `@types/node` + 5-Theme UI across `ember`/`candy`/`garden`/`wok`/`dosa` + `web/e2e/phase9-top05.spec.ts` + live MCP QA + full 50/50 Playwright + docs). `data/twiggy_genie_v1.zip` (SHA-256 `C05D33D4...68F`) and `.env` remain untouched; `Twiggy-Genie-Implementation-Playbook (1).pdf` remains untracked.
+
+- **Specs & Scorecard:** [docs/TOP05_ARCHITECTURE_AND_PLAN.md](docs/TOP05_ARCHITECTURE_AND_PLAN.md), [docs/BENCHMARK_SCORECARD.md](docs/BENCHMARK_SCORECARD.md), [evidence/agent_benchmark.json](evidence/agent_benchmark.json).
+- **Backend (`app/`):** Live `rss_mb` (`measure_rss_mb`) + fold-safe `TruncatedSVD(<=32)`/`liblinear` probe (`app/ml_allergens.py`), Migration v12 `agent_ops_events` (`app/migrations.py`), two-sided split-conformal ETA bands & tight-margin advisories (`app/ml_eta.py`, `app/guardian.py`, `app/catalogue.py`, `app/commerce.py`, `app/decisions.py`), AgentOps `/api/ops/metrics` + read-only `/api/ops/probe` + `twiggy://ops/metrics` (`app/ops.py`, `app/mcp_server.py`), counterfactual `POST /api/orders/beat-last` (`app/reorder_memory.py`, `app/genie.py`), Hamilton proportional `compute_squad_split_bill` & NPCI `upi://pay` (`app/solvers.py`), and `scripts/benchmark_agent.py`.
+- **Frontend (`web/`):** Installed `@types/node` + `web/e2e/tsconfig.json` (resolving `node:crypto` TS diagnostics across `web/e2e/*.ts`) and `qrcode` + `@types/qrcode`; implemented [EtaBadge.tsx](web/src/EtaBadge.tsx), [AgentOpsDrawer.tsx](web/src/AgentOpsDrawer.tsx) (conditional `<dialog>` mount + `.opsDrawer` outside `.shopBar` to keep existing locator guarantees clean), [BeatLastCard.tsx](web/src/BeatLastCard.tsx), [SplitBillCard.tsx](web/src/SplitBillCard.tsx), and 5-theme responsive styles in [shop.css](web/src/shop.css).
+- **Post-Final-Edit Verification (All Exited `0`):**
+  - `cd web && npx.cmd tsc -p e2e/tsconfig.json --noEmit && npm.cmd run test:unit && npm.cmd run check && npm.cmd run build`: `E2E_TSC=0`, `2/2` unit, `tsc --noEmit` exit `0`, Vite `2,194` modules in `7.82s`.
+  - `.\.venv\Scripts\python.exe scripts\benchmark_agent.py`: **48/48 PASS (`100.0%`, `0.9067` conformal coverage, `rss=161.3 MB`)**.
+  - `.\.venv\Scripts\python.exe start.py test` (SQLite): **86/86 OK (`168.819s`)**.
+  - `$env:PG_BIN="C:\Program Files\PostgreSQL\17\bin"; .\.venv\Scripts\python.exe scripts\test_postgres.py` (PostgreSQL 17): **86/86 OK (`185.985s`)**.
+  - `.\.venv\Scripts\python.exe scripts\evaluate_deadlines.py`: **59/59 PASS** (`OFFER_SWAP=10`, `NO_SINGLE_SWAP=9`, `KEEP_CART=40`).
+  - Isolated Uvicorn (`TWIGGY_SKIP_DOTENV=1`, port `18770`, stopped): `rss_mb=170.36 MB`, `audit.py --require-eight` **21/21 PASS**, `tests.live_checkout` **PASS**, `npx.cmd playwright test --workers=1 --reporter=line` **50/50 PASS (`7.0m`)** across `1366×900` & `390×844`.
+  - Hygiene: `ZERO_DICT_HITS=0`, `SECRET_HITS=0`, `NATIVE_SELECT_HITS=0`, seed SHA-256 unchanged.
+
+## Earlier 24 December 2026 · Geo-Spatial, Multi-Branch & Voice-Resilience Upgrade (Turns 1 & 2 Complete — Ready for Review)
 
 Starting revision `72d5d93`. Built and verified the zero-dictionary 5-layer geo-spatial & voice disambiguation engine (`app/geo_spatial.py`, Migration v11, `app/critic.py`, `app/*`), bespoke 5-theme UI/UX controls (`web/src/*`), and automated Playwright E2E + live MCP QA suite. `data/twiggy_genie_v1.zip` (SHA-256 `C05D33D4...68F`) and `.env` are untouched; `Twiggy-Genie-Implementation-Playbook (1).pdf` remains untracked.
 

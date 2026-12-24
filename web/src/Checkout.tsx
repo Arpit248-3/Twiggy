@@ -1,8 +1,11 @@
 import {MealChoices,Scorecard,SquadFeast,TasteDNA,Tradeoffs,type Meal,type Trace,type Trade} from "./Decisions";
 import {Guardian} from "./Guardian";
+import {EtaBandBadge} from "./EtaBadge";
+import {BeatLastButton,BeatLastCard,type BeatLastOrderResult} from "./BeatLastCard";
+import {SplitBillCard} from "./SplitBillCard";
 import {useState,useEffect,useRef} from "react";
 import {motion} from "motion/react";
-import {AlertTriangle,Clock3,Flame,Globe,IndianRupee,Leaf,Lock,MapPin,Mic,Navigation,Radar,Route,ShieldAlert,ShieldCheck,SlidersHorizontal,Sparkles,Store,Users,Volume2,VolumeX,X} from "lucide-react";
+import {AlertTriangle,Clock3,Flame,Globe,IndianRupee,Leaf,Lock,MapPin,Mic,Navigation,Radar,ReceiptText,Route,ShieldAlert,ShieldCheck,SlidersHorizontal,Sparkles,Store,Users,Volume2,VolumeX,X} from "lucide-react";
 import {api,RecipientBanner,tool,type Shop,type Cart,type Options,type AreaFence,type SelectedOutlet,type BranchDisambiguation,type WrongLocalityGuard,type VoiceConfirmation,type CorridorSearchResult} from "./Shop";
 import {styles,type Theme} from "./themes";
 import {ThemedSelect} from "./ThemedSelect";
@@ -40,6 +43,7 @@ function Receipt({cart}:{cart:Cart}){
   return <div className="receipt">
     {cart.lines.map(l=><p key={l.id}>{l.quantity} × {l.name} · ₹{l.price*l.quantity}</p>)}
     <b>₹{cart.total} · about {cart.eta_min} min · {cart.city}</b>
+    {cart.eta_band&&<div style={{marginBlock:"4px"}}><EtaBandBadge band={cart.eta_band} compact/></div>}
     <small>Basket limit ₹{cart.budget} · No fees</small>
   </div>
 }
@@ -56,6 +60,7 @@ export function Live({shop,history=false}:{shop:Shop,history?:boolean}){
   const [orders,setOrders]=useState<Order[]>([]);
   const [online,setOnline]=useState(false);
   const [failed,setFailed]=useState(false);
+  const [splitOrderId,setSplitOrderId]=useState<string|null>(null);
   const refresh=()=>api<Order[]>("orders").then(o=>{setOrders(o);setFailed(false)}).catch(()=>setFailed(true));
   useEffect(()=>{
     void refresh();
@@ -102,10 +107,17 @@ export function Live({shop,history=false}:{shop:Shop,history?:boolean}){
         </div>}
         {history&&<Receipt cart={o.cart}/>}
         <ol>{o.events.map(e=><li key={e.id}>{clock(e.at)} IST · {statusName(e.status)}</li>)}</ol>
-        {o.can_cancel&&<button disabled={shop.busy} onClick={()=>shop.run(async()=>{
-          const result=await tool<{code:string,message:string}>("cancel_order",{order_id:o.order_id});
-          await refresh();if(result.code!=="OK")throw Error(result.message)
-        })}>Cancel simulated order</button>}
+        <div className="pair" style={{marginBlock:"6px 0"}}>
+          {o.can_cancel&&<button disabled={shop.busy} onClick={()=>shop.run(async()=>{
+            const result=await tool<{code:string,message:string}>("cancel_order",{order_id:o.order_id});
+            await refresh();if(result.code!=="OK")throw Error(result.message)
+          })}>Cancel simulated order</button>}
+          {history&&<button type="button" className="chipBtn" aria-expanded={splitOrderId===o.order_id}
+            onClick={()=>setSplitOrderId(prev=>prev===o.order_id?null:o.order_id)}>
+            <ReceiptText size={13}/> Split Bill &amp; UPI QR
+          </button>}
+        </div>
+        {history&&splitOrderId===o.order_id&&<SplitBillCard orderId={o.order_id}/>}
       </article>;
     })}
   </section>
@@ -180,6 +192,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   const [showFenceMap,setShowFenceMap]=useState(false);
   const [fenceSuggestedRadius,setFenceSuggestedRadius]=useState<number|null>(null);
   const [lastVoiceQuery,setLastVoiceQuery]=useState("");
+  const [beatLast,setBeatLast]=useState<BeatLastOrderResult|null>(null);
   const controller=useRef<AbortController|null>(null);
   const langTriggerRef=useRef<HTMLDivElement>(null);
   const askInputRef=useRef<HTMLInputElement>(null);
@@ -218,7 +231,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
       const abort=new AbortController();controller.current=abort;
       setMeal(undefined);setAudit(undefined);setCards([]);
       setTrace([]);setNotice("");setReview(null);setIgnoredRaws([]);setPreferencePrompt(null);setRecipientPrompt(null);
-      setBranchDisambig(null);setWrongLocality(null);setVoiceConfirm(null);setVoicePickMap(false);setCorridorResult(null);
+      setBranchDisambig(null);setWrongLocality(null);setVoiceConfirm(null);setVoicePickMap(false);setCorridorResult(null);setBeatLast(null);
       voice.clearVoiceState();
       if(text){setMessages(m=>[...m,{role:"user",content:text}]);setDraft("")}
       let finished=false,ordered=false,reply="",outcome="";
@@ -309,6 +322,9 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
               case "corridor_results":
                 setCorridorResult(event);
                 setShowCorridor(true);
+                break;
+              case "beat_last_order":
+                setBeatLast(event);
                 break;
               case "notice":outcome=event.message;setNotice(outcome);break;
               case "error":outcome=event.message;setNotice(outcome);if(text)setDraft(text);break;
@@ -565,6 +581,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
       </div>}
       <div className="decisionTools">
         <SquadFeast shop={shop}/>
+        <BeatLastButton shop={shop} onResult={setBeatLast}/>
         <TasteDNA shop={shop} compact/>
         <button type="button" className={"corridorToggleBtn"+(showCorridor?" active":"")} aria-expanded={showCorridor}
           onClick={()=>setShowCorridor(x=>!x)}>
@@ -653,6 +670,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
           </div>
         </div>}
       </article>}
+      {beatLast&&<BeatLastCard shop={shop} data={beatLast} onClose={()=>setBeatLast(null)}/>}
       {meal&&<MealChoices key={meal.draft_id} meal={meal} shop={shop}/>}
       <Tradeoffs cards={cards} shop={shop}/>
       {!review&&<Scorecard data={audit}/>}

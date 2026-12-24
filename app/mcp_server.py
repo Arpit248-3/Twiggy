@@ -3,14 +3,16 @@ import json
 from typing import Any
 from mcp.server.fastmcp import Context
 
-from . import decisions,ml_allergens
+from . import decisions, ml_allergens, ops
 from .auth import owner_id
 from .catalogue import Filters
 from .commerce import locked
 from .data import engine
-from .ml_bandit import Bandit,feedback,Feedback
-from .planner import Paste,Squad,parse_diners,sanitize
+from .ml_bandit import Bandit, feedback, Feedback
+from .planner import Paste, Squad, parse_diners, sanitize
 from .decisions import Meal
+from .migrations import orders
+from .solvers import compute_squad_split_bill
 
 
 def register(mcp):
@@ -77,6 +79,12 @@ def register(mcp):
         with engine.connect() as db:
             return json.dumps(Bandit(db,uid).dna())
 
+    @mcp.resource("twiggy://ops/metrics",mime_type="application/json")
+    def ops_metrics()->str:
+        """Live aggregated AgentOps telemetry, cache hits and probe health."""
+        uid=owner_id(mcp.get_context())
+        return json.dumps(ops.get_ops_metrics_payload(uid))
+
     @mcp.prompt()
     def plan_meal_combo()->str:
         return ("Read twiggy://session/constraints. Call meal_options without count, ask for a feasible size, "
@@ -89,7 +97,23 @@ def register(mcp):
 
 
 def install(app,via_mcp):
-    from fastapi import Request
+    from fastapi import HTTPException, Request
+    from pydantic import BaseModel, ConfigDict, Field
+    from sqlalchemy import select
+    from starlette.concurrency import run_in_threadpool
+    from . import auth
+
+    class SplitBillRequest(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        order_id: str | None = Field(default=None, max_length=64)
+        diner_items: list[dict[str, Any]] | None = None
+        subtotal: float | None = Field(default=None, ge=0)
+        delivery_fee: float = Field(default=0.0, ge=0, le=5000)
+        gst: float = Field(default=0.0, ge=0, le=5000)
+        discount: float = Field(default=0.0, ge=0, le=10000)
+        grand_total: float | None = Field(default=None, ge=0)
+        vpa: str = Field(default="", max_length=120)
+        payee_name: str = Field(default="Squad Host", max_length=60)
 
     @app.post("/api/meal/solve")
     async def meal(request:Request,body:Meal):
@@ -102,6 +126,48 @@ def install(app,via_mcp):
     @app.post("/api/squad/solve")
     async def solve(request:Request,body:Squad):
         return await via_mcp(request,"squad_options",{"request":body.model_dump()})
+
+    @app.post("/api/squad/split-bill")
+    async def squad_split_bill(request: Request, body: SplitBillRequest):
+        user = await run_in_threadpool(auth.owner, request)
+        items = body.diner_items
+        if body.order_id:
+            def _load_order():
+                with engine.connect() as conn:
+                    row = conn.execute(
+                        select(orders).where(orders.c.id == body.order_id, orders.c.user_id == user.id)
+                    ).mappings().first()
+                    if not row:
+                        return None
+                    lines = list((row["cart"] or {}).get("lines") or [])
+                    return [
+                        {
+                            "diner_name": l.get("diner_name") or f"Item {i+1}",
+                            "dish_name": l["name"],
+                            "quantity": int(l.get("quantity", 1)),
+                            "price": int(l["price"]),
+                        }
+                        for i, l in enumerate(lines)
+                    ]
+            loaded = await run_in_threadpool(_load_order)
+            if loaded is None:
+                raise HTTPException(404, "Order not found for split-bill calculation.")
+            items = loaded
+        if not items:
+            raise HTTPException(422, "Provide diner_items or a valid placed order_id.")
+        try:
+            return compute_squad_split_bill(
+                items,
+                subtotal=body.subtotal,
+                delivery_fee=body.delivery_fee,
+                gst=body.gst,
+                discount=body.discount,
+                grand_total=body.grand_total,
+                vpa=body.vpa,
+                payee_name=body.payee_name,
+            )
+        except ValueError as err:
+            raise HTTPException(422, str(err)) from err
 
     @app.post("/api/proposals/load")
     async def load(request:Request,body:dict):

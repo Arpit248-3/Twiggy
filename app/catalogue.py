@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from .data import Delivery, Profile, dishes, engine, restaurants
-from . import ml_allergens
+from . import ml_allergens, ml_eta, ml_location
 
 
 def unverified_custom_terms(terms: list[str]) -> list[str]:
@@ -27,6 +27,7 @@ class Dish(BaseModel):
     rating: float
     prep_minutes: int
     eta_min: int
+    eta_band: dict | None = None
     restrictions: list[str]
     restriction_details: list[str] = []
     advisories: list[str] = []
@@ -186,9 +187,11 @@ def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None =
             extra_dishes=extra_pairs,
         )
     unverified = unverified_custom_terms(getattr(p, "custom_allergens", []) or [])
+    dl_min = ml_eta.deadline_minutes_from_limits(limits, now_ts=now)
     result = []
     for s in stores:
         minutes = travel(s, pin)
+        dist_km = ml_location.haversine_km(pin[0], pin[1], float(s["lat"]), float(s["lng"])) if (s.get("lat") is not None and s.get("lng") is not None) else max(0.3, minutes * 20.0 / 60.0)
         items = []
         for d in by_id[s["id"]]:
             flags, details, adv = restrictions_detailed(d, s, p, safety_ctx)
@@ -215,7 +218,14 @@ def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None =
                     f.max_eta_min is not None and eta > f.max_eta_min
                 ):
                     continue
-            items.append(Dish(**d, eta_min=eta, restrictions=flags, restriction_details=details, advisories=adv))
+            band = ml_eta.predict_eta_band(
+                eta_min=eta,
+                prep_minutes=d["prep_minutes"],
+                travel_min=minutes,
+                distance_km=dist_km,
+                deadline_minutes=dl_min,
+            )
+            items.append(Dish(**d, eta_min=eta, eta_band=band, restrictions=flags, restriction_details=details, advisories=adv))
         if items:
             items.sort(key=lambda x: (-x.rating, x.eta_min, x.price, x.id))
             result.append(

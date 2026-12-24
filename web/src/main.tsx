@@ -1,4 +1,5 @@
 import {Tradeoffs,type Trade} from "./Decisions";
+import {EtaBandBadge,type EtaBand} from "./EtaBadge";
 import { api, Add, ShopBar, useShop, type AreaFence } from "./Shop";
 import { CorridorPanel } from "./CorridorPanel";
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
@@ -45,6 +46,7 @@ export type Dish = {
   price: number;
   spice_level: number;
   eta_min: number;
+  eta_band?: EtaBand | null;
   prep_minutes: number;
   rating: number;
   restrictions: string[];
@@ -371,6 +373,7 @@ function ResultsPanel({
                       <span className="legend travel">
                         Travel {d.eta_min - d.prep_minutes}m
                       </span>
+                      {d.eta_band && <EtaBandBadge band={d.eta_band} compact />}
                     </>
                   ) : (
                     <>

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from .auth import digest, owner_id
 from .commerce import Cart, Line, locked, deny
 from .data import dishes
+from . import ml_eta
 
 
 class Alternative(BaseModel):
@@ -28,6 +29,8 @@ class Plan(BaseModel):
     latest_checkout: int | None
     arrival: int
     alternatives: list[Alternative]=[]
+    eta_band: dict | None = None
+    deadline_risk_advisory: dict | None = None
 
 
 def family(name):
@@ -38,9 +41,20 @@ def plan(b,now=None):
     now=time.time() if now is None else now
     cart=b.calculate(now=now)
     deadline=cart.limits.deadline
+    dl_min=ml_eta.deadline_minutes_from_limits(cart.limits,now_ts=now)
     decision=Plan(action="KEEP_CART" if cart.code=="OK" else "NO_SINGLE_SWAP",
                   cart=cart,checked_at=int(now),arrival=int(now)+cart.eta_min*60,
-                  latest_checkout=deadline-cart.eta_min*60 if deadline is not None else None)
+                  latest_checkout=deadline-cart.eta_min*60 if deadline is not None else None,
+                  eta_band=cart.eta_band)
+    if decision.action=="KEEP_CART" and cart.eta_band and cart.eta_band.get("on_time_prob") is not None and float(cart.eta_band["on_time_prob"])<0.75:
+        from .catalogue import Filters, read
+        eligible=read(b.profile,filters=Filters(),limits=b.limits,active_dislikes=cart.active_dislikes,area_fence=getattr(b,"area_fence",None))
+        decision.deadline_risk_advisory=ml_eta.build_deadline_risk_advisory(
+            current_eta_band=cart.eta_band,
+            eligible_menus=eligible,
+            deadline_minutes=dl_min,
+            current_dish_ids={l.id for l in cart.lines},
+        )
     if cart.code not in {"DEADLINE_MISSED","ETA_EXCEEDED","BUDGET_EXCEEDED"}:
         return decision
     menu=b.conn.execute(select(dishes).where(dishes.c.restaurant_id==cart.restaurant_id)

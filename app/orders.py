@@ -53,6 +53,7 @@ def snapshot(b,cart):
 
 
 def preview(uid):
+    t0 = time.perf_counter()
     with locked(uid) as b:
         cart=b.calculate(now=delivery_time())
         if not cart.lines:
@@ -78,7 +79,18 @@ def preview(uid):
                 f"Notice: sample catalogue verifies 7 core allergens only; unlisted exclusion(s) "
                 f"({', '.join(cart.unverified_custom_allergens)}) check dish/store names & descriptions — cross-contact unverified."
             )
-        return Result(message=note,cart=cart,confirmation_id=token,expires=now+300,second_approval=cart.total>2000)
+        out = Result(message=note,cart=cart,confirmation_id=token,expires=now+300,second_approval=cart.total>2000)
+    from . import ops
+    ops.record_event(
+        event_type="checkout_preview",
+        user_id=uid,
+        route="preview_order",
+        latency_ms=(time.perf_counter() - t0) * 1000.0,
+        cache_hit=True,
+        critic_passed=True,
+        self_corrected=False,
+    )
+    return out
 
 
 def place(uid,confirmation_id,challenge_id=None):

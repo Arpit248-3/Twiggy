@@ -3,13 +3,15 @@ import {CheckCircle2, Dna, ShieldAlert, Users, ArrowUpRight, Plus} from "lucide-
 import {motion,useReducedMotion} from "motion/react";
 import {api,type Shop,type Cart} from "./Shop";
 import {ThemedSelect} from "./ThemedSelect";
+import {EtaBandBadge,type EtaBand} from "./EtaBadge";
+import {SplitBillCard,type SplitBill} from "./SplitBillCard";
 import "./decisions.css";
 
 export type Trace={verified:boolean,self_corrected:boolean,correction_reason:string,plan:{goal_summary:string},
   tool_steps:{name:string,code:string}[],taste_dna_used:boolean,slack_minutes:number|null,
   critic_checks:{name:string,passed:boolean}[],unverified_custom_allergens:string[],injection_warnings:string[]};
 type Item={id:string,name:string,price:number,diner_name?:string};
-type Proposal={proposal_id:string,restaurant:string,items:Item[],total_price:number,eta_min:number,avg_rating:number,
+type Proposal={proposal_id:string,restaurant:string,items:Item[],total_price:number,eta_min:number,eta_band?:EtaBand|null,avg_rating:number,
   budget_remaining:number,critic_verdict:Trace};
 export type Meal={draft_id:string,budget:number,options:{count:number,feasible:boolean,min_price:number|null,
   budget_delta?:number,best_rating:number|null,sample_preview:string[],reason_if_infeasible:string}[],proposals?:Proposal[],message?:string};
@@ -74,7 +76,10 @@ export function Tradeoffs({cards,shop,onApply}:{cards?:Trade[],shop:Shop,onApply
 
 function BasketOffer({p,shop,group=false}:{p:Proposal,shop:Shop,group?:boolean}){
   return <article className="decision proposal"><b>{p.restaurant}</b>
-    <small>{p.avg_rating.toFixed(1)} ★ average · {p.eta_min} min</small>
+    <div className="pair" style={{marginBlock:"2px 4px",justifyContent:"space-between"}}>
+      <small>{p.avg_rating.toFixed(1)} ★ average · {p.eta_min} min</small>
+      {p.eta_band&&<EtaBandBadge band={p.eta_band} compact/>}
+    </div>
     {p.items.map((d,i)=><div className="splitRow" key={i}><span>{d.diner_name&&<strong>{d.diner_name} · </strong>}{d.name}</span><b>₹{d.price}</b></div>)}
     <p><b>₹{p.total_price} total</b> · ₹{p.budget_remaining} left</p>
     <Scorecard data={p.critic_verdict}/>
@@ -103,7 +108,7 @@ export function MealChoices({meal,shop}:{meal:Meal,shop:Shop}){
 }
 
 const empty=():Person=>({diner_name:"",diet:"nonveg",allergies:[],dislikes:[],preference_query:"",max_share:null});
-type Result=Proposal&{conflict:boolean,message?:string,bottlenecks?:{diner_name:string,reason:string}[]};
+type Result=Proposal&{conflict:boolean,message?:string,bottlenecks?:{diner_name:string,reason:string}[],split_bill?:SplitBill|null};
 export function SquadFeast({shop}:{shop:Shop}){
   const [open,toggle]=useState(false);
   const [people,set]=useState<Person[]>([empty(),empty()]);
@@ -144,7 +149,11 @@ export function SquadFeast({shop}:{shop:Shop}){
           allergies:p.allergies.map(s=>s.trim()).filter(Boolean),dislikes:p.dislikes.map(s=>s.trim()).filter(Boolean)})),
           paste_id:origin,group_budget:cap?Number(cap):null})))}>Find a shared kitchen</button>
       {result&&(result.conflict?<p role="status">{result.message} {result.bottlenecks?.map(d=>d.diner_name+" · "+d.reason).join(", ")}</p>:
-        <BasketOffer p={result} shop={shop} group/>)}
+        <><BasketOffer p={result} shop={shop} group/>
+        {result.split_bill&&<SplitBillCard
+          initialSplit={result.split_bill}
+          dinerItems={result.items.map(it=>({diner_name:it.diner_name||"Diner",dish_name:it.name,price:it.price}))}
+        />}</>)}
     </div>}
   </section>
 }

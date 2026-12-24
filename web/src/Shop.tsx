@@ -1,7 +1,10 @@
 import {TasteDNA} from "./Decisions";
 import {Checkout,Live,Usual} from "./Checkout";
+import {AgentOpsDrawer} from "./AgentOpsDrawer";
+import {BeatLastButton,BeatLastCard,type BeatLastOrderResult} from "./BeatLastCard";
+import {EtaBandBadge,type EtaBand} from "./EtaBadge";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ShoppingBag, UserRound, X, Lock, Unlock, MapPin, ShieldAlert, ShieldCheck, Leaf, ArrowRightLeft, Users, Trash2, Sparkles, SlidersHorizontal } from "lucide-react";
+import { Activity, ShoppingBag, UserRound, X, Lock, Unlock, MapPin, ShieldAlert, ShieldCheck, Leaf, ArrowRightLeft, Users, Trash2, Sparkles, SlidersHorizontal } from "lucide-react";
 import type { Dish, Menu } from "./main";
 import type { Theme } from "./themes";
 import { ThemedSelect } from "./ThemedSelect";
@@ -63,7 +66,7 @@ type Line = Dish & {quantity:number,locked:boolean};
 export type Cart = {diet:string, allergens:string[], custom_allergens?:string[], dislikes?:DislikeItem[], active_dislikes?:string[], unverified_custom_allergens?:string[], restriction_details?:string[],
     recipient_name?:string|null, recipient_label?:string|null, delivery_city?:string|null,
     version:number, code:string,message:string,lines:Line[],total:number,over_by?:number,
-    eta_min:number, travel_min:number, restaurant_id:string,city:string,budget:number,limits:Record<string,unknown>};
+    eta_min:number, eta_band?:EtaBand|null, travel_min:number, restaurant_id:string,city:string,budget:number,limits:Record<string,unknown>};
 export async function api<T>(path:string,body?:unknown,method?:"GET"|"POST"|"DELETE"):Promise<T>{
   const m=method||(body?"POST":"GET");
   const response = await fetch("/api/"+path,{method:m,
@@ -667,6 +670,7 @@ function Basket({shop,theme="ember"}:{shop:Shop,theme?:Theme}){
       </article>
     })}
     <h3>₹{cart.total} · {cart.eta_min} min estimated</h3>
+    {cart.eta_band&&<div style={{marginBottom:"6px"}}><EtaBandBadge band={cart.eta_band}/></div>}
     <small>Includes {cart.travel_min} min travel to {cart.city} · ₹{cart.budget} limit</small>
     {cart.message&&<p role="alert">{cart.message}</p>}
     <Checkout shop={shop} theme={theme}/>
@@ -677,6 +681,8 @@ function Basket({shop,theme="ember"}:{shop:Shop,theme?:Theme}){
 export function ShopBar({shop,opts,theme="ember"}:{shop:Shop,opts:Options,theme?:Theme}){
   const dialog=useRef<HTMLDialogElement>(null);
   const lastFocused=useRef<HTMLElement|null>(null);
+  const [opsOpen,setOpsOpen]=useState(false);
+  const [ordersBeat,setOrdersBeat]=useState<BeatLastOrderResult|null>(null);
   const {account,panel,open,setPanel,cart}=shop;
   useEffect(()=>{
     if(panel){
@@ -695,12 +701,16 @@ export function ShopBar({shop,opts,theme="ember"}:{shop:Shop,opts:Options,theme?
     }
   },[panel]);
   return <div className="shop">
-    <div className="pair shopBar">
-      <span>{account?(shop.activeRecipient?`For ${shop.activeRecipient.recipient_name} · ${shop.activeRecipient.city}`:"Saved preferences · "+account.profile.diet):"Guest browsing · Sign in to order"}</span>
-      <button onClick={()=>open(account?"Profile":"Sign in")}><UserRound size={16}/>{account?"Profile":"Sign in"}</button>
-      {account&&<><button onClick={()=>open("Genie")}>Genie</button><button onClick={()=>open("Orders")}>Orders</button></>}
-      {account&&<button className="solid" onClick={()=>open("Cart")}><ShoppingBag size={16}/>Cart · ₹{cart?.total??"…"}</button>}
+    <div className="shopBarGroup">
+      <div className="pair shopBar">
+        <span>{account?(shop.activeRecipient?`For ${shop.activeRecipient.recipient_name} · ${shop.activeRecipient.city}`:"Saved preferences · "+account.profile.diet):"Guest browsing · Sign in to order"}</span>
+        <button onClick={()=>open(account?"Profile":"Sign in")}><UserRound size={16}/>{account?"Profile":"Sign in"}</button>
+        {account&&<><button onClick={()=>open("Genie")}>Genie</button><button onClick={()=>open("Orders")}>Orders</button></>}
+        {account&&<button className="solid" onClick={()=>open("Cart")}><ShoppingBag size={16}/>Cart · ₹{cart?.total??"…"}</button>}
+      </div>
+      <button type="button" className="inspectGenieBtn" onClick={()=>setOpsOpen(true)}><Activity size={16}/>Inspect Genie</button>
     </div>
+    <AgentOpsDrawer open={opsOpen} onClose={()=>setOpsOpen(false)} shop={shop}/>
     <RecipientBanner shop={shop}/>
     {!panel&&shop.error&&<p role="alert">{shop.error}</p>}
     {panel&&<dialog className="drawer" aria-label={panel} ref={dialog}
@@ -713,7 +723,7 @@ export function ShopBar({shop,opts,theme="ember"}:{shop:Shop,opts:Options,theme?
       <div className="pair drawerHead"><h2>{panel}</h2><button aria-label="Close panel" onClick={()=>setPanel("")}><X size={18}/></button></div>
       {shop.error&&<p role="alert">{shop.error}</p>}
       {shop.busy&&<small role="status">Updating…</small>}
-      {panel==="Orders"?<><Usual shop={shop}/><Live shop={shop} history/></>:panel==="Genie"?<Checkout chat shop={shop} opts={opts} theme={theme}/>:panel==="Cart"?<Basket shop={shop} theme={theme}/>:<AccountForm shop={shop} opts={opts}/>}
+      {panel==="Orders"?<><div className="ordersBeatBar"><BeatLastButton shop={shop} onResult={setOrdersBeat}/></div><BeatLastCard shop={shop} data={ordersBeat} onClose={()=>setOrdersBeat(null)}/><Usual shop={shop}/><Live shop={shop} history/></>:panel==="Genie"?<Checkout chat shop={shop} opts={opts} theme={theme}/>:panel==="Cart"?<Basket shop={shop} theme={theme}/>:<AccountForm shop={shop} opts={opts}/>}
     </dialog>}
   </div>
 }

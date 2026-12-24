@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import type { Dish, Menu } from "./main";
+import { EtaBandBadge } from "./EtaBadge";
 import { tiltEvents } from "./interactions";
 
 /** The v1 menu can append both a regional label and a serving size. */
@@ -331,6 +332,11 @@ export function Kitchen({
               {dish.prep_minutes} min prep + {dish.eta_min - dish.prep_minutes}{" "}
               min travel
             </small>
+            {dish.eta_band && (
+              <div style={{ marginTop: "6px" }}>
+                <EtaBandBadge band={dish.eta_band} />
+              </div>
+            )}
             <Ingredients dish={dish} />
           </div>
           {action?.(dish)}
@@ -397,6 +403,7 @@ export function Kitchen({
                 {d.id} · {d.veg_type} · Spice {d.spice_level}/5 · {d.eta_min}{" "}
                 min · ★ {d.rating}
               </small>
+              {d.eta_band && <EtaBandBadge band={d.eta_band} compact />}
               <Ingredients dish={d} />
             </span>
             <ChevronRight size={18} />

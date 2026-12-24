@@ -170,3 +170,164 @@ def solve_squad_feast(menus_by_diner,diners,budget):
                     message=f"No single kitchen fits. Closest covers {max(0,closest[0])}/{len(diners)} diners.")
     items=[dict(d,diner_name=person["diner_name"]) for d,person in zip(best[3],diners)]
     return dict(conflict=False,**proposal(best[2],items,budget))
+
+
+def _hamilton_apportion_paise(total_paise: int, weights: list[int]) -> list[int]:
+    """Largest Remainder Method (Hamilton apportionment) guaranteeing exact integer paise sum."""
+    if not weights:
+        return []
+    sign = -1 if total_paise < 0 else 1
+    abs_total = abs(int(total_paise))
+    w_sum = sum(max(0, int(w)) for w in weights)
+    if w_sum <= 0:
+        weights = [1] * len(weights)
+        w_sum = len(weights)
+
+    floors: list[int] = []
+    remainders: list[tuple[int, int, int]] = []
+    for idx, w in enumerate(weights):
+        num = abs_total * max(0, int(w))
+        q, rem = divmod(num, w_sum)
+        floors.append(q)
+        # Deterministic tie-breaker: largest remainder, smaller weight, earlier index
+        remainders.append((-rem, int(w), idx))
+
+    leftover = abs_total - sum(floors)
+    for _, _, idx in sorted(remainders)[:leftover]:
+        floors[idx] += 1
+    return [sign * x for x in floors]
+
+
+def build_upi_share_uri(vpa: str, payee_name: str, amount: float, note: str = "Twiggy Squad Split") -> str:
+    """Build strict NPCI-formatted upi://pay URI (no bank settlement or payment verification claim)."""
+    from urllib.parse import quote
+
+    clean_vpa = (vpa or "").strip()
+    if not re.fullmatch(r"^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$", clean_vpa):
+        raise ValueError("Invalid UPI VPA format (expected handle@bank).")
+    amt = round(float(amount), 2)
+    if amt <= 0:
+        raise ValueError("UPI share amount must exceed zero.")
+    clean_name = (" ".join((payee_name or "Squad Host").strip().split()) or "Squad Host")[:60]
+    clean_note = (" ".join((note or "Twiggy Squad Split").strip().split()) or "Twiggy Squad Split")[:80]
+    return (
+        f"upi://pay?pa={quote(clean_vpa, safe='@._-')}"
+        f"&pn={quote(clean_name)}"
+        f"&am={amt:.2f}"
+        f"&cu=INR"
+        f"&tn={quote(clean_note)}"
+    )
+
+
+def compute_squad_split_bill(
+    diner_items: list[dict],
+    subtotal: float | None = None,
+    delivery_fee: float = 0.0,
+    gst: float = 0.0,
+    discount: float = 0.0,
+    grand_total: float | None = None,
+    vpa: str = "",
+    payee_name: str = "Squad Host",
+) -> dict:
+    """Compute exact proportional split-bill shares via Largest Remainder with zero rounding drift."""
+    if not diner_items:
+        raise ValueError("Provide at least one diner item to split.")
+
+    norm_diners: list[dict] = []
+    for row in diner_items:
+        dname = str(row.get("diner_name") or row.get("name") or "Diner").strip()
+        qty = int(row.get("quantity", 1) or 1)
+        unit_p = float(row.get("price", row.get("item_subtotal", 0)) or 0)
+        line_sub = float(row["item_subtotal"]) if row.get("item_subtotal") is not None else unit_p * qty
+        paise_sub = int(round(max(0.0, line_sub) * 100))
+        norm_diners.append(
+            {
+                "diner_name": dname,
+                "dish_name": str(row.get("dish_name") or row.get("name") or "Dish"),
+                "quantity": qty,
+                "item_subtotal_paise": paise_sub,
+            }
+        )
+
+    item_sum_p = sum(d["item_subtotal_paise"] for d in norm_diners)
+    sub_p = item_sum_p if subtotal is None else int(round(float(subtotal) * 100))
+    fee_p = int(round(float(delivery_fee) * 100))
+    gst_p = int(round(float(gst) * 100))
+    disc_p = int(round(float(discount) * 100))
+    computed_grand_p = sub_p + fee_p + gst_p - disc_p
+    grand_p = computed_grand_p if grand_total is None else int(round(float(grand_total) * 100))
+
+    weights = [d["item_subtotal_paise"] for d in norm_diners]
+    base_shares = norm_diners if sub_p == item_sum_p else None
+    item_alloc = weights if base_shares is not None else _hamilton_apportion_paise(sub_p, weights)
+    fee_alloc = _hamilton_apportion_paise(fee_p, weights)
+    gst_alloc = _hamilton_apportion_paise(gst_p, weights)
+    disc_alloc = _hamilton_apportion_paise(disc_p, weights)
+
+    raw_tot_alloc = [item_alloc[i] + fee_alloc[i] + gst_alloc[i] - disc_alloc[i] for i in range(len(norm_diners))]
+    if sum(raw_tot_alloc) != grand_p:
+        extra_delta = grand_p - sum(raw_tot_alloc)
+        delta_alloc = _hamilton_apportion_paise(extra_delta, weights)
+        raw_tot_alloc = [raw_tot_alloc[i] + delta_alloc[i] for i in range(len(norm_diners))]
+
+    # Exact rounding conservation guarantee: sum(share_paise) == grand_p
+    assert sum(raw_tot_alloc) == grand_p
+
+    clean_vpa = (vpa or "").strip()
+    valid_vpa = False
+    if clean_vpa:
+        if not re.fullmatch(r"^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$", clean_vpa):
+            raise ValueError("Invalid UPI VPA format (expected handle@bank).")
+        valid_vpa = True
+
+    shares: list[dict] = []
+    wa_lines = [f"Twiggy Squad Split · Total ₹{grand_p / 100:.2f}"]
+    for i, d in enumerate(norm_diners):
+        exact_rupees = round(raw_tot_alloc[i] / 100.0, 2)
+        item_r = round(item_alloc[i] / 100.0, 2)
+        fee_r = round(fee_alloc[i] / 100.0, 2)
+        gst_r = round(gst_alloc[i] / 100.0, 2)
+        disc_r = round(disc_alloc[i] / 100.0, 2)
+        upi_uri = (
+            build_upi_share_uri(clean_vpa, payee_name, exact_rupees, f"Twiggy split {d['diner_name']}")
+            if valid_vpa and exact_rupees > 0
+            else None
+        )
+        shares.append(
+            {
+                "diner_name": d["diner_name"],
+                "dish_name": d["dish_name"],
+                "item_subtotal": item_r,
+                "delivery_share": fee_r,
+                "gst_share": gst_r,
+                "discount_share": disc_r,
+                "exact_share": exact_rupees,
+                "exact_share_paise": raw_tot_alloc[i],
+                "upi_uri": upi_uri,
+            }
+        )
+        extra_parts = []
+        if fee_r:
+            extra_parts.append(f"+₹{fee_r:.2f} del")
+        if gst_r:
+            extra_parts.append(f"+₹{gst_r:.2f} GST")
+        if disc_r:
+            extra_parts.append(f"-₹{disc_r:.2f} disc")
+        extra_txt = f" ({', '.join(extra_parts)})" if extra_parts else ""
+        wa_lines.append(f"- {d['diner_name']}: {d['dish_name']} · ₹{item_r:.2f}{extra_txt} => ₹{exact_rupees:.2f}")
+
+    wa_lines.append("Note: Simulated order calculation only; settle UPI externally if collecting from friends.")
+    return {
+        "subtotal": round(sub_p / 100.0, 2),
+        "delivery_fee": round(fee_p / 100.0, 2),
+        "gst": round(gst_p / 100.0, 2),
+        "discount": round(disc_p / 100.0, 2),
+        "grand_total": round(grand_p / 100.0, 2),
+        "grand_total_paise": grand_p,
+        "sum_of_shares_paise": sum(raw_tot_alloc),
+        "conservation_ok": sum(raw_tot_alloc) == grand_p,
+        "shares": shares,
+        "whatsapp_text": "\n".join(wa_lines),
+        "upi_vpa": clean_vpa if valid_vpa else None,
+        "simulation_disclaimer": "Manual settlement / UPI link share only — Twiggy does not verify bank payments.",
+    }

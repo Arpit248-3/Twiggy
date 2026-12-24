@@ -537,8 +537,18 @@ async def _resolve_via_llm_geo(http: httpx.AsyncClient, raw_query: str) -> dict[
 
 async def resolve_city_name_async(text_or_token: str) -> dict[str, Any]:
     """Full 4-signal resolver: Exact/Cache -> Offline TFIDF/Phonetic -> OSM/Photon+Haversine -> Embeddings/LLM."""
+    from . import ops
+    t_city = time.perf_counter()
     sync_hit = await run_in_threadpool(resolve_city_name_sync, text_or_token)
     if sync_hit["relation"] in ("exact", "phonetic_ml") or sync_hit["source"] != "none":
+        if sync_hit.get("source") == "cache":
+            ops.record_event(
+                event_type="city_resolution",
+                route="city_cache",
+                latency_ms=(time.perf_counter() - t_city) * 1000.0,
+                cache_hit=True,
+                meta={"relation": sync_hit.get("relation")},
+            )
         return sync_hit
 
     norm = " ".join(text_or_token.strip().casefold().split())
@@ -575,11 +585,25 @@ async def resolve_city_name_async(text_or_token: str) -> dict[str, Any]:
                     "serviceable": False,
                 }
             await run_in_threadpool(_cache_write, norm, res)
+            ops.record_event(
+                event_type="city_resolution",
+                route=str(src),
+                latency_ms=(time.perf_counter() - t_city) * 1000.0,
+                cache_hit=False,
+                meta={"relation": res.get("relation")},
+            )
             return res
 
         llm_res = await _resolve_via_llm_geo(http, text_or_token.strip())
         if llm_res is not None:
             await run_in_threadpool(_cache_write, norm, llm_res)
+            ops.record_event(
+                event_type="city_resolution",
+                route="llm_reasoner",
+                latency_ms=(time.perf_counter() - t_city) * 1000.0,
+                cache_hit=False,
+                meta={"relation": llm_res.get("relation")},
+            )
             return llm_res
 
     return sync_hit

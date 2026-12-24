@@ -21,7 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import asyncio
-from . import ml_bandit,mcp_server
+from . import ml_bandit, ml_eta, mcp_server, ops, reorder_memory
 from .catalogue import Filters, Menu, Search, read, search
 from . import auth, commerce, geo_spatial, ml_allergens, ml_location, orders, preferences, tracking, guardian, translate
 from .data import ROOT, as_profile, Profile, choices, new_guest, resolve, seed
@@ -120,6 +120,7 @@ async def lifespan(app):
         ml_location.get_city_centroids()
         geo_spatial.ensure_spatial_index()
         ml_allergens.ensure_trained()
+        ml_eta.ensure_calibrated()
         app.state.ready=True
 
     async def background():
@@ -144,6 +145,8 @@ app.include_router(auth.router)
 app.include_router(preferences.router)
 app.include_router(ml_location.router)
 app.include_router(geo_spatial.router)
+app.include_router(ops.router)
+app.include_router(reorder_memory.router)
 app.include_router(tracking.router)
 app.include_router(translate.router)
 

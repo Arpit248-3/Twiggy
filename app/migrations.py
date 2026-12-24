@@ -181,6 +181,21 @@ user_geo_session = Table("user_geo_session", schema,
     Column("voice_retry_count", Integer, nullable=False, default=0),
     Column("updated_at", String, nullable=True))
 
+agent_ops_events = Table("agent_ops_events", schema,
+    Column("id", String, primary_key=True),
+    Column("user_id", String, index=True, nullable=True),
+    Column("event_type", String, nullable=False),
+    Column("route", String, nullable=True),
+    Column("latency_ms", Float, nullable=True),
+    Column("llm_provider", String, nullable=True),
+    Column("est_cost_inr", Float, nullable=True),
+    Column("cache_hit", Integer, nullable=True),
+    Column("critic_passed", Integer, nullable=True),
+    Column("self_corrected", Integer, nullable=True),
+    Column("injection_blocked", Integer, nullable=True),
+    Column("meta_json", String, nullable=True),
+    Column("created_at", String, nullable=True))
+
 
 def invalidate_reviews(conn, uid):
     conn.execute(quotes.update().where(quotes.c.user_id==uid,
@@ -253,3 +268,7 @@ def migrate(conn):
         for table in (geo_locality_cache, restaurant_geo_cache, saved_spot_nicknames, user_geo_session):
             table.create(conn, checkfirst=True)
         conn.execute(revisions.insert().values(version=11))
+
+    if 12 not in done:
+        agent_ops_events.create(conn, checkfirst=True)
+        conn.execute(revisions.insert().values(version=12))

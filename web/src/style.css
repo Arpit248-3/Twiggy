@@ -1091,9 +1091,10 @@ h3 {
   font-weight: 700;
 }
 .storeBottom {
-  gap: 15px;
+  gap: 10px 14px;
+  flex-wrap: wrap;
   border-top: 1px solid var(--line);
-  padding: 16px 0;
+  padding: 14px 0;
   font-size: 14px;
 }
 .storeBottom span {

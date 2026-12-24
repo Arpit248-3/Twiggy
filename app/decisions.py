@@ -14,7 +14,7 @@ from .migrations import proposals
 from .ml_bandit import Bandit,learn
 from .planner import Squad,CONTROL
 from .solvers import (analyze_meal_combo_feasibility,compute_counterfactual_tradeoffs,
-                      solve_meal_combo,solve_squad_feast)
+                      compute_squad_split_bill,solve_meal_combo,solve_squad_feast)
 
 
 class Meal(BaseModel):
@@ -178,6 +178,7 @@ def squad_solve(uid,squad):
         if result["conflict"]:
             save(b,"conflict",result=result)
             return result
+        result["split_bill"]=compute_squad_split_bill(result["items"],subtotal=result["total_price"])
         return offer(b,result,lim,squad,warnings) or dict(conflict=True,message="Menu changed. Solve again.")
 
 

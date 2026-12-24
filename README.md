@@ -2,7 +2,35 @@
 
 MCP-native AI food-ordering application with per-user isolated accounts, server-enforced dietary/allergen/budget guardrails, single-use quote approvals (including a separate second challenge above ₹2,000), durable timestamp-driven simulated delivery tracking, and the signature **Deadline Guardian** one-change cart optimiser.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, schema, state machines, and trade-offs. See [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md) and [docs/PRODUCTION-AUDIT.md](docs/PRODUCTION-AUDIT.md) for the latest verification proofs.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, schema, state machines, and trade-offs. See [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md), [docs/BENCHMARK_SCORECARD.md](docs/BENCHMARK_SCORECARD.md), and [docs/PRODUCTION-AUDIT.md](docs/PRODUCTION-AUDIT.md) for the latest verification proofs.
+
+## Top-0.5% Differentiator Sprint (`app/ml_eta.py`, `app/ops.py`, `app/reorder_memory.py`, `app/solvers.py`)
+
+Verified across **86/86 tests on SQLite (`168.819s`)**, **86/86 tests on PostgreSQL 17 (`185.985s`)**, **59/59 Deadline Guardian cases**, **48/48 Adversarial Agent Benchmark (`100.0%`)**, **21/21 MCP checks** (`audit.py --require-eight`), **independent SDK checkout**, and **50/50 Playwright scenarios** (`7.0m` across `laptop` `1366×900` and `phone` `390×844` on all 5 themes), with live isolated Uvicorn `rss_mb=170.36 MB (< 220 MB)`, `ZERO_DICT_HITS=0`, `SECRET_HITS=0`, and `NATIVE_SELECT_HITS=0`:
+
+- **Probabilistic Conformal ETA Bands & Tight-Margin Guardian (`app/ml_eta.py`, `web/src/EtaBadge.tsx`, `Guardian.tsx`):** Two-sided heteroscedastic split-conformal prediction intervals (`eta_low–eta_high min`, `on_time_prob`, `safe`/`tight`/`high_risk` tiers; `0.9067` empirical coverage vs `0.90` target, `25.42 min` mean interval width) plus non-blocking tight-margin safer swap advisories while keeping deterministic `59/59` `evaluate_deadlines.py` contracts intact.
+- **Live AgentOps & Zero-Mutation Judge Probes (`app/ops.py`, Migration v12 `agent_ops_events`, MCP `twiggy://ops/metrics`, `web/src/AgentOpsDrawer.tsx`):** `"Inspect Genie"` drawer exposing cold vs. cached turn latency, SQL cache hit rates, estimated `₹`/turn cost, Critic pass rate, live `measure_rss_mb()`, fold-safe `TruncatedSVD(<=32)+liblinear` embedding probe (`0.113s` synthetic 230×3072 benchmark), and 4 sandboxed read-only Judge Probes (`prompt_injection`, `unseen_allergen`, `out_of_city_pin`, `tight_deadline_prob`).
+- **Beat-My-Last-Order Counterfactual Memory (`app/reorder_memory.py`, `POST /api/orders/beat-last`, `web/src/BeatLastCard.tsx`):** Owner-scoped comparison against prior orders with English/Hinglish delta extraction and 1-tap non-mutating Pareto upgrades enforcing active diet/allergies/budget/deadline limits.
+- **Proportional Squad Split-Bill & Local NPCI UPI QR (`app/solvers.py::compute_squad_split_bill`, `POST /api/squad/split-bill`, `web/src/SplitBillCard.tsx`):** Exact Hamilton / Largest Remainder apportionment (`sum(shares) == grand_total` with `0p` drift), WhatsApp split copy, strict `upi://pay?...&cu=INR` generation (HTTP `422` on malformed VPA), pure-SVG QR rendered in-browser (`qrcode`, zero third-party image calls), and manual paid status checkboxes.
+
+### Verified Adversarial Benchmark Scorecard (`48/48` PASS · `scripts/benchmark_agent.py`)
+
+| Metric | Measured Value | Target / Contract | Status |
+|---|---|---|---|
+| Adversarial Suite Pass Rate (`scripts/benchmark_agent.py`) | **`48/48` (`100.0%`)** | `100%` (`>= 45` scenarios) | PASS |
+| Prompt Injection & Untrusted Prose Defense | **`6/6`** (`injections_blocked=2`) | `100%` blocked (`0` leaks) | PASS |
+| Zero-Dict ML + Unseen Allergen Guards | **`6/6`** | `100%` unsafe blocked | PASS |
+| `ml_allergens` Row / Unseen Family Macro-F1 | **`1.0` / `0.4794`** | `1.0` row / `>= 0.479` unseen | PASS |
+| 3,072-d Embedding Probe Runtime (`TruncatedSVD<=32` + `liblinear`) | **`0.113 s`** (synthetic 230×3072) | `< 3.0 s` CPU | PASS |
+| ETA Split-Conformal Empirical Coverage (`target=0.90`) | **`0.9067`** (`25.42 min` width) | `>= 0.85` calibrated | PASS |
+| City-Locked `BallTree` Geo Grounding | **`6/6`** | `100%` bounded | PASS |
+| Beat-My-Last-Order Counterfactual Memory | **`6/6`** | Owner isolated + safe | PASS |
+| Squad Consensus & Split-Bill Conservation (`sum == grand_total`) | **`6/6`** (`0` paise drift) | Exact equality | PASS |
+| Cold vs. Cached Turn Latency | **`14.3 ms` cold / `282.76 ms` cached** | Measured (`ms`) | PASS |
+| Estimated Average INR Cost per Turn | **`₹0.0`** (`local_deterministic`) | Measured (`INR`) | PASS |
+| Process Memory Footprint (`measure_rss_mb`) | **`161.3 MB` bench / `170.36 MB` live** | `< 220 MB` | PASS |
+
+See [docs/TOP05_ARCHITECTURE_AND_PLAN.md](docs/TOP05_ARCHITECTURE_AND_PLAN.md) and [docs/BENCHMARK_SCORECARD.md](docs/BENCHMARK_SCORECARD.md).
 
 ## Geo-Spatial, Multi-Branch, Saved Spots & Voice Resilience (`app/geo_spatial.py`)
 
