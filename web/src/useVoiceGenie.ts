@@ -120,6 +120,7 @@ export function useVoiceGenie({
   const [fromVoice, setFromVoice] = useState(false);
 
   const fromVoiceRef = useRef(false);
+  const lastTranscriptRef = useRef("");
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -137,19 +138,34 @@ export function useVoiceGenie({
     (typeof window !== "undefined" && "speechSynthesis" in window) || bhashiniConfigured;
 
   const syncTranscriptCheck = useCallback((nextText: string) => {
-    if (!nextText.trim()) {
+    const trimmed = nextText.trim();
+    if (!trimmed) {
       fromVoiceRef.current = false;
+      lastTranscriptRef.current = "";
       setFromVoice(false);
       setSafetyWarning(null);
       return;
     }
     if (fromVoiceRef.current) {
+      if (lastTranscriptRef.current) {
+        const origToks = new Set(lastTranscriptRef.current.toLowerCase().split(/\s+/).filter((w) => w.length >= 3));
+        const nextToks = trimmed.toLowerCase().split(/\s+/).filter((w) => w.length >= 3);
+        const overlap = nextToks.some((w) => origToks.has(w));
+        if (origToks.size >= 2 && nextToks.length >= 3 && !overlap) {
+          fromVoiceRef.current = false;
+          lastTranscriptRef.current = "";
+          setFromVoice(false);
+          setSafetyWarning(null);
+          return;
+        }
+      }
       setSafetyWarning(reviewTranscriptSafety(nextText));
     }
   }, []);
 
   const clearVoiceState = useCallback(() => {
     fromVoiceRef.current = false;
+    lastTranscriptRef.current = "";
     setFromVoice(false);
     setSafetyWarning(null);
     setVoiceNote("");
@@ -230,6 +246,7 @@ export function useVoiceGenie({
           )
           .then((res) => {
             fromVoiceRef.current = true;
+            lastTranscriptRef.current = res.text.trim();
             setFromVoice(true);
             onTranscript(res.text);
             setSafetyWarning(reviewTranscriptSafety(res.text));
@@ -284,6 +301,7 @@ export function useVoiceGenie({
         const transcript = parts.join(" ").trim();
         if (!transcript) return;
         fromVoiceRef.current = true;
+        lastTranscriptRef.current = transcript;
         setFromVoice(true);
         onTranscript(transcript);
         setSafetyWarning(reviewTranscriptSafety(transcript));

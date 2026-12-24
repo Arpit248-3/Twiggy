@@ -23,7 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 import asyncio
 from . import ml_bandit,mcp_server
 from .catalogue import Filters, Menu, Search, read, search
-from . import auth, commerce, ml_allergens, ml_location, orders, preferences, tracking, guardian, translate
+from . import auth, commerce, geo_spatial, ml_allergens, ml_location, orders, preferences, tracking, guardian, translate
 from .data import ROOT, as_profile, Profile, choices, new_guest, resolve, seed
 
 web = ROOT / "web" / "dist"
@@ -98,7 +98,9 @@ def search_restaurants(
         state.profile,
         filters,
         limits=getattr(state, "limits", None),
-        active_dislikes=getattr(state, "active_dislikes", None),uid=state.user_id,
+        active_dislikes=getattr(state, "active_dislikes", None),
+        uid=state.user_id,
+        area_fence=getattr(state, "area_fence", None),
     )
 
 
@@ -116,6 +118,7 @@ async def lifespan(app):
         seed()
         app.state.catalogue_options=choices()
         ml_location.get_city_centroids()
+        geo_spatial.ensure_spatial_index()
         ml_allergens.ensure_trained()
         app.state.ready=True
 
@@ -140,6 +143,7 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(auth.router)
 app.include_router(preferences.router)
 app.include_router(ml_location.router)
+app.include_router(geo_spatial.router)
 app.include_router(tracking.router)
 app.include_router(translate.router)
 
@@ -262,11 +266,32 @@ async def browse(request: Request, f: Filters):
     response=await via_mcp(request, "search_restaurants", f.model_dump(exclude_none=True))
     import json
     payload=json.loads(response.body)
+    identity=await run_in_threadpool(resolve,auth.authorization(request))
     if payload["matches"]<3 or max(d["rating"] for m in payload["restaurants"] for d in m["dishes"])<4.2:
-        if await run_in_threadpool(resolve,auth.authorization(request)):
+        if identity:
             cards=await via_mcp(request,"what_if",{"filters":f.model_dump()})
             payload.update(json.loads(cards.body))
-            return JSONResponse(payload)
+    fence=identity.get("area_fence") if identity else None
+    if isinstance(fence,dict) and fence.get("lat") is not None and fence.get("lng") is not None:
+        eff_prefs=preferences.normalize_prefs_row(identity)
+        eff_prof,_,_=preferences.resolve_effective_context(identity["profile"],eff_prefs)
+        if fence.get("city")==eff_prof.city:
+            payload["active_area_fence"]=fence
+            city_data=geo_spatial.ensure_spatial_index().get(eff_prof.city)
+            by_id={s["id"]:s for s in city_data.stores} if city_data else {}
+            for m in payload.get("restaurants",[]):
+                st=by_id.get(m["restaurant_id"])
+                if st:
+                    dist=round(ml_location.haversine_km(float(fence["lat"]),float(fence["lng"]),float(st["lat"]),float(st["lng"])),2)
+                    m["distance_from_anchor_km"]=dist
+                    if fence.get("mode")=="landmark":
+                        m["distance_from_landmark_km"]=dist
+            if payload["matches"]==0 and float(fence.get("radius_km",0))<geo_spatial.LANDMARK_EXPAND_KM:
+                payload["suggested_radius_km"]=geo_spatial.LANDMARK_EXPAND_KM
+            return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+    if identity or "counterfactual_cards" in payload:
+        payload.setdefault("active_area_fence",None)
+        return JSONResponse(payload, headers={"Cache-Control": "no-store"})
     return response
 
 
@@ -335,6 +360,7 @@ async def gated_mcp(scope, receive, send):
     request.state.user_id = row["id"]
     request.state.limits = limits
     request.state.active_dislikes = [d for d in active_dislikes if d not in paused]
+    request.state.area_fence = row.get("area_fence") if isinstance(row.get("area_fence"), dict) else None
     await transport(scope, receive, send)
 
 

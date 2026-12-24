@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import auth
 from .data import CANONICAL_ALLERGENS, Delivery, Diet, as_profile, choices, engine, normalize, normalize_custom_term, partition_allergens
-from .migrations import carts, invalidate_reviews, lines, saved_recipients, transaction, user_preferences, users
+from .migrations import carts, invalidate_reviews, lines, saved_recipients, transaction, user_preferences, users, user_geo_session
 from . import ml_allergens, ml_location
 
 router = APIRouter()
@@ -477,6 +477,12 @@ async def switch_session_recipient(request: Request, body: SessionRecipientReque
                 .where(user_preferences.c.user_id == user.id)
                 .values(active_recipient=new_recip)
             )
+            if cur_city != target_city:
+                conn.execute(
+                    user_geo_session.update()
+                    .where(user_geo_session.c.user_id == user.id)
+                    .values(area_fence=None, selected_outlet=None)
+                )
             invalidate_reviews(conn, user.id)
             conn.execute(
                 carts.update()

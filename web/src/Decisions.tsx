@@ -22,7 +22,7 @@ export function Scorecard({data}:{data?:Trace}){
   if(!data)return null;
   const checks=data.critic_checks.filter(c=>c.passed).length;
   return <details className={"decision audit "+(data.verified&&!data.self_corrected?"good":"attention")}>
-    <summary>{data.verified?<CheckCircle2 size={16}/>:<ShieldAlert size={16}/>} Glass-box critic · {checks}/6 {data.self_corrected?"· corrected":""}</summary>
+    <summary>{data.verified?<CheckCircle2 size={16}/>:<ShieldAlert size={16}/>} Glass-box critic · {checks}/{data.critic_checks.length} {data.self_corrected?"· corrected":""}</summary>
     <p>Plan · {data.plan.goal_summary}</p>
     <small>Tools · {data.tool_steps.map(s=>s.name+" ("+s.code+")").join(" → ")||"No tools used"}</small>
     <small>ML &amp; Taste DNA · {data.taste_dna_used?"Personal ranking applied":"No personal ranking"}</small>

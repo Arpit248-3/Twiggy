@@ -144,6 +144,43 @@ proposals=Table("decision_proposals",schema,
     Column("kind",String,nullable=False),Column("version",Integer,nullable=False),
     Column("expires",Integer,index=True,nullable=False),Column("payload",JSON,nullable=False))
 
+geo_locality_cache = Table("geo_locality_cache", schema,
+    Column("cache_key", String, primary_key=True),
+    Column("city", String, nullable=False, index=True),
+    Column("query_norm", String, nullable=False),
+    Column("display_name", String),
+    Column("short_label", String),
+    Column("lat", Float),
+    Column("lng", Float),
+    Column("bbox_json", String),
+    Column("place_type", String),
+    Column("source", String),
+    Column("updated_at", String))
+
+restaurant_geo_cache = Table("restaurant_geo_cache", schema,
+    Column("restaurant_id", String, primary_key=True),
+    Column("locality_label", String),
+    Column("sub_area", String),
+    Column("updated_at", String))
+
+saved_spot_nicknames = Table("saved_spot_nicknames", schema,
+    Column("id", String, primary_key=True),
+    Column("user_id", ForeignKey("users.id"), nullable=False, index=True),
+    Column("nickname", String, nullable=False),
+    Column("nickname_norm", String, nullable=False),
+    Column("city", String, nullable=False),
+    Column("address", String),
+    Column("lat", Float, nullable=False),
+    Column("lng", Float, nullable=False),
+    Column("created_at", String))
+
+user_geo_session = Table("user_geo_session", schema,
+    Column("user_id", ForeignKey("users.id"), primary_key=True),
+    Column("area_fence", JSON, nullable=True),
+    Column("selected_outlet", JSON, nullable=True),
+    Column("voice_retry_count", Integer, nullable=False, default=0),
+    Column("updated_at", String, nullable=True))
+
 
 def invalidate_reviews(conn, uid):
     conn.execute(quotes.update().where(quotes.c.user_id==uid,
@@ -211,3 +248,8 @@ def migrate(conn):
         proposals.create(conn,checkfirst=True)
         ml_reports.create(conn,checkfirst=True)
         conn.execute(revisions.insert().values(version=10))
+
+    if 11 not in done:
+        for table in (geo_locality_cache, restaurant_geo_cache, saved_spot_nicknames, user_geo_session):
+            table.create(conn, checkfirst=True)
+        conn.execute(revisions.insert().values(version=11))

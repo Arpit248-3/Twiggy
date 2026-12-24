@@ -18,11 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, ml_allergens, ml_location, critic, planner
+from . import auth, geo_spatial, ml_allergens, ml_location, critic, planner
 from .intent import analyze_utterance, intent, targets, normalized, command, words
+from .catalogue import Filters, read as catalogue_read
 from .commerce import Limits
-from .data import CANONICAL_ALLERGENS, normalize_custom_term, partition_allergens
-from .migrations import chats, invalidate_reviews, saved_recipients, turns, transaction, users, user_preferences
+from .data import CANONICAL_ALLERGENS, Delivery, normalize_custom_term, partition_allergens
+from .migrations import chats, invalidate_reviews, saved_recipients, turns, transaction, users, user_preferences, user_geo_session
 from .preferences import ensure_preferences_writable, normalize_prefs_row
 from .translate import LANGUAGES, LanguageCode, TranslationError, bhashini_configured, resolve_input_language, translate
 
@@ -61,6 +62,11 @@ class SemanticConstraints(BaseModel):
     custom_exclusions: list[str] = Field(default_factory=list, max_length=12)
     spice_min: int | None = Field(None, ge=0, le=5)
     spice_max: int | None = Field(None, ge=0, le=5)
+    spatial_mode: Literal["area_fence", "landmark", "corridor", "shop_in_locality"] | None = None
+    place_query: str | None = Field(default=None, max_length=120)
+    shop_query: str | None = Field(default=None, max_length=120)
+    corridor_start: str | None = Field(default=None, max_length=120)
+    corridor_end: str | None = Field(default=None, max_length=120)
 
 
 _SLANG_CUES = re.compile(
@@ -150,6 +156,7 @@ class Turn(BaseModel):
     text: str=Field(default="",max_length=1000)
     review_id: str=Field(default="",max_length=64)
     lang: LanguageCode="auto"
+    source: Literal["text","voice"]="text"
 
 
 def api_format(base_url:str|None=None,explicit_fmt:str|None=None)->str:
@@ -320,6 +327,8 @@ class Session:
         self.warnings=[]
         self.provider=_primary_provider()
         self.options={"cities":[],"cuisines":[]}
+        self.geo_grounding=None
+        self.active_area_fence=None
 
     def say(self,text):
         self.reply=text
@@ -355,7 +364,26 @@ class Session:
         yield frame("finish",**event)
         if name=="search_restaurants":
             self.taste=self.interactions>0
+            if self.active_area_fence and self.geo_grounding is None:
+                af=self.active_area_fence
+                if af.get("city")==self.cart.get("city"):
+                    self.geo_grounding={
+                        "mode":af.get("mode","area_fence"),
+                        "city":af["city"],
+                        "anchor_lat":af["lat"],
+                        "anchor_lng":af["lng"],
+                        "radius_km":af["radius_km"],
+                        "restaurant_ids":[m["restaurant_id"] for m in self.result.get("restaurants",[])],
+                    }
             self.verdict=critic.review_search(self.result,self.cart,self.plan,self.trace,self.taste)
+            if self.geo_grounding is not None:
+                geo_ok,geo_reason=critic.verify_geo_grounding(self.geo_grounding)
+                self.verdict["critic_checks"].append({"name":"geo_grounding_verified","passed":bool(geo_ok)})
+                self.verdict["geo_grounding_verified"]=bool(geo_ok)
+                if not geo_ok:
+                    self.verdict["verified"]=False
+                    if geo_reason:
+                        self.verdict["correction_reason"]=(self.verdict.get("correction_reason")+" · "+geo_reason).strip(" ·")
             if self.verdict["self_corrected"]:
                 self.correction=self.verdict["correction_reason"]
             if self.result["matches"]<3 or max(d["rating"] for m in self.result["restaurants"] for d in m["dishes"])<4.2:
@@ -603,7 +631,59 @@ class Session:
         async for event in self.invoke("view_cart",{}):
             yield event
         cart=self.result
+        with transaction() as db:
+            geo_sess=geo_spatial.load_geo_session(db,user.id)
+        self.active_area_fence=geo_sess["area_fence"]
+        if turn.action=="message" and turn.text.strip():
+            if turn.source=="text" and geo_sess["voice_retry_count"]>0:
+                with transaction() as db:
+                    geo_spatial.save_geo_session(db,user.id,voice_retry_count=0)
+            elif turn.source=="voice":
+                voice_res=await geo_spatial.disambiguate_voice_query(user.id,cart["city"],effective_text)
+                if voice_res["status"]=="confirm" or (voice_res["status"]=="unresolved" and voice_res["suggest_typing"]):
+                    yield frame("voice_confirmation",**{k:v for k,v in voice_res.items() if k!="status"})
+                    cands=voice_res.get("candidates") or []
+                    if cands:
+                        cand_str=", ".join(f"{c['canonical']} ({int(round(c['score']*100))}%)" for c in cands[:3])
+                        suffix=" Voice retries reached 2 — try typing instead or picking on the map." if voice_res["suggest_typing"] else ""
+                        yield self.say(f"I heard '{voice_res['raw_heard']}' — did you mean {cand_str}? Accept a suggestion, pick on the map, or type instead.{suffix}")
+                    else:
+                        yield self.say(f"Couldn't match '{voice_res['raw_heard']}' clearly after {voice_res['retry_count']} voice attempts. Please type instead or pick on the map.")
+                    return
+                if voice_res["status"]=="resolved" and voice_res.get("candidates"):
+                    top_c=voice_res["candidates"][0]
+                    if geo_spatial._norm_ascii(top_c["label"])!=geo_spatial._norm_ascii(effective_text):
+                        yield frame("notice",message=f"Voice matched: {top_c['canonical']}")
+
         text=normalized(effective_text)
+        pending_disambig=self.state.pop("pending_disambiguation",None)
+        if pending_disambig and turn.action=="message":
+            chosen=geo_spatial.match_pending_outlet(text,pending_disambig.get("outlets") or [])
+            if chosen:
+                with transaction() as db:
+                    geo_spatial.save_geo_session(db,user.id,selected_outlet=chosen)
+                self.geo_grounding={
+                    "mode":"branch_disambiguation",
+                    "city":cart["city"],
+                    "pin_lat":pending_disambig["pin_lat"],
+                    "pin_lng":pending_disambig["pin_lng"],
+                    "outlets":[chosen],
+                }
+                yield frame("selected_outlet",outlet=chosen)
+                async for event in self.invoke("get_menu",{"restaurant_id":chosen["restaurant_id"]}):
+                    yield event
+                elig=[d for d in self.result.get("dishes",[]) if not d.get("restrictions")]
+                yield self.say(f"Selected {chosen['name']} ({chosen['locality_label']}, ~{chosen['eta_min']} min, ★ {chosen['rating']}) with {len(elig)} eligible dish(es). Tell me which dish you'd like to add.")
+                return
+
+        if turn.action=="message" and re.search(r"\b(?:clear|remove|reset|hatao|hata)\s+(?:the\s+)?(?:area|fence|radius|locality|landmark)\b",text,re.I):
+            with transaction() as db:
+                geo_spatial.save_geo_session(db,user.id,area_fence=None)
+            self.active_area_fence=None
+            yield frame("area_fence",area_fence=None,restaurant_count=None,suggested_radius_km=None)
+            yield self.say(f"Cleared the active area filter; showing all open kitchens in {cart['city']}.")
+            return
+
         now=datetime.now(IST)
         analyzed=analyze_utterance(text,now)
         changes,ambiguous=dict(analyzed["limits"]),bool(analyzed["ambiguous"])
@@ -628,19 +708,58 @@ class Session:
             for lc in original.location_candidates:
                 if lc not in scoped.location_candidates:
                     scoped.location_candidates.append(lc)
+
+        spatial=geo_spatial.extract_spatial_intent(effective_text)
+        resolved_loc=None
+        if spatial.get("mode") in ("area_fence","landmark","locality_or_city") and spatial.get("place_query"):
+            pq=spatial["place_query"]
+            resolved_loc=await geo_spatial.resolve_locality_in_city(
+                pq,cart["city"],uid=user.id,is_landmark_hint=(spatial["mode"]=="landmark")
+            )
+            rel=resolved_loc.get("relation")
+            if rel=="other_city" and resolved_loc.get("canonical_city"):
+                scoped.city=resolved_loc["canonical_city"]
+                scoped.terms=scoped.terms-words(pq)
+                resolved_loc=None
+            elif rel=="unsupported":
+                pass
+            elif rel in ("same_city","in_city_locality","in_city_landmark","saved_spot"):
+                scoped.terms=scoped.terms-words(pq)
+                scoped.location_candidates=[lc for lc in scoped.location_candidates if lc.casefold()!=pq.casefold()]
+                if rel=="same_city":
+                    scoped.city=cart["city"]
+                    resolved_loc=None
+
         unsupported_city_cand=""
-        if scoped.location_candidates:
+        if resolved_loc and resolved_loc.get("relation")=="unsupported":
+            unsupported_city_cand=spatial.get("place_query") or ""
+            resolved_loc=None
+        if scoped.location_candidates and not unsupported_city_cand and not resolved_loc:
             known_lower={c.casefold() for c in (self.options.get("cities") or [])}
+            early_shop_q,early_shop_cue=geo_spatial.extract_shop_query_candidate(effective_text,cart["city"])
             for cand in list(scoped.location_candidates):
                 if cand.casefold() in known_lower:
                     continue
-                loc_res=await ml_location.resolve_city_name_async(cand)
-                canon=loc_res.get("canonical_city")
-                if canon:
-                    if not scoped.city or canon!=cart["city"]:
-                        scoped.city=canon
+                if early_shop_q and (early_shop_cue or geo_spatial.match_brand_or_shop(cart["city"],cand)["stores"]):
+                    if cand.casefold() in early_shop_q.casefold() or early_shop_q.casefold() in cand.casefold():
+                        continue
+                if geo_spatial.match_brand_or_shop(cart["city"],cand)["stores"]:
+                    continue
+                loc_res=await geo_spatial.resolve_locality_in_city(cand,cart["city"],uid=user.id)
+                rel=loc_res.get("relation")
+                if rel in ("in_city_locality","in_city_landmark","saved_spot"):
+                    resolved_loc=loc_res
+                    spatial={"mode":"landmark" if rel=="in_city_landmark" else "area_fence","place_query":cand,"residual_text":geo_spatial._strip_spatial_clauses(effective_text),"radius_km":geo_spatial.DEFAULT_LANDMARK_KM if rel=="in_city_landmark" else geo_spatial.DEFAULT_AREA_FENCE_KM}
                     scoped.terms=scoped.terms-words(cand)
-                elif loc_res.get("relation")=="unsupported" and loc_res.get("source")!="none":
+                elif rel=="same_city":
+                    if not scoped.city:
+                        scoped.city=cart["city"]
+                    scoped.terms=scoped.terms-words(cand)
+                elif rel=="other_city" and loc_res.get("canonical_city"):
+                    if not scoped.city or loc_res["canonical_city"]!=cart["city"]:
+                        scoped.city=loc_res["canonical_city"]
+                    scoped.terms=scoped.terms-words(cand)
+                elif rel=="unsupported" and loc_res.get("source")!="none":
                     if not unsupported_city_cand:
                         unsupported_city_cand=cand
         command_args=command(text,cart)
@@ -661,6 +780,14 @@ class Session:
                 count=count or sem.requested_item_count
         if compose and not (translation_error or ambiguous or unsupported_city_cand or command_args is not None
                             or scoped.city and scoped.city!=cart["city"]):
+            if resolved_loc and resolved_loc.get("relation") in ("in_city_locality","in_city_landmark","saved_spot"):
+                fm="landmark" if (spatial.get("mode")=="landmark" or resolved_loc.get("relation")=="in_city_landmark") else "area_fence"
+                rk=geo_spatial.DEFAULT_LANDMARK_KM if fm=="landmark" else geo_spatial.DEFAULT_AREA_FENCE_KM
+                af={"label":resolved_loc["label"],"lat":round(float(resolved_loc["lat"]),6),"lng":round(float(resolved_loc["lng"]),6),"radius_km":rk,"mode":fm,"city":cart["city"],"source":resolved_loc.get("source","osm")}
+                with transaction() as db:
+                    geo_spatial.save_geo_session(db,user.id,area_fence=af)
+                self.active_area_fence=af
+                yield frame("area_fence",area_fence=af,restaurant_count=None,matches=None,suggested_radius_km=None)
             # A meal draft lives outside the cart. An explicit load applies the stricter limits.
             amount=re.search(r"(?<![:\d])([1-9]\d{2,4})(?:\s+mein)?[.!? ]*$",text)
             if "budget" not in changes and amount:
@@ -863,12 +990,202 @@ class Session:
             yield self.say(f"Cart updated. {len(updated['lines'])} lines, ₹{updated['total']} total."
                            if updated["version"]>cart["version"] else updated["message"])
             return
+
+        # Feature 8: "On My Way Home" Corridor Search
+        if spatial.get("mode")=="corridor" and spatial.get("start_query"):
+            start_pt=geo_spatial.GeoPointInput(label=spatial["start_query"])
+            end_pt=geo_spatial.GeoPointInput(label=spatial["end_query"]) if spatial.get("end_query") else None
+            corridor_food_text=geo_spatial.strip_corridor_clauses(effective_text,spatial.get("start_query"),spatial.get("end_query"))
+            corridor_scoped=intent(normalized(corridor_food_text),options)
+            corridor_query=" ".join(sorted(w for w in corridor_scoped.terms if w not in geo_spatial._GRAMMAR_STOP))
+            try:
+                corridor_res=await geo_spatial.run_corridor_search_for_user(
+                    user.id,start_pt,end_pt,float(spatial.get("corridor_width_km",geo_spatial.DEFAULT_CORRIDOR_WIDTH_KM)),
+                    query=corridor_query,cuisine=corridor_scoped.cuisine,
+                )
+            except HTTPException as exc:
+                yield self.say(str(exc.detail))
+                return
+            self.geo_grounding={
+                "mode":"corridor",
+                "city":corridor_res["city"],
+                "start_lat":corridor_res["start"]["lat"],
+                "start_lng":corridor_res["start"]["lng"],
+                "end_lat":corridor_res["end"]["lat"],
+                "end_lng":corridor_res["end"]["lng"],
+                "corridor_width_km":corridor_res["corridor_width_km"],
+                "restaurant_ids":[r["restaurant_id"] for r in corridor_res["restaurants"]],
+            }
+            yield frame("corridor_results",**{k:v for k,v in corridor_res.items() if k not in ("critic_verdict","geo_grounding_verified","geo_reason")})
+            if corridor_res["restaurants"]:
+                top_r=corridor_res["restaurants"][:3]
+                summary_str="; ".join(f"{r['name']} ({r['detour_km']} km detour, {r['route_progress_pct']}% along route, ~{r['eta_min']} min)" for r in top_r)
+                yield self.say(f"Found {corridor_res['restaurant_count']} eligible open kitchen(s) within {corridor_res['corridor_width_km']} km of your route from {corridor_res['start']['label']} to {corridor_res['end']['label']}: {summary_str}.")
+            else:
+                yield self.say(f"No eligible open restaurants found within {corridor_res['corridor_width_km']} km along the route from {corridor_res['start']['label']} to {corridor_res['end']['label']} under your current rules.")
+            return
+
+        # Features 3, 4, 5, 7: In-city locality / landmark / saved spot + Shop+Locality Guard
+        async def _emit_branch_disambig(stores_to_show, brand_q, brand_rt):
+            deadline_min=None
+            if cart["limits"].get("max_eta_min") is not None:
+                deadline_min=float(cart["limits"]["max_eta_min"])
+            elif cart["limits"].get("deadline") is not None:
+                deadline_min=max(1.0,(int(cart["limits"]["deadline"])-now.timestamp())/60.0)
+            disambig=await geo_spatial.build_branch_disambiguation(
+                user.id,stores_to_show,brand_query=brand_q,brand_root=brand_rt,
+                deadline_min=deadline_min,target_terms=scoped.terms,
+            )
+            self.state["pending_disambiguation"]=disambig
+            self.geo_grounding={
+                "mode":"branch_disambiguation",
+                "city":cart["city"],
+                "pin_lat":disambig["pin_lat"],
+                "pin_lng":disambig["pin_lng"],
+                "outlets":disambig["outlets"],
+            }
+            yield frame(
+                "branch_disambiguation",
+                brand_query=disambig["brand_query"],
+                brand_root=disambig["brand_root"],
+                deadline_min=disambig["deadline_min"],
+                all_miss_deadline=disambig["all_miss_deadline"],
+                shortfall_min=disambig["shortfall_min"],
+                outlets=disambig["outlets"],
+            )
+            if disambig["all_miss_deadline"]:
+                async for ev in self.invoke("what_if",{"filters":{"query":brand_q}}):
+                    yield ev
+                if self.result.get("counterfactual_cards"):
+                    yield frame("counterfactual_cards",cards=self.result["counterfactual_cards"])
+                fastest_o=disambig["outlets"][0]
+                yield self.say(f"Found {len(disambig['outlets'])} {brand_rt.title()} outlets in {cart['city']}, but even the fastest ({fastest_o['name']} at {fastest_o['eta_min']} min) misses your deadline by {disambig['shortfall_min']} min. Check What-If timing options or pick an outlet.")
+            else:
+                pick=next((o for o in disambig["outlets"] if "Deadline Pick" in o["badges"]),None)
+                lines_txt="; ".join(f"{o['name']} ({', '.join(o['badges']) or o['locality_label']} · {o['distance_km']} km · ~{o['eta_min']} min · ★ {o['rating']})" for o in disambig["outlets"])
+                extra=f" Deadline Pick: {pick['name']} — {pick['recommended_reason']}" if pick and pick.get("recommended_reason") else ""
+                yield self.say(f"Found {len(disambig['outlets'])} outlets for {brand_rt.title()} in {cart['city']}: {lines_txt}.{extra} Which outlet would you like?")
+
         # Only IDs from this turn's verified, scoped results can be proposed for addition.
         candidates={}
         searches=set()
         verified=None
         shared_search=False
-        if scoped.order or scoped.cuisine:
+        single_matched_outlet=None
+
+        if resolved_loc and resolved_loc.get("relation") in ("in_city_locality","in_city_landmark","saved_spot"):
+            shop_q,explicit_shop_cue=geo_spatial.extract_shop_query_candidate(spatial.get("residual_text") or "",cart["city"])
+            if shop_q:
+                bm=geo_spatial.match_brand_or_shop(cart["city"],shop_q)
+                if bm["stores"]:
+                    in_loc_ids={h["id"] for h in geo_spatial.query_radius(cart["city"],float(resolved_loc["lat"]),float(resolved_loc["lng"]),geo_spatial.WRONG_LOCALITY_THRESHOLD_KM,only_open=True)}
+                    matching_inside=[s for s in bm["stores"] if s["id"] in in_loc_ids]
+                    if not matching_inside:
+                        wl=await geo_spatial.build_wrong_locality_payload(user.id,cart["city"],resolved_loc,shop_q,bm["stores"])
+                        self.geo_grounding={
+                            "mode":"wrong_locality",
+                            "city":cart["city"],
+                            "anchor_lat":wl["anchor_lat"],
+                            "anchor_lng":wl["anchor_lng"],
+                            "radius_km":wl["radius_km"],
+                            "out_of_locality_ids":wl["out_of_locality_ids"],
+                            "alternatives_ids":[a["restaurant_id"] for a in wl["alternatives_in_locality"]],
+                        }
+                        yield frame("wrong_locality_guard",**{k:v for k,v in wl.items() if k not in ("anchor_lat","anchor_lng","radius_km","out_of_locality_ids")})
+                        yield self.say(f"{wl['shop_name']} is in {wl['actual_locality']} ({wl['distance_km']} km from {wl['requested_locality']}, ~{wl['eta_min']} min delivery), not inside {wl['requested_locality']}. Choose an action below. No items changed.")
+                        return
+                    if len(matching_inside)>1:
+                        async for ev in _emit_branch_disambig(matching_inside,shop_q,bm["brand_root"]):
+                            yield ev
+                        return
+                elif explicit_shop_cue:
+                    wl=await geo_spatial.build_wrong_locality_payload(user.id,cart["city"],resolved_loc,shop_q,[])
+                    self.geo_grounding={
+                        "mode":"wrong_locality",
+                        "city":cart["city"],
+                        "anchor_lat":wl["anchor_lat"],
+                        "anchor_lng":wl["anchor_lng"],
+                        "radius_km":wl["radius_km"],
+                        "out_of_locality_ids":[],
+                        "alternatives_ids":[a["restaurant_id"] for a in wl["alternatives_in_locality"]],
+                    }
+                    yield frame("wrong_locality_guard",**{k:v for k,v in wl.items() if k not in ("anchor_lat","anchor_lng","radius_km","out_of_locality_ids")})
+                    yield self.say(f"No outlet matching '{shop_q}' exists in {cart['city']}. Found {len(wl['alternatives_in_locality'])} eligible spot(s) inside {wl['requested_locality']}. No items changed.")
+                    return
+
+            fence_mode="landmark" if (spatial.get("mode")=="landmark" or resolved_loc.get("relation")=="in_city_landmark") else "area_fence"
+            radius_km=geo_spatial.DEFAULT_LANDMARK_KM if fence_mode=="landmark" else geo_spatial.DEFAULT_AREA_FENCE_KM
+            fence_obj={
+                "label":resolved_loc["label"],
+                "lat":round(float(resolved_loc["lat"]),6),
+                "lng":round(float(resolved_loc["lng"]),6),
+                "radius_km":radius_km,
+                "mode":fence_mode,
+                "city":cart["city"],
+                "source":resolved_loc.get("source","osm"),
+            }
+            with transaction() as db:
+                geo_spatial.save_geo_session(db,user.id,area_fence=fence_obj)
+            self.active_area_fence=fence_obj
+            fence_query={"cuisine":scoped.cuisine,"time_preference":True}
+            async for ev in self.invoke("search_restaurants",fence_query):
+                yield ev
+            verified_fence=self.result
+            self.geo_grounding={
+                "mode":fence_mode,
+                "city":cart["city"],
+                "anchor_lat":fence_obj["lat"],
+                "anchor_lng":fence_obj["lng"],
+                "radius_km":radius_km,
+                "restaurant_ids":[m["restaurant_id"] for m in verified_fence.get("restaurants",[])],
+            }
+            suggested_r=geo_spatial.LANDMARK_EXPAND_KM if (fence_mode=="landmark" and verified_fence["matches"]==0) else None
+            yield frame("area_fence",area_fence=fence_obj,restaurant_count=verified_fence["restaurant_count"],matches=verified_fence["matches"],suggested_radius_km=suggested_r)
+            if verified_fence["matches"]==0:
+                expand_note=f" Expand landmark radius to {suggested_r} km?" if suggested_r else ""
+                yield self.say(f"No eligible open restaurants found within {radius_km} km of {fence_obj['label']} (your saved Home pin is untouched).{expand_note}")
+                return
+            if not configured() or scoped.browse or not scoped.order:
+                yield self.say(f"Filtered {verified_fence['matches']} eligible dish(es) across {verified_fence['restaurant_count']} kitchen(s) within {radius_km} km of {fence_obj['label']} (Home pin untouched).")
+                return
+            verified=verified_fence
+            searches.add(search_key(fence_query))
+            candidates={d["id"]:d for m in verified["restaurants"] for d in m["dishes"] if scoped.matches(m,d)}
+        else:
+            # Features 1 & 2: Multi-branch disambiguation without explicit locality
+            shop_q,explicit_shop_cue=geo_spatial.extract_shop_query_candidate(effective_text,cart["city"])
+            if shop_q:
+                bm=geo_spatial.match_brand_or_shop(cart["city"],shop_q)
+                if len(bm["stores"])>1:
+                    async for ev in _emit_branch_disambig(bm["stores"],shop_q,bm["brand_root"]):
+                        yield ev
+                    return
+                if len(bm["stores"])==1:
+                    only_s=bm["stores"][0]
+                    outlet_obj={"restaurant_id":only_s["id"],"name":only_s["name"],"city":only_s["city"],"cuisine":only_s["cuisine"],"rating":float(only_s["rating"]),"lat":float(only_s["lat"]),"lng":float(only_s["lng"])}
+                    with transaction() as db:
+                        geo_spatial.save_geo_session(db,user.id,selected_outlet=outlet_obj)
+                    single_matched_outlet=outlet_obj
+                    if not configured():
+                        async for ev in self.invoke("get_menu",{"restaurant_id":only_s["id"]}):
+                            yield ev
+                        elig=[d for d in self.result.get("dishes",[]) if not d.get("restrictions")]
+                        yield self.say(f"Matched 1 open outlet in {cart['city']}: {only_s['name']} ({len(elig)} eligible dish(es)). Choose a dish or connect an LLM key to order via chat.")
+                        return
+                elif explicit_shop_cue:
+                    async for ev in self.invoke("search_restaurants",{"time_preference":True}):
+                        yield ev
+                    clarify=await ml_allergens.clarify_out_of_catalogue_query(
+                        shop_q,
+                        {"diet":cart["diet"],"allergens":cart["allergens"],"custom_allergens":cart.get("custom_allergens",[])},
+                        cart.get("active_dislikes",[]),
+                        self.result.get("restaurants",[]),
+                    )
+                    alt=", ".join(f"{d['name']} (₹{d['price']}, {d['restaurant']})" for d in clarify["closest_eligible"][:3])
+                    alt_msg=f" Closest eligible options: {alt}." if alt else ""
+                    yield self.say(f"No outlet matching '{shop_q}' exists in {cart['city']}.{alt_msg} No items changed.")
+                    return
+        if (scoped.order or scoped.cuisine) and verified is None:
             query={"cuisine":scoped.cuisine,"time_preference":True}
             searches.add(search_key(query))
             async for event in self.invoke("search_restaurants",query):
@@ -965,7 +1282,9 @@ class Session:
         profile={k:cart[k] for k in ("diet","city","budget","allergens")}
         profile["custom_allergens"]=cart.get("custom_allergens",[])
         context={"profile":profile,"cart":cart,"local_time":now.isoformat(),
-                 "selected":self.state.get("selected"),"pending_question":self.state.get("question")}
+                 "selected":self.state.get("selected"),"pending_question":self.state.get("question"),
+                 "active_area_fence":self.active_area_fence,
+                 "selected_outlet":single_matched_outlet or geo_sess.get("selected_outlet")}
         if cart.get("unverified_custom_allergens"):
             context["unverified_custom_allergens"]=cart["unverified_custom_allergens"]
         if analyzed["quantity"] is not None:
@@ -1125,6 +1444,7 @@ def install(app,client):
         user=auth.owner(request)
         with transaction() as db:
             state=db.scalar(select(chats.c.state).where(where(user.id,conversation))) or {}
+            geo_sess=geo_spatial.load_geo_session(db,user.id)
         pending=state.get("pending")
         prefs=normalize_prefs_row(user)
         return {"configured":configured(),"fallback_configured":fallback_configured(),
@@ -1133,6 +1453,9 @@ def install(app,client):
                 "prompt_version":PROMPT_VERSION,"history":state.get("history",[]),
                 "dietary_dislikes":prefs["dietary_dislikes"],
                 "active_recipient":prefs["active_recipient"],
+                "active_area_fence":geo_sess["area_fence"],
+                "selected_outlet":geo_sess["selected_outlet"],
+                "voice_retry_count":geo_sess["voice_retry_count"],
                 "translation":{"configured":bhashini_configured(),"provider":"bhashini","languages":LANGUAGES},
                 "review":{k:v for k,v in pending.items() if k!="sealed"} if pending else None}
 
@@ -1177,7 +1500,16 @@ def install(app,client):
                     verdict=session.verdict or critic.audit(session.cart,plan,session.trace,
                         warnings=session.warnings,
                         taste=session.taste,reason=session.correction,gate=all(t["name"]!="place_order" or
-                        (turn.review_id and t["code"] in ("OK","SECOND_APPROVAL_REQUIRED")) for t in session.trace))
+                        (turn.review_id and t["code"] in ("OK","SECOND_APPROVAL_REQUIRED")) for t in session.trace),
+                        geo_grounding=session.geo_grounding)
+                    if session.geo_grounding is not None and "geo_grounding_verified" not in verdict:
+                        geo_ok,geo_reason=critic.verify_geo_grounding(session.geo_grounding)
+                        verdict["critic_checks"].append({"name":"geo_grounding_verified","passed":bool(geo_ok)})
+                        verdict["geo_grounding_verified"]=bool(geo_ok)
+                        if not geo_ok:
+                            verdict["verified"]=False
+                            if geo_reason:
+                                verdict["correction_reason"]=(verdict.get("correction_reason","")+" · "+geo_reason).strip(" ·")
                     verdict["tool_steps"]=session.trace
                     state["last_audit"]=verdict
                     yield frame("glass_box_trace",**verdict)

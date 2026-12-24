@@ -1,5 +1,26 @@
 # Twiggy Genie — Live & Automated E2E Audit Report
 
+## 24 December 2026 · Geo-Spatial, Multi-Branch & Voice-Resilience Upgrade Audit
+
+All post-edit automated checks ran against clean disposable SQLite and PostgreSQL 17 databases plus an isolated `--workers 1` Uvicorn server (`TWIGGY_SKIP_DOTENV=1`, port `8792`) with `ZERO_DICT_HITS=0` and `SECRET_HITS=0` across `app/`, `web/src/`, and tests.
+
+| Command from repository root unless indicated | Observed Proof / Exit Status |
+|---|---|
+| `cd web && npm.cmd run test:unit && npm.cmd run check && npm.cmd run build` | `2/2` unit tests (`voiceNormalize.test.ts`), `tsc --noEmit` exit `0`, Vite built `2,141` modules in `7.50 s` (`dist/assets/index-C2VITJR-.js 666.97 kB`, `dist/assets/index-0j4c7nTe.css 121.33 kB`), exit `0` |
+| `.\.venv\Scripts\python.exe start.py test` (SQLite) | **81/81 passed in `162.005 s`**, `OK`, exit `0` |
+| `$env:PG_BIN="C:\Program Files\PostgreSQL\17\bin"; .\.venv\Scripts\python.exe scripts\test_postgres.py` (PostgreSQL 17) | **81/81 passed in `169.273 s`**, `OK`, disposable PG17 cluster stopped cleanly, exit `0` |
+| `.\.venv\Scripts\python.exe scripts\evaluate_deadlines.py` | **59/59 passed**: `{'OFFER_SWAP': 10, 'NO_SINGLE_SWAP': 9, 'KEEP_CART': 40} failures []`, exit `0` |
+| Isolated Uvicorn (`127.0.0.1:8792`): `GET /api/ml/metrics` | `BOOT_RSS_MB=170.06`, `POST_CHECKOUT_RSS_MB=61.7` (strictly `< 220 MB` Render limit), `row_macro_f1=1.0`, `unseen_dish_macro_f1=0.4794` |
+| `.\.venv\Scripts\python.exe audit.py --require-eight http://127.0.0.1:8792` | **21/21 PASS** lines, all 8 mandatory tools & typed schemas verified, exit `0` |
+| `.\.venv\Scripts\python.exe -m tests.live_checkout 8792` | `PASS independent SDK checkout, owner isolation, replay and cancellation`, exit `0` |
+| `cd web && $env:TWIGGY_URL="http://127.0.0.1:8792"; npx.cmd playwright test --workers=1 --reporter=line` | **48/48 passed in `7.3 m`** across `laptop` (`1366×900`) and `phone` (`390×844`, `reducedMotion: "reduce"`), exit `0` |
+| Live interactive `playwright` MCP inspection | Verified Profile Saved Spots persistence, `Area · Vijayanagar` `L.circle` preview, `On My Way` corridor polyline + stop metrics, and fixed Explore `.corridorPanel` button/rating layout, guest extra-401 prevention (`Shop.tsx`), Hinglish `400 mein` / `pet bhar` / `mujhe` spatial/voice guards (`geo_spatial.py`), `useVoiceGenie` stale `fromVoice` reset, and Leaflet `_leaflet_pos` cleanup (`MapLocationPicker.tsx`) |
+
+### Test Scope & Mocked / Skipped External Boundaries
+- **Python Backend (`81/81` SQLite & PG17):** All 8 geo/voice features (`tests/test_geo_voice_features.py`) run unmocked against disposable SQLite & PostgreSQL 17 schemas using disposable multi-branch fixtures for Features 1 & 2, mocked OSM HTTP transports (`respx`/`httpx`) for Features 3–6, real owner-isolated DB spots (`0` OSM calls) for Feature 7, real `BallTree` corridor geometry for Feature 8, and `geo_grounding_verified` negative Critic rejections. Fixed morning (`09:00 IST`) + afternoon (`14:00 IST`) determinism in `tests.test_top1_features.DecisionTests.test_learning`.
+- **Browser E2E (`48/48` Playwright):** [phase8-geo-voice.spec.ts](../web/e2e/phase8-geo-voice.spec.ts) mocks `/api/location/*` (CI OSM independence) and stubs `window.SpeechRecognition`; Saved Spots persistence, Area-Fence API/resize/clear, and On My Way Corridor Search execute against real live Uvicorn endpoints, while Multi-Branch Disambiguation & Wrong-Locality UI cards use selective deterministic `/api/chat` NDJSON responses alongside live backend Hinglish Saved Spot chat execution.
+- **Deferred / External Checks:** Live Render re-verification awaits push deploy; physical microphone audio, live `BHASHINI_*` credentials, Docker build (no local `docker` CLI), and paid 40-intent LLM eval remain skipped/pending owner credentials.
+
 ## 24 December 2026 · Local decision tools audit
 
 Baseline `725cfad`. The following checks use ephemeral databases and a single loopback worker on Windows. See [the contract](TOP1_ENGINEERING_SPEC.md) for methodology. Earlier live observations below apply to the earlier release.

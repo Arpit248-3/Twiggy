@@ -1,5 +1,6 @@
 import {Tradeoffs,type Trade} from "./Decisions";
-import { api, Add, ShopBar, useShop } from "./Shop";
+import { api, Add, ShopBar, useShop, type AreaFence } from "./Shop";
+import { CorridorPanel } from "./CorridorPanel";
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { MotionConfig, motion } from "motion/react";
@@ -21,6 +22,9 @@ import {
   SlidersHorizontal,
   Info,
   Leaf,
+  MapPin,
+  Radar,
+  Route,
   ShieldAlert,
 } from "lucide-react";
 import { Header, Hero, Starburst } from "./Hero";
@@ -52,6 +56,8 @@ export type Menu = {
   cuisine: string;
   dishes: Dish[];
   rating: number;
+  distance_from_anchor_km?: number;
+  distance_from_landmark_km?: number;
 };
 type Results = {
   counterfactual_cards?: Trade[];
@@ -62,6 +68,8 @@ type Results = {
   fastest: number | null;
   cheapest: number | null;
   restaurants: Menu[];
+  active_area_fence?: AreaFence | null;
+  suggested_radius_km?: number | null;
 };
 
 async function request<T>(
@@ -320,9 +328,16 @@ function ResultsPanel({
               >
                 <span className="topline">
                   <span className="cuisine">{m.cuisine}</span>
-                  <span className="rating">
-                    <Star size={13} fill="currentColor" />
-                    {(d?.rating ?? m.rating).toFixed(1)}
+                  <span className="toplineRight">
+                    {typeof m.distance_from_anchor_km === "number" && (
+                      <span className="anchorDistPill">
+                        <MapPin size={11} /> {m.distance_from_anchor_km} km
+                      </span>
+                    )}
+                    <span className="rating">
+                      <Star size={13} fill="currentColor" />
+                      {(d?.rating ?? m.rating).toFixed(1)}
+                    </span>
                   </span>
                 </span>
                 <span className="storeMain">
@@ -393,6 +408,7 @@ function App() {
   const [diet, setDiet] = useState("veg");
   const [avoid, setAvoid] = useState("");
   const [budget, setBudget] = useState("500");
+  const [showOnMyWay, setShowOnMyWay] = useState(false);
   const budgetEdited=useRef(false);
   const [minutes, setMinutes] = useState("");
   const [spiceFloor,setSpiceFloor]=useState(0);
@@ -432,7 +448,10 @@ function App() {
     max_eta_min: minutes ? Number(minutes) : null,
     spice_min: spiceFloor,
   });
-  const key = profile + filters + (shop.cart?.version??"");
+  const fenceKey = shop.areaFence
+    ? `${shop.areaFence.city}:${shop.areaFence.label}:${shop.areaFence.lat}:${shop.areaFence.lng}:${shop.areaFence.radius_km}:${shop.areaFence.mode}`
+    : "";
+  const key = profile + filters + (shop.cart?.version??"") + fenceKey;
   const data = response?.key === key ? response.data : null;
   useEffect(() => {
     request<Options>("/api/options")
@@ -474,7 +493,12 @@ function App() {
     const timer = setTimeout(() => {
       request<Results>("/api/browse", JSON.parse(filters), session.token,pending.signal)
         .then((data) => {
-          if (live) setResponse({ key, data });
+          if (live) {
+            setResponse({ key, data });
+            if (saved && !shop.areaFence && data.active_area_fence) {
+              shop.setAreaFence(data.active_area_fence);
+            }
+          }
         })
         .catch(() => {
           if (live)
@@ -591,6 +615,37 @@ function App() {
               {city || "Loading"} · Sample catalogue
             </span>
           </div>
+          {saved && shop.areaFence && shop.areaFence.city === (effectiveSavedCity || saved.city) && (
+            <div className="exploreFenceBar" role="region" aria-label="Active area filter in Explore">
+              <div className="areaFencePill" data-chip="explore-area-fence">
+                <span className="areaFenceMainBtn">
+                  <Radar size={13} />
+                  {shop.areaFence.mode === "landmark" ? "Near" : "Area"} · {shop.areaFence.label} ({shop.areaFence.radius_km} km)
+                </span>
+                <div className="radiusSwitchGroup" role="group" aria-label="Explore radius options">
+                  {Array.from(new Set([2.5, ...(shop.areaFence.mode === "landmark" || data?.suggested_radius_km === 3.5 ? [3.5] : []), 4, 6])).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      className={"radiusBtn" + (Math.abs(shop.areaFence!.radius_km - r) < 0.05 ? " active" : "")}
+                      aria-pressed={Math.abs(shop.areaFence!.radius_km - r) < 0.05}
+                      onClick={() => void shop.setOrResizeAreaFence({ action: "resize", radius_km: r })}
+                    >
+                      {r} km
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="areaFenceClearBtn"
+                  aria-label="Clear Explore area fence"
+                  onClick={() => void shop.setOrResizeAreaFence({ action: "clear" })}
+                >
+                  <X size={13} /> Clear
+                </button>
+              </div>
+            </div>
+          )}
           <div className="filters">
             <label className="search">
               <Search size={19} />
@@ -681,7 +736,34 @@ function App() {
               <Flame size={17} />
               Spicy {spiceFloor||4}+
             </button>
+            {saved && (
+              <button
+                type="button"
+                className={"corridorToggleBtn" + (showOnMyWay ? " active" : "")}
+                aria-expanded={showOnMyWay}
+                onClick={() => setShowOnMyWay((x) => !x)}
+              >
+                <Route size={17} />
+                On My Way
+              </button>
+            )}
           </div>
+          {saved && showOnMyWay && (
+            <div className="exploreCorridorWrap">
+              <CorridorPanel
+                shop={shop}
+                onInspectRestaurant={(rid) => {
+                  void openMenu({
+                    restaurant_id: rid,
+                    name: "Kitchen",
+                    cuisine: "",
+                    dishes: [],
+                    rating: 0,
+                  });
+                }}
+              />
+            </div>
+          )}
           {saved&&!!data?.counterfactual_cards?.length&&<div className="shop">
             <Tradeoffs cards={data.counterfactual_cards} shop={shop} onApply={p=>{
               if(p.budget!=null)setBudget(String(p.budget));

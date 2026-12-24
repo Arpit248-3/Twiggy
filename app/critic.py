@@ -14,7 +14,81 @@ def plan_for(kind,cart,count=None):
             else ["Read owner state","Check constraints","Verify before action"])
 
 
-def audit(cart,plan,steps,*,injection_safe=True,gate=True,taste=False,reason="",warnings=(),now=None):
+def verify_geo_grounding(geo_ctx: dict | None) -> tuple[bool, str]:
+    """Independently re-verify geo results against SQL coordinates and sklearn BallTree bounds."""
+    if not geo_ctx:
+        return True, ""
+    from . import geo_spatial, ml_location
+    cities = geo_spatial.ensure_spatial_index()
+    city = str(geo_ctx.get("city") or "")
+    data = cities.get(city)
+    if not data:
+        return False, "Missing spatial city index"
+    by_id = {s["id"]: s for s in data.stores}
+    mode = geo_ctx.get("mode")
+
+    if mode in ("area_fence", "landmark"):
+        lat = float(geo_ctx["anchor_lat"])
+        lng = float(geo_ctx["anchor_lng"])
+        rad = float(geo_ctx["radius_km"])
+        tree_ids = {h["id"] for h in geo_spatial.query_radius(city, lat, lng, rad, only_open=True)}
+        for rid in geo_ctx.get("restaurant_ids") or []:
+            st = by_id.get(rid)
+            if not st or rid not in tree_ids:
+                return False, f"{rid} outside BallTree {rad} km radius"
+            if ml_location.haversine_km(lat, lng, float(st["lat"]), float(st["lng"])) > rad + 1e-4:
+                return False, f"{rid} failed Haversine distance check"
+        return True, ""
+
+    if mode == "wrong_locality":
+        lat = float(geo_ctx["anchor_lat"])
+        lng = float(geo_ctx["anchor_lng"])
+        rad = float(geo_ctx["radius_km"])
+        in_tree = {h["id"] for h in geo_spatial.query_radius(city, lat, lng, rad, only_open=True)}
+        for rid in geo_ctx.get("out_of_locality_ids") or []:
+            st = by_id.get(rid)
+            if not st or rid in in_tree:
+                return False, f"{rid} is actually inside {rad} km"
+        for rid in geo_ctx.get("alternatives_ids") or []:
+            if rid not in in_tree:
+                return False, f"Alternative {rid} outside {rad} km BallTree"
+        return True, ""
+
+    if mode == "corridor":
+        hits = {
+            h["id"]
+            for h in geo_spatial.query_corridor(
+                city,
+                float(geo_ctx["start_lat"]),
+                float(geo_ctx["start_lng"]),
+                float(geo_ctx["end_lat"]),
+                float(geo_ctx["end_lng"]),
+                float(geo_ctx["corridor_width_km"]),
+                only_open=True,
+            )
+        }
+        for rid in geo_ctx.get("restaurant_ids") or []:
+            if rid not in hits:
+                return False, f"{rid} outside corridor bounds"
+        return True, ""
+
+    if mode == "branch_disambiguation":
+        pin_lat = float(geo_ctx["pin_lat"])
+        pin_lng = float(geo_ctx["pin_lng"])
+        for o in geo_ctx.get("outlets") or []:
+            rid = o.get("restaurant_id")
+            st = by_id.get(rid)
+            if not st or not st["is_open"]:
+                return False, f"Outlet {rid} missing or closed"
+            actual = ml_location.haversine_km(pin_lat, pin_lng, float(st["lat"]), float(st["lng"]))
+            if abs(actual - float(o.get("distance_km", -1))) > 0.05:
+                return False, f"Outlet {rid} distance mismatch"
+        return True, ""
+
+    return False, f"Unknown geo mode {mode}"
+
+
+def audit(cart,plan,steps,*,injection_safe=True,gate=True,taste=False,reason="",warnings=(),now=None,geo_grounding=None):
     lines=cart.get("lines",[])
     total=sum(d["price"]*d.get("quantity",1) for d in lines)
     flags=set(cart.get("restrictions",[]))
@@ -37,14 +111,23 @@ def audit(cart,plan,steps,*,injection_safe=True,gate=True,taste=False,reason="",
         deadline_buffer_verified=(slack is None or slack>=0) and (limits.get("max_eta_min") is None or eta<=limits["max_eta_min"]),
         injection_guard_verified=injection_safe and cart.get("city")==plan.hard_constraints.get("city"),
         human_gate_verified=gate)
+    geo_ok = True
+    if geo_grounding is not None:
+        geo_ok, geo_reason = verify_geo_grounding(geo_grounding)
+        checks["geo_grounding_verified"] = geo_ok
+        if not geo_ok and geo_reason:
+            reason = f"{reason} · {geo_reason}" if reason else geo_reason
     if not cart:
         for name in ("price_math_verified","allergy_ml_verified","diet_and_dislikes_verified","deadline_buffer_verified"):
             checks[name]=False
-    return dict(plan=plan.model_dump(),tool_steps=steps,critic_checks=[dict(name=k,passed=bool(v)) for k,v in checks.items()],
+    out = dict(plan=plan.model_dump(),tool_steps=steps,critic_checks=[dict(name=k,passed=bool(v)) for k,v in checks.items()],
         verified=bool(cart) and all(checks.values()) and not flags and cart.get("code","OK")=="OK",
         self_corrected=bool(reason),correction_reason=reason,taste_dna_used=taste,
         slack_minutes=round(slack,2) if slack is not None else None,
         unverified_custom_allergens=unverified,injection_warnings=list(warnings))
+    if geo_grounding is not None:
+        out["geo_grounding_verified"] = bool(geo_ok)
+    return out
 
 
 def verify_proposal(b,result,lim,squad=None,warnings=()):

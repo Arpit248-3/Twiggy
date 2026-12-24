@@ -46,6 +46,7 @@ Schema revisions (`1`–`10`) are managed transactionally in [app/migrations.py]
 
 - **Personal ranker (v9)** stores a 5×5 float32 matrix, five-element reward vector, count and timestamp in `user_bandit_state`. Writers lock the owner before updating. The bandit uses prep time and IST as a meal-time proxy. It reranks filtered search results after the first interaction. The optimizer uses a sigmoid to map the confidence score to a bounded term.
 - **Decision records (v10)** include `ml_model_reports` for per-layer fit metrics and inference snapshots. `decision_proposals` holds a random identifier, owner, version, five-minute expiry and JSON payload. Expired records fail immediately and are pruned on the owner's next save. No raw WhatsApp messages are stored in these records.
+- **Geo-Spatial & Voice State (v11)** in `geo_locality_cache`, `restaurant_geo_cache`, `saved_spot_nicknames`, and `user_geo_session` caches city-locked OSM locality lookups and restaurant reverse-geocodes, persists owner-isolated informal spot pins, and tracks active `area_fence`, `selected_outlet`, and `voice_retry_count` cleanly across sessions (`app/geo_spatial.py`). Per-city `sklearn.neighbors.BallTree(metric="haversine")` powers radius fences, landmark checks, wrong-locality guards, and spherical corridor projections, verified by `critic.verify_geo_grounding()` (`geo_grounding_verified`). See [docs/GEO_VOICE_ARCHITECTURE.md](docs/GEO_VOICE_ARCHITECTURE.md).
 
 ## Decision and review flow
 

@@ -16,7 +16,7 @@ from sqlalchemy import select, delete
 from sqlalchemy.exc import IntegrityError
 
 from .data import engine, Profile, Delivery, normalize
-from .migrations import invalidate_reviews, sessions, users, carts, transaction, user_preferences
+from .migrations import invalidate_reviews, sessions, users, carts, transaction, user_preferences, user_geo_session
 from . import ml_allergens, ml_location
 from starlette.concurrency import run_in_threadpool
 
@@ -77,10 +77,14 @@ def resolve(auth):
         return conn.execute(select(users.c.id, users.c.email, users.c.profile, carts.c.limits,
                                    user_preferences.c.dietary_dislikes,
                                    user_preferences.c.exclusion_counts,
-                                   user_preferences.c.active_recipient)
+                                   user_preferences.c.active_recipient,
+                                   user_geo_session.c.area_fence,
+                                   user_geo_session.c.selected_outlet,
+                                   user_geo_session.c.voice_retry_count)
             .join(sessions,users.c.id==sessions.c.user_id)
             .join(carts,users.c.id==carts.c.user_id)
             .outerjoin(user_preferences,users.c.id==user_preferences.c.user_id)
+            .outerjoin(user_geo_session,users.c.id==user_geo_session.c.user_id)
             .where(sessions.c.token_hash==digest(value),
                                   sessions.c.expires>int(time.time()))).mappings().first()
 

@@ -33,9 +33,13 @@ class DecisionTests(RealService):
             self.assertIsNone(m["embedding_probe_unseen_macro_f1"])
 
     def test_learning(self):
+        from datetime import datetime
+        from unittest.mock import patch
+        from app.ml_bandit import IST
+
         b,_=self.account(allergens=[])
         dishes=[d for m in self.a.post("/api/browse",json={}).json()["restaurants"] for d in m["dishes"]]
-        fast=min(dishes,key=lambda d:d["eta_min"]+d["price"]/25)
+        fast=min(dishes,key=lambda d:(d["eta_min"],d["rating"],d["price"]))
         rated=max(dishes,key=lambda d:d["rating"]+d["spice_level"]*.1)
         learned=[]
         for user,d in [(self.a,fast),(b,rated)]:
@@ -51,6 +55,24 @@ class DecisionTests(RealService):
         self.tool(b,"edit_cart",action="remove",dish_id=rated["id"])
         self.assertEqual(b.get("/api/ml/taste-dna").json()["interactions_count"],7)
         self.assertEqual(self.a.get("/api/ml/taste-dna").json()["interactions_count"],5)
+
+        # Verify both IST meal-time target regimes (0.35 at 09:00 and 0.75 at 14:00) learn speed vs rating monotonically.
+        orig_dt=datetime
+        for hour in (9,14):
+            class _Clock(datetime):
+                @classmethod
+                def now(cls,tz=None):
+                    return orig_dt(2026,12,24,hour,0,tzinfo=IST)
+            u_fast,_=self.account(allergens=[])
+            u_rated,_=self.account(allergens=[])
+            with patch("app.ml_bandit.datetime",_Clock):
+                for _ in range(3):
+                    u_fast.post("/api/ml/feedback",json={"dish_id":fast["id"],"event":"view"})
+                    u_rated.post("/api/ml/feedback",json={"dish_id":rated["id"],"event":"view"})
+            tf=u_fast.get("/api/ml/taste-dna").json()["theta"]
+            tr=u_rated.get("/api/ml/taste-dna").json()["theta"]
+            self.assertGreater(tf[1],tr[1])
+            self.assertLess(tf[2],tr[2])
 
     def test_meal_clarification_and_load(self):
         for text,cap in [("a full veg dinner under 400",399),("pet bhar khana 400 mein",400),

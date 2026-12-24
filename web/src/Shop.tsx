@@ -18,6 +18,45 @@ export type Recipient = {
   diet?:string|null,allergens?:string[],custom_allergens?:string[],override_preferences?:boolean
 };
 export type Profile = {city:string,diet:string,allergens:string[],custom_allergens?:string[],budget:number,address:string,lat:number,lng:number};
+export type AreaFence = {
+  label:string,lat:number,lng:number,radius_km:number,mode:"area_fence"|"landmark",city:string,source?:string
+};
+export type SavedSpot = {
+  id:string,user_id?:string,nickname:string,nickname_norm?:string,city:string,address:string,lat:number,lng:number,created_at?:string
+};
+export type SelectedOutlet = {
+  restaurant_id:string,name:string,city?:string,cuisine?:string,rating?:number,lat?:number,lng?:number
+};
+export type OutletChoice = {
+  restaurant_id:string,name:string,cuisine:string,locality_label:string,distance_km:number,travel_min:number,
+  min_prep_min:number|null,eta_min:number,rating:number,eligible_dish_count:number,badges:string[],
+  fits_deadline:boolean,deadline_shortfall_min:number,recommended_reason:string|null
+};
+export type BranchDisambiguation = {
+  brand_query:string,brand_root:string,deadline_min:number|null,all_miss_deadline:boolean,
+  shortfall_min:number|null,outlets:OutletChoice[]
+};
+export type WrongLocalityGuard = {
+  shop_exists:boolean,shop_query:string,restaurant_id:string|null,shop_name:string|null,
+  actual_locality:string|null,requested_locality:string,distance_km:number|null,eta_min:number|null,
+  alternatives_in_locality:{restaurant_id:string,name:string,cuisine:string,rating:number,distance_km:number,eta_min:number,eligible_dish_count:number,top_dish:{id:string,name:string,price:number}}[],
+  actions:{id:string,label:string,restaurant_id?:string,locality?:string,lat?:number,lng?:number,radius_km?:number}[]
+};
+export type VoiceConfirmation = {
+  raw_heard:string,
+  candidates:{label:string,canonical:string,kind:string,score:number,lat?:number,lng?:number,restaurant_id?:string}[],
+  actions:string[],retry_count:number,suggest_typing:boolean
+};
+export type CorridorStop = {
+  restaurant_id:string,name:string,cuisine:string,rating:number,lat:number,lng:number,locality_label:string,
+  detour_km:number,route_progress_pct:number,eta_min:number,eligible_dish_count:number,
+  top_dishes:{id:string,name:string,price:number,eta_min:number,rating:number,veg_type:string,spice_level:number}[]
+};
+export type CorridorSearchResult = {
+  city:string,start:{lat:number,lng:number,label:string},end:{lat:number,lng:number,label:string},
+  corridor_width_km:number,route_polyline:[number,number][],matches:number,restaurant_count:number,
+  restaurants:CorridorStop[]
+};
 export type PromptRequest = {id:number,text:string};
 type Account = {email:string,profile:Profile,dietary_dislikes?:DislikeItem[],active_recipient?:Recipient|null};
 type Line = Dish & {quantity:number,locked:boolean};
@@ -49,6 +88,9 @@ export function useShop(){
   const [dislikes,setDislikes]=useState<DislikeItem[]>([]);
   const [recipients,setRecipients]=useState<Recipient[]>([]);
   const [activeRecipient,setActiveRecipient]=useState<Recipient|null>(null);
+  const [spots,setSpots]=useState<SavedSpot[]>([]);
+  const [areaFence,setAreaFence]=useState<AreaFence|null>(null);
+  const [selectedOutlet,setSelectedOutlet]=useState<SelectedOutlet|null>(null);
   const [pendingSelfConfirm,setPendingSelfConfirm]=useState(false);
   const [panel,setPanel]=useState("");
   const [pendingPrompt,setPendingPrompt]=useState<PromptRequest|null>(null);
@@ -61,7 +103,7 @@ export function useShop(){
       if(!silent){setBusy(true);setError("")}
       try{await fn()}catch(e){
         const msg=e instanceof Error?e.message:"Check your connection and refresh.";
-        if(msg.startsWith("Session expired")){setAccount(null);setCart(undefined);setActiveRecipient(null);setDislikes([]);setRecipients([]);setPanel("Sign in")}
+        if(msg.startsWith("Session expired")){setAccount(null);setCart(undefined);setActiveRecipient(null);setSpots([]);setAreaFence(null);setSelectedOutlet(null);setDislikes([]);setRecipients([]);setPanel("Sign in")}
         setError(msg);
       }finally{if(!silent)setBusy(false)}
     });
@@ -74,29 +116,32 @@ export function useShop(){
     if(latest.dislikes)setDislikes(latest.dislikes);
     return latest;
   }
-  async function sync(){
-    const [user,rec]=await Promise.all([
-      api<Account>("profile"),
-      api<{recipients:Recipient[],active_recipient:Recipient|null}>("recipients").catch(()=>({recipients:[],active_recipient:null})),
-    ]);
+  async function hydrateAccount(user:Account){
     setAccount(user);
     if(user.dietary_dislikes)setDislikes(user.dietary_dislikes);
+    const [rec,sp,gen]=await Promise.all([
+      api<{recipients:Recipient[],active_recipient:Recipient|null}>("recipients").catch(()=>({recipients:[],active_recipient:null})),
+      api<{spots:SavedSpot[]}>("spots").catch(()=>({spots:[]})),
+      api<{active_area_fence?:AreaFence|null,selected_outlet?:SelectedOutlet|null}>("genie").catch(()=>({active_area_fence:null,selected_outlet:null})),
+    ]);
     setRecipients(rec.recipients||[]);
     setActiveRecipient(rec.active_recipient??user.active_recipient??null);
+    setSpots(sp.spots||[]);
+    setAreaFence(gen.active_area_fence??null);
+    setSelectedOutlet(gen.selected_outlet??null);
+  }
+  async function sync(){
+    const user=await api<Account>("profile");
+    await hydrateAccount(user);
     await refresh();
   }
   useEffect(()=>{
-    Promise.all([
-      api<Account>("profile"),
-      api<{recipients:Recipient[],active_recipient:Recipient|null}>("recipients").catch(()=>({recipients:[],active_recipient:null})),
-    ]).then(([user,rec])=>{
-      setAccount(user);
-      if(user.dietary_dislikes)setDislikes(user.dietary_dislikes);
-      setRecipients(rec.recipients||[]);
-      setActiveRecipient(rec.active_recipient??user.active_recipient??null);
-      void run(async()=>{await refresh()},{silent:true});
-    })
-    .catch(e=>{setAccount(null);if(!e.message.startsWith("Session expired"))setError("Profile unavailable. Reload to retry.")});
+    api<Account>("profile")
+      .then(async user=>{
+        await hydrateAccount(user);
+        void run(async()=>{await refresh()},{silent:true});
+      })
+      .catch(e=>{setAccount(null);if(!e.message.startsWith("Session expired"))setError("Profile unavailable. Reload to retry.")});
   },[]);
   useEffect(()=>{
     if(!account?.email)return;
@@ -178,10 +223,43 @@ export function useShop(){
       if(activeRecipient?.recipient_id===id)await sync();
     });
   }
+  async function createSpot(payload:{nickname:string,address:string,lat:number,lng:number,city:string}){
+    await run(async()=>{
+      const res=await api<{spot:SavedSpot}>("spots",payload);
+      setSpots(prev=>[res.spot,...prev]);
+    });
+  }
+  async function deleteSpot(id:string){
+    await run(async()=>{
+      await api("spots/"+encodeURIComponent(id),undefined,"DELETE");
+      setSpots(prev=>prev.filter(s=>s.id!==id));
+    });
+  }
+  async function setOrResizeAreaFence(payload:{action:"set"|"resize"|"clear",query?:string,label?:string,lat?:number,lng?:number,radius_km?:number,mode?:"area_fence"|"landmark"}){
+    let out:{active_area_fence:AreaFence|null,restaurant_count:number|null,suggested_radius_km:number|null,cart:Cart}|undefined;
+    await run(async()=>{
+      const res=await api<{active_area_fence:AreaFence|null,restaurant_count:number|null,suggested_radius_km:number|null,cart:Cart}>("session/area-fence",payload);
+      setAreaFence(res.active_area_fence??null);
+      setCart(res.cart);
+      out=res;
+    });
+    return out;
+  }
+  async function selectOutlet(restaurantId:string){
+    let out:{ok:boolean,selected_outlet:SelectedOutlet,cart:Cart}|undefined;
+    await run(async()=>{
+      const res=await api<{ok:boolean,selected_outlet:SelectedOutlet,cart:Cart}>("session/select-outlet",{restaurant_id:restaurantId});
+      setSelectedOutlet(res.selected_outlet);
+      setCart(res.cart);
+      out=res;
+    });
+    return out;
+  }
   return {
-    account,setAccount,cart,setCart,dislikes,recipients,activeRecipient,pendingSelfConfirm,setPendingSelfConfirm,
+    account,setAccount,cart,setCart,dislikes,recipients,activeRecipient,spots,areaFence,setAreaFence,selectedOutlet,setSelectedOutlet,pendingSelfConfirm,setPendingSelfConfirm,
     panel,setPanel,pendingPrompt,askGenie,clearPrompt,error,busy,run,refresh,open,edit,sync,
     toggleDislike,deleteDislike,decidePreference,switchRecipient,backToSelf,createRecipient,deleteRecipient,
+    createSpot,deleteSpot,setOrResizeAreaFence,selectOutlet,
   };
 }
 export type Shop = ReturnType<typeof useShop>;
@@ -297,6 +375,19 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
           city={selectedCity}
           lat={Number(latVal)}
           lng={Number(lngVal)}
+          areaFence={shop.areaFence}
+          spots={shop.spots}
+          onSaveSpot={async(nickname)=>{
+            await shop.createSpot({nickname,address:addrVal||nickname,lat:Number(latVal),lng:Number(lngVal),city:selectedCity});
+          }}
+          onApplySpot={(sp)=>{
+            setAddrVal(sp.address||sp.nickname);
+            setSelectedCity(sp.city);
+            setLatVal(String(sp.lat));
+            setLngVal(String(sp.lng));
+            setPinServiceable(true);
+          }}
+          onDeleteSpot={(id)=>shop.deleteSpot(id)}
           onServiceableChange={setPinServiceable}
           onPick={pick=>{
             if(pick.address)setAddrVal(pick.address);

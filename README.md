@@ -4,9 +4,24 @@ MCP-native AI food-ordering application with per-user isolated accounts, server-
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, schema, state machines, and trade-offs. See [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md) and [docs/PRODUCTION-AUDIT.md](docs/PRODUCTION-AUDIT.md) for the latest verification proofs.
 
+## Geo-Spatial, Multi-Branch, Saved Spots & Voice Resilience (`app/geo_spatial.py`)
+
+On 24 December, Twiggy Genie was extended with a zero-dictionary 5-layer geo-spatial & voice disambiguation engine verified across **81/81 tests on SQLite**, **81/81 tests on PostgreSQL 17**, **59/59 Deadline Guardian cases**, **21/21 MCP checks** (`audit.py --require-eight`), **live SDK checkout**, and **48/48 Playwright scenarios** across all 5 themes (`1366×900` and `390×844`), plus frontend unit tests, TypeScript check, and Vite build (`BOOT_RSS_MB=170.06` / `POST_CHECKOUT_RSS_MB=61.7`, `ZERO_DICT_HITS=0`):
+
+- **Layer 1–5 Pipeline (`app/geo_spatial.py`, Migration v11):** Algorithmic Hinglish/English phonetic transducer + `rapidfuzz` + `char_wb` TF-IDF (`< 220 MB` RSS with `rapidfuzz==3.13.0`), city-locked Photon/Nominatim geocoder cached in `geo_locality_cache` & `restaurant_geo_cache`, `sklearn.neighbors.BallTree(metric="haversine")` circle & corridor projections, dynamic brand root grouping with deadline-aware joint scoring, and Critic `geo_grounding_verified` checks (`app/critic.py`).
+- **8 Geo & Voice Features (`POST /api/spots`, `/api/session/area-fence`, `/api/session/select-outlet`, `/api/voice/disambiguate`, `/api/location/corridor-search`):**
+  1. Multi-branch outlet disambiguation (`Closest`, `Best Rated`, `Fastest ETA`) and Deadline-Aware `Deadline Pick` / What-If fallback
+  2. English/Hinglish Area-Fence (`2.5 / 4.0 / 6.0 km`) & Landmark (`2.0 / 3.5 km`) filtering without altering saved Home pins
+  3. Honest "Same Name, Wrong Locality" Guard with 3.0 km Haversine check & 1-tap recovery actions (`0` premature cart mutations)
+  4. Voice-to-text `"Did You Mean...?"` rescue chips (`0.60–0.87` band) with map-pick fallback and a 2-retry auto-focus typing cap
+  5. Owner-isolated Saved Informal Spot nicknames (`GET/POST/DELETE /api/spots`) resolving in chat & voice with `0` OSM calls
+  6. "On My Way Home" Corridor Search (`L.polyline` + on-route `detour_km` & `route_progress_pct` stops honoring all diet/allergy/budget/deadline rules)
+
+See [docs/GEO_VOICE_ARCHITECTURE.md](docs/GEO_VOICE_ARCHITECTURE.md), [docs/GEO_VOICE_FEATURES.md](docs/GEO_VOICE_FEATURES.md), [docs/GEO_VOICE_PHASE_PLAN.md](docs/GEO_VOICE_PHASE_PLAN.md), and [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md).
+
 ## Decision tools and verification
 
-On 24 December the local release checks passed 73/73 tests on each of SQLite and PostgreSQL 17, 59/59 deadline cases, 21/21 MCP checks, independent SDK checkout and 46/46 Playwright scenarios. Both frontend unit tests, type checking and the production build passed.
+On 24 December earlier baseline checks passed 73/73 tests on each of SQLite and PostgreSQL 17, 59/59 deadline cases, 21/21 MCP checks, independent SDK checkout and 46/46 Playwright scenarios. Both frontend unit tests, type checking and the production build passed.
 
 See [the engineering contract](docs/TOP1_ENGINEERING_SPEC.md) for the implementation details and [the current local audit](docs/LIVE_E2E_REPORT.md) for run results. The earlier release figures below are historical.
 

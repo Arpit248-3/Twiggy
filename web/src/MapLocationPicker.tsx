@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Crosshair, Link2, MapPin, Search, ShieldAlert } from "lucide-react";
+import { BookmarkPlus, Crosshair, Link2, MapPin, Search, ShieldAlert, X } from "lucide-react";
 
 const GOOGLE_MAPS_API_KEY = (((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_GOOGLE_MAPS_API_KEY) || "").trim();
 
@@ -27,12 +27,54 @@ export interface MapPick {
   distanceKm?: number | null;
 }
 
+export interface MapFenceOverlay {
+  label: string;
+  lat: number;
+  lng: number;
+  radius_km: number;
+  mode?: string;
+}
+
+export interface MapCorridorStop {
+  restaurant_id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  detour_km: number;
+  route_progress_pct: number;
+  eta_min: number;
+}
+
+export interface MapCorridorOverlay {
+  start: { lat: number; lng: number; label: string };
+  end: { lat: number; lng: number; label: string };
+  route_polyline: [number, number][];
+  restaurants: MapCorridorStop[];
+}
+
+export interface SavedSpotItem {
+  id: string;
+  nickname: string;
+  city: string;
+  address: string;
+  lat: number;
+  lng: number;
+}
+
 interface MapLocationPickerProps {
   address: string;
   city: string;
   lat: number;
   lng: number;
   compact?: boolean;
+  hideSearch?: boolean;
+  areaFence?: MapFenceOverlay | null;
+  corridor?: MapCorridorOverlay | null;
+  onSelectCorridorStop?: (restaurantId: string) => void;
+  spots?: SavedSpotItem[];
+  onSaveSpot?: (nickname: string) => Promise<void> | void;
+  onApplySpot?: (spot: SavedSpotItem) => void;
+  onDeleteSpot?: (spotId: string) => Promise<void> | void;
   onPick: (pick: MapPick) => void;
   onServiceableChange?: (serviceable: boolean) => void;
 }
@@ -43,6 +85,14 @@ export function MapLocationPicker({
   lat,
   lng,
   compact = false,
+  hideSearch = false,
+  areaFence = null,
+  corridor = null,
+  onSelectCorridorStop,
+  spots,
+  onSaveSpot,
+  onApplySpot,
+  onDeleteSpot,
   onPick,
   onServiceableChange,
 }: MapLocationPickerProps) {
@@ -53,11 +103,15 @@ export function MapLocationPicker({
   const mapHostRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
+  const fenceLayerRef = useRef<L.Circle | null>(null);
+  const corridorLayerRef = useRef<L.LayerGroup | null>(null);
   const lastPickedCoordRef = useRef<string>(`${safeLat.toFixed(6)},${safeLng.toFixed(6)}`);
   const onPickRef = useRef(onPick);
   const onSvcRef = useRef(onServiceableChange);
+  const onStopRef = useRef(onSelectCorridorStop);
   onPickRef.current = onPick;
   onSvcRef.current = onServiceableChange;
+  onStopRef.current = onSelectCorridorStop;
 
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MapSearchResult[]>([]);
@@ -69,6 +123,13 @@ export function MapLocationPicker({
   const [linkInput, setLinkInput] = useState("");
   const [statusNote, setStatusNote] = useState("");
   const [outOfBoundsMsg, setOutOfBoundsMsg] = useState("");
+  const [spotNickname, setSpotNickname] = useState("");
+  const [savingSpot, setSavingSpot] = useState(false);
+
+  function themeBrandColor(): string {
+    const el = mapHostRef.current || document.documentElement;
+    return getComputedStyle(el).getPropertyValue("--brand").trim() || "#ff733d";
+  }
 
   function applyGeoPayload(data: {
     address?: string;
@@ -86,7 +147,7 @@ export function MapLocationPicker({
     const nextLng = Number(data.lng);
     lastPickedCoordRef.current = `${nextLat.toFixed(6)},${nextLng.toFixed(6)}`;
     markerRef.current?.setLatLng([nextLat, nextLng]);
-    mapRef.current?.setView([nextLat, nextLng], Math.max(mapRef.current.getZoom(), 14), { animate: true });
+    mapRef.current?.setView([nextLat, nextLng], Math.max(mapRef.current.getZoom(), 14), { animate: false });
 
     const addrText = (data.address || data.short_address || data.display_name || "").trim();
     if (!data.serviceable) {
@@ -145,6 +206,9 @@ export function MapLocationPicker({
       zoom: 13,
       zoomControl: true,
       attributionControl: true,
+      zoomAnimation: false,
+      fadeAnimation: false,
+      markerZoomAnimation: false,
     });
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
@@ -172,21 +236,42 @@ export function MapLocationPicker({
     markerRef.current = marker;
 
     const ro = new ResizeObserver(() => {
-      map.invalidateSize({ animate: false });
+      if (!mapRef.current) return;
+      try {
+        map.invalidateSize({ animate: false });
+      } catch {
+        /* ignore post-unmount resize */
+      }
     });
     ro.observe(el);
-    const t = window.setTimeout(() => map.invalidateSize({ animate: false }), 120);
+    const t = window.setTimeout(() => {
+      if (!mapRef.current) return;
+      try {
+        map.invalidateSize({ animate: false });
+      } catch {
+        /* ignore post-unmount resize */
+      }
+    }, 120);
 
     return () => {
       window.clearTimeout(t);
       ro.disconnect();
-      map.remove();
       mapRef.current = null;
       markerRef.current = null;
+      fenceLayerRef.current?.remove();
+      fenceLayerRef.current = null;
+      corridorLayerRef.current?.remove();
+      corridorLayerRef.current = null;
+      try {
+        map.stop();
+        map.remove();
+      } catch {
+        /* ignore Leaflet cleanup race */
+      }
     };
   }, []);
 
-  // Sync external lat/lng edits (e.g. "Use city demo pin" or manual coordinate input) cleanly without triggering HTTP calls.
+  // Sync external lat/lng edits cleanly without triggering HTTP calls.
   useEffect(() => {
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
     const key = `${lat.toFixed(6)},${lng.toFixed(6)}`;
@@ -197,6 +282,84 @@ export function MapLocationPicker({
     markerRef.current?.setLatLng([lat, lng]);
     mapRef.current?.setView([lat, lng], Math.max(mapRef.current.getZoom(), 13), { animate: false });
   }, [lat, lng]);
+
+  // Draw or clean up active Area-Fence / Landmark L.circle overlay.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    fenceLayerRef.current?.remove();
+    fenceLayerRef.current = null;
+    if (!areaFence || !Number.isFinite(areaFence.lat) || !Number.isFinite(areaFence.lng)) return;
+    const brand = themeBrandColor();
+    const circle = L.circle([areaFence.lat, areaFence.lng], {
+      radius: Math.max(200, Number(areaFence.radius_km) * 1000),
+      color: brand,
+      fillColor: brand,
+      fillOpacity: 0.14,
+      weight: 2,
+      dashArray: areaFence.mode === "landmark" ? "6 4" : undefined,
+    }).addTo(map);
+    circle.bindTooltip(`${areaFence.label} · ${areaFence.radius_km} km`);
+    fenceLayerRef.current = circle;
+    map.invalidateSize({ animate: false });
+    map.fitBounds(circle.getBounds(), { padding: [18, 18], animate: false, maxZoom: 14 });
+  }, [areaFence?.lat, areaFence?.lng, areaFence?.radius_km, areaFence?.label, areaFence?.mode]);
+
+  // Draw or clean up active Corridor L.polyline + clickable on-route restaurant markers.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    corridorLayerRef.current?.remove();
+    corridorLayerRef.current = null;
+    if (!corridor || !corridor.route_polyline?.length) return;
+
+    const brand = themeBrandColor();
+    const group = L.layerGroup().addTo(map);
+    const poly = L.polyline(corridor.route_polyline, {
+      color: brand,
+      weight: 4,
+      opacity: 0.9,
+      dashArray: "8 6",
+    }).addTo(group);
+
+    L.circleMarker([corridor.start.lat, corridor.start.lng], {
+      radius: 7,
+      color: "#ffffff",
+      fillColor: brand,
+      fillOpacity: 1,
+      weight: 2,
+    })
+      .bindTooltip(`Start: ${corridor.start.label}`)
+      .addTo(group);
+
+    L.circleMarker([corridor.end.lat, corridor.end.lng], {
+      radius: 7,
+      color: brand,
+      fillColor: "#ffffff",
+      fillOpacity: 1,
+      weight: 3,
+    })
+      .bindTooltip(`Destination: ${corridor.end.label}`)
+      .addTo(group);
+
+    for (const stop of corridor.restaurants) {
+      const m = L.circleMarker([stop.lat, stop.lng], {
+        radius: 6,
+        color: "#ffffff",
+        fillColor: brand,
+        fillOpacity: 0.95,
+        weight: 2,
+      }).addTo(group);
+      m.bindTooltip(`${stop.name} · ${stop.detour_km} km detour · ${stop.route_progress_pct}% · ${stop.eta_min} min`);
+      m.on("click", () => onStopRef.current?.(stop.restaurant_id));
+    }
+
+    corridorLayerRef.current = group;
+    map.invalidateSize({ animate: false });
+    const bounds = poly.getBounds();
+    corridor.restaurants.forEach((s) => bounds.extend([s.lat, s.lng]));
+    map.fitBounds(bounds, { padding: [24, 24], animate: false, maxZoom: 14 });
+  }, [JSON.stringify(corridor)]);
 
   // Debounced live search against /api/location/search (Photon/Nominatim backend proxy).
   useEffect(() => {
@@ -293,92 +456,111 @@ export function MapLocationPicker({
     }
   }
 
+  async function submitSpot() {
+    const nick = spotNickname.trim();
+    if (!nick || !onSaveSpot) return;
+    setSavingSpot(true);
+    try {
+      await onSaveSpot(nick);
+      setSpotNickname("");
+      setStatusNote(`Saved spot "${nick}" for quick chat & map selection.`);
+    } catch (e) {
+      setStatusNote(e instanceof Error ? e.message : "Could not save spot.");
+    } finally {
+      setSavingSpot(false);
+    }
+  }
+
   return (
     <div className={"mapPickerWrap" + (compact ? " compact" : "")}>
-      <div className="mapSearchBox">
-        <label className="mapSearchLabel">
-          Search area, street, or landmark
-          <div className="mapSearchRow">
-            <Search size={15} aria-hidden="true" className="mapSearchIcon" />
-            <input
-              type="text"
-              role="combobox"
-              aria-autocomplete="list"
-              aria-expanded={openResults && results.length > 0}
-              aria-controls={listboxId}
-              aria-activedescendant={activeIdx >= 0 ? `${listboxId}-${activeIdx}` : undefined}
-              placeholder={address ? `Search near ${address.slice(0, 38)}…` : "e.g. Indiranagar, Koramangala, Bandra"}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onFocus={() => {
-                if (results.length > 0) setOpenResults(true);
-              }}
-              onKeyDown={(e) => {
-                if (!openResults || !results.length) return;
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  setActiveIdx((i) => (i + 1) % results.length);
-                } else if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setActiveIdx((i) => (i <= 0 ? results.length - 1 : i - 1));
-                } else if (e.key === "Enter" && activeIdx >= 0 && results[activeIdx]) {
-                  e.preventDefault();
-                  selectResult(results[activeIdx]);
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setOpenResults(false);
-                }
-              }}
-            />
-          </div>
-        </label>
-        {openResults && results.length > 0 && (
-          <ul id={listboxId} role="listbox" aria-label="Matching delivery locations" className="mapSuggestList">
-            {results.map((item, idx) => (
-              <li
-                key={`${item.lat}-${item.lng}-${idx}`}
-                id={`${listboxId}-${idx}`}
-                role="option"
-                aria-selected={idx === activeIdx}
-                className={"mapSuggestItem" + (idx === activeIdx ? " active" : "")}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  selectResult(item);
+      {!hideSearch && (
+        <div className="mapSearchBox">
+          <label className="mapSearchLabel">
+            Search area, street, or landmark
+            <div className="mapSearchRow">
+              <Search size={15} aria-hidden="true" className="mapSearchIcon" />
+              <input
+                type="text"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={openResults && results.length > 0}
+                aria-controls={listboxId}
+                aria-activedescendant={activeIdx >= 0 ? `${listboxId}-${activeIdx}` : undefined}
+                placeholder={address ? `Search near ${address.slice(0, 38)}…` : "e.g. Indiranagar, Koramangala, Bandra"}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onFocus={() => {
+                  if (results.length > 0) setOpenResults(true);
                 }}
-              >
-                <MapPin size={14} aria-hidden="true" />
-                <div>
-                  <b>{item.short_address || item.display_name}</b>
-                  <small style={{ margin: 0 }}>
-                    {item.serviceable && item.resolved_city
-                      ? `${item.resolved_city} · serviceable`
-                      : `Outside 6 cities${item.nearest_city ? ` (nearest: ${item.nearest_city})` : ""}`}
-                  </small>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+                onKeyDown={(e) => {
+                  if (!openResults || !results.length) return;
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setActiveIdx((i) => (i + 1) % results.length);
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setActiveIdx((i) => (i <= 0 ? results.length - 1 : i - 1));
+                  } else if (e.key === "Enter" && activeIdx >= 0 && results[activeIdx]) {
+                    e.preventDefault();
+                    selectResult(results[activeIdx]);
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setOpenResults(false);
+                  }
+                }}
+              />
+            </div>
+          </label>
+          {openResults && results.length > 0 && (
+            <ul id={listboxId} role="listbox" aria-label="Matching delivery locations" className="mapSuggestList">
+              {results.map((item, idx) => (
+                <li
+                  key={`${item.lat}-${item.lng}-${idx}`}
+                  id={`${listboxId}-${idx}`}
+                  role="option"
+                  aria-selected={idx === activeIdx}
+                  className={"mapSuggestItem" + (idx === activeIdx ? " active" : "")}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectResult(item);
+                  }}
+                >
+                  <MapPin size={14} aria-hidden="true" />
+                  <div>
+                    <b>{item.short_address || item.display_name}</b>
+                    <small style={{ margin: 0 }}>
+                      {item.serviceable && item.resolved_city
+                        ? `${item.resolved_city} · serviceable`
+                        : `Outside 6 cities${item.nearest_city ? ` (nearest: ${item.nearest_city})` : ""}`}
+                    </small>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       <div
         ref={mapHostRef}
         className={"mapPickerCanvas" + (compact ? " compact" : "")}
         role="region"
-        aria-label="Interactive delivery pin map"
+        aria-label={corridor ? "Corridor route map" : areaFence ? "Area fence map" : "Interactive delivery pin map"}
         title={GOOGLE_MAPS_API_KEY ? "Interactive map (Google Maps key detected)" : "Interactive OpenStreetMap pin picker"}
       />
 
-      <div className="pair" style={{ marginBlock: "8px 4px" }}>
-        <button type="button" onClick={handleGPS} disabled={locating}>
-          <Crosshair size={14} /> Use my current location
-        </button>
-        <button type="button" onClick={() => setShowLinkBox((x) => !x)}>
-          <Link2 size={14} /> Paste Maps link / coords
-        </button>
-        {(searching || locating) && <small style={{ margin: 0 }}>Searching…</small>}
-      </div>
+      {!corridor && (
+        <div className="pair" style={{ marginBlock: "8px 4px" }}>
+          <button type="button" onClick={handleGPS} disabled={locating}>
+            <Crosshair size={14} /> Use my current location
+          </button>
+          <button type="button" onClick={() => setShowLinkBox((x) => !x)}>
+            <Link2 size={14} /> Paste Maps link / coords
+          </button>
+          {(searching || locating) && <small style={{ margin: 0 }}>Searching…</small>}
+        </div>
+      )}
 
       {showLinkBox && (
         <div className="customTagRow" style={{ marginTop: "6px" }}>
@@ -401,6 +583,65 @@ export function MapLocationPicker({
           <button type="button" onClick={() => void handleParseLink()} disabled={locating}>
             Apply pin
           </button>
+        </div>
+      )}
+
+      {(onSaveSpot || (spots && spots.length > 0)) && (
+        <div className="savedSpotsStrip" aria-label="Saved informal spot nicknames">
+          {onSaveSpot && (
+            <div className="customTagRow">
+              <input
+                aria-label="Save current pin as nickname"
+                placeholder="Nickname current pin (e.g. College Gate, Hostel)"
+                maxLength={60}
+                value={spotNickname}
+                onChange={(e) => setSpotNickname(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void submitSpot();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={savingSpot || !spotNickname.trim()}
+                onClick={() => void submitSpot()}
+              >
+                <BookmarkPlus size={14} /> Save spot
+              </button>
+            </div>
+          )}
+          {spots && spots.length > 0 && (
+            <div className="savedSpotChipList">
+              {spots.map((sp) => (
+                <span className="savedSpotChipWrap" key={sp.id}>
+                  <button
+                    type="button"
+                    className="savedSpotChipBtn"
+                    onClick={() => {
+                      lastPickedCoordRef.current = `${sp.lat.toFixed(6)},${sp.lng.toFixed(6)}`;
+                      markerRef.current?.setLatLng([sp.lat, sp.lng]);
+                      mapRef.current?.setView([sp.lat, sp.lng], 14, { animate: false });
+                      onApplySpot?.(sp);
+                    }}
+                  >
+                    <MapPin size={12} /> {sp.nickname}
+                  </button>
+                  {onDeleteSpot && (
+                    <button
+                      type="button"
+                      className="customTagRemove"
+                      aria-label={`Delete spot ${sp.nickname}`}
+                      onClick={() => void onDeleteSpot(sp.id)}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

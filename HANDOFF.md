@@ -1,5 +1,24 @@
 # Current checkpoint
 
+## 24 December 2026 · Geo-Spatial, Multi-Branch & Voice-Resilience Upgrade (Turns 1 & 2 Complete — Ready for Review)
+
+Starting revision `72d5d93`. Built and verified the zero-dictionary 5-layer geo-spatial & voice disambiguation engine (`app/geo_spatial.py`, Migration v11, `app/critic.py`, `app/*`), bespoke 5-theme UI/UX controls (`web/src/*`), and automated Playwright E2E + live MCP QA suite. `data/twiggy_genie_v1.zip` (SHA-256 `C05D33D4...68F`) and `.env` are untouched; `Twiggy-Genie-Implementation-Playbook (1).pdf` remains untracked.
+
+- **Architecture, Feature Specs & Phase Tracker:** [docs/GEO_VOICE_ARCHITECTURE.md](docs/GEO_VOICE_ARCHITECTURE.md), [docs/GEO_VOICE_FEATURES.md](docs/GEO_VOICE_FEATURES.md), [docs/GEO_VOICE_PHASE_PLAN.md](docs/GEO_VOICE_PHASE_PLAN.md).
+- **Turn 1 Backend & ML/DB Highlights:**
+  - Pinned only `rapidfuzz==3.13.0` (`requirements.txt`), added Migration v11 (`geo_locality_cache`, `restaurant_geo_cache`, `saved_spot_nicknames`, `user_geo_session` in `app/migrations.py`), implemented `app/geo_spatial.py` (`BallTree(metric="haversine")`, spherical corridor projection, Hinglish phonological transducer + `rapidfuzz` + `char_wb` TF-IDF, city-locked Photon/Nominatim geocoder, algorithmic brand root grouping + deadline scoring, voice rescue + 2-retry cap, owner-scoped `/api/spots`), and integrated `geo_grounding_verified` in `app/critic.py`.
+- **Turn 2 Fixes & 5-Theme UI Highlights:**
+  - Resolved `test_learning` wall-clock flakiness cleanly in `tests/test_top1_features.py` (passes deterministically across `09:00` and `14:00` IST).
+  - Implemented multi-branch disambiguation card, active Area-Fence/Landmark pill + `L.circle` preview map, honest Wrong-Locality Guard card, 2-retry Voice Rescue strip (`Yes, use`, `Other match`, `Pick on Map`, `Type instead`), Saved Informal Spot nicknames (`Profile` & `MapLocationPicker.tsx`), dynamic Check denominator (`Decisions.tsx`), and shared `On My Way` Corridor Search (`CorridorPanel.tsx` in Explore & Genie).
+  - Live `playwright` MCP visual inspection & full Playwright run caught & fixed 4 real issues: prevented unauthenticated extra 401 calls in `Shop.tsx`, styled Explore `.corridorPanel` buttons/ratings in `shop.css`, blocked Hinglish budget/filler false-positive OSM matches (`400 mein`, `pet bhar`, `mujhe`) in `app/geo_spatial.py` + reset stale `fromVoice` state on replaced text in `web/src/useVoiceGenie.ts`, and eliminated Leaflet unmount `_leaflet_pos` race in `web/src/MapLocationPicker.tsx`.
+- **Full Post-Final-Edit Verification Suite (All Exited `0`):**
+  - `cd web && npm.cmd run test:unit && npm.cmd run check && npm.cmd run build`: `2/2` unit tests, `tsc --noEmit`, Vite `2,141` modules in `7.50s` (`index-C2VITJR-.js 666.97 kB`, `index-0j4c7nTe.css 121.33 kB`).
+  - `.\.venv\Scripts\python.exe start.py test` (SQLite): **81/81 passed in 162.005s**.
+  - `$env:PG_BIN="C:\Program Files\PostgreSQL\17\bin"; .\.venv\Scripts\python.exe scripts\test_postgres.py` (PostgreSQL 17): **81/81 passed in 169.273s**.
+  - `.\.venv\Scripts\python.exe scripts\evaluate_deadlines.py`: **59/59 passed** (`OFFER_SWAP=10`, `NO_SINGLE_SWAP=9`, `KEEP_CART=40`, `failures []`).
+  - Isolated Uvicorn (`TWIGGY_SKIP_DOTENV=1`, port `8792`, cleanly stopped): `GET /api/ml/metrics` reported `BOOT_RSS_MB=170.06` & `POST_CHECKOUT_RSS_MB=61.7` (`< 220 MB`), `audit.py --require-eight` **21/21 PASS**, `tests.live_checkout` **PASS**, `npx.cmd playwright test --workers=1 --reporter=line` **48/48 passed in 7.3m** (`laptop` `1366×900` & `phone` `390×844`).
+  - Security & hardcoding hygiene: `ZERO_DICT_HITS=0`, `SECRET_HITS=0`, seed ZIP untouched. Mocked E2E boundaries (`/api/location/*`, `SpeechRecognition`, and selective `/api/chat` NDJSON for seeded-unique multi-branch/wrong-locality cards) & skipped external checks (live Render deploy re-audit, physical audio, live `BHASHINI_*`, paid 40-intent eval) are documented in [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md).
+
 ## 24 December 2026 · Decision tools and audited checkout
 
 Starting revision `725cfad`. Follow [the engineering contract](docs/TOP1_ENGINEERING_SPEC.md) for the acceptance ledger. The official IDs and original MCP schemas remain in place. Use a disposable SQL database, one Uvicorn worker and the project virtual environment.

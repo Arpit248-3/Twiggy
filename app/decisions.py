@@ -53,7 +53,7 @@ def pool(b,lim,filters=None,dislikes=(),relaxed=False):
     f=filters or Filters()
     active=set(b.base_active_dislikes)-set(lim.paused_dislikes)
     hard=lim.model_copy(update=dict(budget=None,spice_min=0,max_eta_min=None,deadline=None)) if relaxed else lim
-    menus=read(b.profile,filters=f,limits=hard,active_dislikes=sorted(active|set(dislikes)))
+    menus=read(b.profile,filters=f,limits=hard,active_dislikes=sorted(active|set(dislikes)),area_fence=getattr(b,"area_fence",None))
     model=Bandit(b.conn,b.uid)
     scores=model.scores([d for m in menus for d in m.dishes],p.budget)
     return {m.restaurant_id:[dict(id=d.id,name=d.name,price=d.price,rating=d.rating,eta_min=d.eta_min,

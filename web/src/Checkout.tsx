@@ -2,8 +2,8 @@ import {MealChoices,Scorecard,SquadFeast,TasteDNA,Tradeoffs,type Meal,type Trace
 import {Guardian} from "./Guardian";
 import {useState,useEffect,useRef} from "react";
 import {motion} from "motion/react";
-import {Clock3,Flame,Globe,IndianRupee,Leaf,Lock,MapPin,Mic,ShieldAlert,ShieldCheck,SlidersHorizontal,Sparkles,Users,Volume2,VolumeX,X} from "lucide-react";
-import {api,RecipientBanner,tool,type Shop,type Cart,type Options} from "./Shop";
+import {AlertTriangle,Clock3,Flame,Globe,IndianRupee,Leaf,Lock,MapPin,Mic,Navigation,Radar,Route,ShieldAlert,ShieldCheck,SlidersHorizontal,Sparkles,Store,Users,Volume2,VolumeX,X} from "lucide-react";
+import {api,RecipientBanner,tool,type Shop,type Cart,type Options,type AreaFence,type SelectedOutlet,type BranchDisambiguation,type WrongLocalityGuard,type VoiceConfirmation,type CorridorSearchResult} from "./Shop";
 import {styles,type Theme} from "./themes";
 import {ThemedSelect} from "./ThemedSelect";
 import {AnimatedScooter,ChefSteam,GenieAvatar,ThemeAmbience,VoiceEqualizer} from "./ThemeAccents";
@@ -11,11 +11,12 @@ import {FoodImage} from "./Kitchen";
 import {useVoiceGenie} from "./useVoiceGenie";
 import {analyzeTranscript,applyCorrection,extractVoiceGeoCandidates,type TranscriptCorrection} from "./voiceNormalize";
 import {MapLocationPicker} from "./MapLocationPicker";
+import {CorridorPanel} from "./CorridorPanel";
 
 type Review={id:string,kind:"second"|"quote"|"swap",expires:number,cart:Cart};
 type Chat={role:string,content:string};
 type TranslationInfo={configured:boolean,provider:string,languages:Record<string,string>};
-type Status={glass_box_trace?:Trace,language?:string,configured:boolean,review:Review|null,history:Chat[],translation?:TranslationInfo};
+type Status={glass_box_trace?:Trace,language?:string,configured:boolean,review:Review|null,history:Chat[],translation?:TranslationInfo,active_area_fence?:AreaFence|null,selected_outlet?:SelectedOutlet|null,voice_retry_count?:number};
 type Order={order_id:string,status:string,created:number,cart:Cart,can_cancel:boolean,
   recipient_name?:string|null,recipient_label?:string|null,delivery_city?:string|null,delivery_address?:string|null,
   events:{id:number,status:string,at:number}[]};
@@ -170,8 +171,18 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   const [recipClearCart,setRecipClearCart]=useState(false);
   const [recipServiceable,setRecipServiceable]=useState(true);
   const [geoCorrections,setGeoCorrections]=useState<TranscriptCorrection[]>([]);
+  const [branchDisambig,setBranchDisambig]=useState<BranchDisambiguation|null>(null);
+  const [wrongLocality,setWrongLocality]=useState<WrongLocalityGuard|null>(null);
+  const [voiceConfirm,setVoiceConfirm]=useState<VoiceConfirmation|null>(null);
+  const [voicePickMap,setVoicePickMap]=useState(false);
+  const [corridorResult,setCorridorResult]=useState<CorridorSearchResult|null>(null);
+  const [showCorridor,setShowCorridor]=useState(false);
+  const [showFenceMap,setShowFenceMap]=useState(false);
+  const [fenceSuggestedRadius,setFenceSuggestedRadius]=useState<number|null>(null);
+  const [lastVoiceQuery,setLastVoiceQuery]=useState("");
   const controller=useRef<AbortController|null>(null);
   const langTriggerRef=useRef<HTMLDivElement>(null);
+  const askInputRef=useRef<HTMLInputElement>(null);
   const cart=shop.cart;
   const cityPins=opts?.city_pins||{};
   useEffect(()=>{
@@ -185,7 +196,11 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   useEffect(()=>{
     let live=true;
     api<Status>("genie").then(x=>{
-      if(live){setAudit(x.glass_box_trace);setEnabled(x.configured);setDetected(x.language||"");setMessages(x.history);setReview(x.review);setTranslation(x.translation)}
+      if(live){
+        setAudit(x.glass_box_trace);setEnabled(x.configured);setDetected(x.language||"");setMessages(x.history);setReview(x.review);setTranslation(x.translation);
+        if(x.active_area_fence!==undefined)shop.setAreaFence(x.active_area_fence||null);
+        if(x.selected_outlet!==undefined)shop.setSelectedOutlet(x.selected_outlet||null);
+      }
     }).catch(()=>setNotice("Review unavailable. Reopen this panel to try again."));
     return ()=>{live=false;controller.current?.abort()}
   },[]);
@@ -194,19 +209,23 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
     const timer=setInterval(()=>setNow(Date.now()/1000),1000);
     return ()=>clearInterval(timer)
   },[review]);
-  function send(action:string,overrideText?:string){
+  function send(action:string,overrideText?:string,sourceOverride?:"text"|"voice"){
     const text=action==="message"?(overrideText??draft).trim():"";
+    const sendSource:"voice"|"text"=sourceOverride??(action==="message"&&voice.fromVoice?"voice":"text");
+    if(text&&sendSource==="voice")setLastVoiceQuery(text);
     if(voice.listening)voice.stopListening();
     void shop.run(async()=>{
       const abort=new AbortController();controller.current=abort;
       setMeal(undefined);setAudit(undefined);setCards([]);
-      setTrace([]);setNotice("");setReview(null);setIgnoredRaws([]);setPreferencePrompt(null);setRecipientPrompt(null);voice.clearVoiceState();
+      setTrace([]);setNotice("");setReview(null);setIgnoredRaws([]);setPreferencePrompt(null);setRecipientPrompt(null);
+      setBranchDisambig(null);setWrongLocality(null);setVoiceConfirm(null);setVoicePickMap(false);setCorridorResult(null);
+      voice.clearVoiceState();
       if(text){setMessages(m=>[...m,{role:"user",content:text}]);setDraft("")}
       let finished=false,ordered=false,reply="",outcome="";
       let latestReview:Review|null=null;
       try{
         const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({request_id:crypto.randomUUID(),action,text,review_id:review?.id||"",lang}),signal:abort.signal});
+          body:JSON.stringify({request_id:crypto.randomUUID(),action,text,review_id:review?.id||"",lang,source:sendSource}),signal:abort.signal});
         if(!response.ok||!response.body)throw Error(response.status===401?"Session expired":"Check cart and history, then try again.");
         const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
         let buffer="";
@@ -262,6 +281,34 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
                   if(pin){setRecipLat(String(pin[0]));setRecipLng(String(pin[1]))}
                   setRecipServiceable(true);
                 }
+                break;
+              case "branch_disambiguation":
+                setBranchDisambig(event);
+                break;
+              case "selected_outlet":
+                if(event.outlet)shop.setSelectedOutlet(event.outlet);
+                break;
+              case "area_fence":
+                shop.setAreaFence(event.area_fence||null);
+                setFenceSuggestedRadius(typeof event.suggested_radius_km==="number"?event.suggested_radius_km:null);
+                if(!event.area_fence)setShowFenceMap(false);
+                break;
+              case "wrong_locality_guard":
+                setWrongLocality(event);
+                break;
+              case "voice_confirmation":
+                setVoiceConfirm(event);
+                setVoicePickMap(false);
+                if(event.suggest_typing){
+                  requestAnimationFrame(()=>{
+                    askInputRef.current?.focus();
+                    askInputRef.current?.scrollIntoView({block:"nearest",behavior:"smooth"});
+                  });
+                }
+                break;
+              case "corridor_results":
+                setCorridorResult(event);
+                setShowCorridor(true);
                 break;
               case "notice":outcome=event.message;setNotice(outcome);break;
               case "error":outcome=event.message;setNotice(outcome);if(text)setDraft(text);break;
@@ -405,7 +452,52 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
           <button type="button" className="chipBtn" data-chip="language" onClick={()=>(langTriggerRef.current?.querySelector("button") as HTMLButtonElement|null)?.focus()}>
             <Globe size={12}/>Language · {activeLangLabel}
           </button>
+          {shop.selectedOutlet&&<button type="button" className="chipBtn" data-chip="selected-outlet" onClick={()=>shop.setSelectedOutlet(null)}>
+            <Store size={12}/>Outlet · {shop.selectedOutlet.name}<X size={12}/>
+          </button>}
+          {shop.areaFence&&<div className="areaFencePill" data-chip="area-fence" role="group" aria-label="Active area filter">
+            <button type="button" className="areaFenceMainBtn" onClick={()=>setShowFenceMap(x=>!x)}>
+              <Radar size={12}/>{shop.areaFence.mode==="landmark"?"Near":"Area"} · {shop.areaFence.label} ({shop.areaFence.radius_km} km)
+            </button>
+            <div className="radiusSwitchGroup" role="group" aria-label="Radius options">
+              {Array.from(new Set([2.5,...(shop.areaFence.mode==="landmark"||fenceSuggestedRadius===3.5?[3.5]:[]),4,6])).map(r=><button key={r} type="button"
+                className={"radiusBtn"+(Math.abs(shop.areaFence!.radius_km-r)<0.05?" active":"")}
+                aria-pressed={Math.abs(shop.areaFence!.radius_km-r)<0.05}
+                onClick={()=>void shop.setOrResizeAreaFence({action:"resize",radius_km:r}).then(res=>{if(res)setFenceSuggestedRadius(res.suggested_radius_km??null)})}>
+                {r} km
+              </button>)}
+            </div>
+            <button type="button" className="radiusBtn" aria-label="Toggle area fence map preview" aria-pressed={showFenceMap} onClick={()=>setShowFenceMap(x=>!x)}>
+              {showFenceMap?"Hide map":"Map"}
+            </button>
+            <button type="button" className="areaFenceClearBtn" aria-label="Clear area fence" onClick={()=>{
+              setShowFenceMap(false);
+              setFenceSuggestedRadius(null);
+              void shop.setOrResizeAreaFence({action:"clear"});
+            }}><X size={12}/></button>
+          </div>}
         </div>
+        {showFenceMap&&shop.areaFence&&<div className="fenceMapDrawer">
+          <MapLocationPicker
+            compact
+            hideSearch
+            city={shop.areaFence.city||activeCity}
+            address={shop.areaFence.label}
+            lat={shop.areaFence.lat}
+            lng={shop.areaFence.lng}
+            areaFence={shop.areaFence}
+            onPick={pick=>{
+              void shop.setOrResizeAreaFence({
+                action:"set",
+                label:pick.address||shop.areaFence?.label||"Pinned Area",
+                lat:pick.lat,
+                lng:pick.lng,
+                radius_km:shop.areaFence?.radius_km||2.5,
+                mode:shop.areaFence?.mode||"area_fence",
+              });
+            }}
+          />
+        </div>}
         {shop.dislikes.length>0&&<div className="dislikeStrip" aria-label="Toggleable dietary dislikes">
           <small style={{margin:"0 6px 0 0",display:"inline-flex",alignItems:"center",gap:"4px"}}><SlidersHorizontal size={12}/>Dislikes:</small>
           {shop.dislikes.map(d=><button key={d.term} type="button" className={"dislikeToggleBtn compact"+(d.enabled&&!d.paused?" active":"")}
@@ -471,16 +563,154 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
             onClick={()=>{setDraft(promptText);send("message",promptText)}}>{promptText}</button>)}
         </div>
       </div>}
-      <div className="decisionTools"><SquadFeast shop={shop}/><TasteDNA shop={shop} compact/></div>
+      <div className="decisionTools">
+        <SquadFeast shop={shop}/>
+        <TasteDNA shop={shop} compact/>
+        <button type="button" className={"corridorToggleBtn"+(showCorridor?" active":"")} aria-expanded={showCorridor}
+          onClick={()=>setShowCorridor(x=>!x)}>
+          <Route size={15}/> On My Way
+        </button>
+      </div>
+      {showCorridor&&<CorridorPanel shop={shop} compact initialResult={corridorResult}
+        onInspectRestaurant={rid=>{
+          setShowCorridor(false);
+          void shop.selectOutlet(rid).then(()=>send("message","Show eligible menu for selected outlet","text"));
+        }}/>}
       <div className="chatLog" aria-live="polite">{messages.map((m,i)=><motion.p key={i}
         className={m.role==="user"?"chatUser":"chatBot"}
         initial={{opacity:0,y:6}} animate={{opacity:1,y:0}} transition={{duration:0.18}}
         ref={i===messages.length-1?lastReply:null}><b>{m.role==="user"?"You":"Genie"} · </b>{m.content}</motion.p>)}</div>
+      {branchDisambig&&<article className="branchDisambigCard" role="region" aria-label="Multi-branch outlet disambiguation">
+        <div className="branchDisambigHead">
+          <div>
+            <b><Store size={15}/> Which {branchDisambig.brand_root} outlet?</b>
+            <small>{branchDisambig.outlets.length} matching outlets in {activeCity}</small>
+          </div>
+          {branchDisambig.deadline_min!==null&&<span className={"mlGuardBadge"+(branchDisambig.all_miss_deadline?" warnChip":"")}>
+            <Clock3 size={12}/> {branchDisambig.all_miss_deadline?`All miss by +${branchDisambig.shortfall_min}m`:`Target ≤ ${branchDisambig.deadline_min}m`}
+          </span>}
+        </div>
+        <div className="branchOutletList">
+          {branchDisambig.outlets.map(o=><div key={o.restaurant_id} className={"outletCard"+(o.badges.includes("Deadline Pick")?" deadlinePickCard":"")}>
+            <div className="outletCardTop">
+              <div>
+                <strong>{o.name}</strong>
+                <small>{o.locality_label} · {o.distance_km} km away · ~{o.eta_min} min · ★ {o.rating.toFixed(1)} · {o.eligible_dish_count} eligible</small>
+              </div>
+              <div className="outletBadges">
+                {o.badges.map(b=><span key={b} className={"outletBadge"+(b==="Deadline Pick"?" deadlineBadge":"")}>{b}</span>)}
+              </div>
+            </div>
+            {o.recommended_reason&&<p className="outletReason">{o.recommended_reason}</p>}
+            <div className="outletCardActions">
+              <button type="button" className="solid" disabled={shop.busy} onClick={()=>{
+                const chosenName=o.name;
+                setBranchDisambig(null);
+                void shop.selectOutlet(o.restaurant_id).then(()=>send("message",`Order from ${chosenName}`,"text"));
+              }}>Use this outlet</button>
+            </div>
+          </div>)}
+        </div>
+      </article>}
+      {wrongLocality&&<article className="wrongLocalityCard" role="region" aria-label="Wrong locality guard">
+        <div className="branchDisambigHead">
+          <b><AlertTriangle size={15}/> {wrongLocality.shop_exists?`${wrongLocality.shop_name} is in ${wrongLocality.actual_locality}`:`"${wrongLocality.shop_query}" not found in ${wrongLocality.requested_locality}`}</b>
+          <span className="mlGuardBadge">Requested: {wrongLocality.requested_locality}</span>
+        </div>
+        {wrongLocality.shop_exists&&wrongLocality.distance_km!==null&&<p className="wrongLocalityMeta">
+          <Navigation size={13}/> {wrongLocality.distance_km} km from {wrongLocality.requested_locality} · ~{wrongLocality.eta_min} min delivery
+        </p>}
+        <div className="wrongLocalityActions">
+          {wrongLocality.actions.map(act=><button key={act.id} type="button"
+            className={act.id==="see_locality_spots"?"solid":""}
+            disabled={shop.busy}
+            onClick={()=>{
+              if(act.id==="order_actual"&&act.restaurant_id){
+                const targetName=wrongLocality.shop_name||wrongLocality.shop_query;
+                setWrongLocality(null);
+                void shop.selectOutlet(act.restaurant_id).then(()=>send("message",`Order from ${targetName}`,"text"));
+              }else if(act.id==="see_locality_spots"&&act.lat!==undefined&&act.lng!==undefined){
+                const locLabel=act.locality||wrongLocality.requested_locality;
+                setWrongLocality(null);
+                void shop.setOrResizeAreaFence({
+                  action:"set",label:locLabel,lat:act.lat,lng:act.lng,radius_km:act.radius_km||2.5,mode:"area_fence",
+                }).then(()=>{
+                  setNotice(`Area-Fence active: eligible spots inside ${locLabel}.`);
+                });
+              }
+            }}>{act.label}</button>)}
+        </div>
+        {wrongLocality.alternatives_in_locality.length>0&&<div className="wrongLocalityAlts">
+          <small>Eligible spots inside {wrongLocality.requested_locality}:</small>
+          <div className="wrongLocalityAltGrid">
+            {wrongLocality.alternatives_in_locality.map(alt=><button key={alt.restaurant_id} type="button" className="chipBtn"
+              onClick={()=>{
+                setWrongLocality(null);
+                void shop.selectOutlet(alt.restaurant_id).then(()=>send("message",`Show dishes from ${alt.name}`,"text"));
+              }}>
+              <Store size={12}/> {alt.name} · {alt.distance_km} km · ~{alt.eta_min}m · ★{alt.rating.toFixed(1)}
+            </button>)}
+          </div>
+        </div>}
+      </article>}
       {meal&&<MealChoices key={meal.draft_id} meal={meal} shop={shop}/>}
       <Tradeoffs cards={cards} shop={shop}/>
       {!review&&<Scorecard data={audit}/>}
       {enabled===false&&<p role="status">Local filter mode active — Genie updates targets &amp; checks verified catalogue matches; connect a model key for open-ended chat.</p>}
       <form className="chatDock" onSubmit={e=>{e.preventDefault();if(enabled!==undefined)send("message")}}>
+        {voiceConfirm&&<div className="voiceRescueStrip" role="region" aria-label="Voice disambiguation rescue">
+          <div className="voiceRescueHead">
+            <b><Mic size={14}/> Voice heard “{voiceConfirm.raw_heard}” · Did you mean?</b>
+            <small>Try {Math.min(voiceConfirm.retry_count,2)}/2</small>
+          </div>
+          <div className="voiceRescueChips">
+            {voiceConfirm.candidates.map((cand,idx)=><button key={`${cand.kind}:${cand.canonical}:${idx}`} type="button"
+              className={idx===0?"chipBtn solid":"chipBtn"}
+              onClick={()=>{
+                const raw=voiceConfirm.raw_heard;
+                const esc=raw.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+                const re=new RegExp(`\\b${esc}\\b`,"i");
+                const base=lastVoiceQuery||raw;
+                const nextQuery=re.test(base)?base.replace(re,cand.canonical):`${cand.canonical}`;
+                setVoiceConfirm(null);
+                setVoicePickMap(false);
+                send("message",nextQuery,"text");
+              }}>
+              {idx===0?`Yes, use ${cand.canonical}`:cand.canonical} ({Math.round(cand.score*100)}%)
+            </button>)}
+            {voiceConfirm.actions.includes("pick_map")&&<button type="button" className="chipBtn" aria-pressed={voicePickMap}
+              onClick={()=>setVoicePickMap(x=>!x)}>
+              <MapPin size={12}/> Pick on Map
+            </button>}
+            <button type="button" className="chipBtn" onClick={()=>{
+              setVoiceConfirm(null);
+              setVoicePickMap(false);
+              voice.stopListening();
+              askInputRef.current?.focus();
+            }}>Type instead</button>
+          </div>
+          {voiceConfirm.suggest_typing&&<p className="voiceRetryHint" role="status">
+            Voice stayed ambiguous after 2 tries — tap a match above or type directly below. (Awaaz clear nahi aayi — neeche type karein.)
+          </p>}
+          {voicePickMap&&<div className="voiceMapBox">
+            <MapLocationPicker
+              compact
+              hideSearch
+              city={activeCity}
+              address={shop.account?.profile.address||""}
+              lat={shop.areaFence?.lat??shop.account?.profile.lat??12.9716}
+              lng={shop.areaFence?.lng??shop.account?.profile.lng??77.5946}
+              onPick={pick=>{
+                if(!pick.serviceable)return;
+                setVoicePickMap(false);
+                setVoiceConfirm(null);
+                void shop.setOrResizeAreaFence({
+                  action:"set",label:pick.address||"Map Pin",lat:pick.lat,lng:pick.lng,radius_km:2.5,mode:"area_fence",
+                }).then(()=>setNotice("Map pin applied as Area-Fence (2.5 km)."));
+              }}
+            />
+          </div>}
+        </div>}
         <div ref={langTriggerRef}>
           <label>Language
             <ThemedSelect label="Language" value={lang} onChange={setLang}
@@ -501,7 +731,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
           {voice.speaking&&<button type="button" onClick={voice.stopSpeaking}>Stop speaking</button>}
           {voice.listening&&<small className="recBadge" role="status">Recording…</small>}
         </div>
-        <label>Ask Genie<input value={draft} onChange={e=>{setDraft(e.target.value);voice.syncTranscriptCheck(e.target.value)}} maxLength={1000} placeholder="What would you like to eat?"/></label>
+        <label>Ask Genie<input ref={askInputRef} value={draft} onChange={e=>{setDraft(e.target.value);voice.syncTranscriptCheck(e.target.value)}} maxLength={1000} placeholder="What would you like to eat?"/></label>
         {allVoiceCorrections.length>0&&<div className="voiceCorrections" role="region" aria-label="Voice transcript suggestions">
           {allVoiceCorrections.map(c=><div className="voiceCorrectionRow" key={c.id}>
             <span>Did you mean <b>{c.canonical}</b> instead of “{c.raw}”?</span>

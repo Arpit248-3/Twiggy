@@ -8,7 +8,7 @@ from sqlalchemy import select, delete
 from .auth import owner_id
 from .catalogue import Dish, restrictions_detailed, location, travel, unverified_custom_terms
 from .data import dishes, normalize_custom_term, partition_allergens, restaurants, as_profile, Diet
-from .migrations import invalidate_reviews, carts, lines, users, transaction
+from .migrations import invalidate_reviews, carts, lines, users, transaction, user_geo_session
 from . import ml_allergens
 from .preferences import load_preferences, resolve_effective_context
 
@@ -106,6 +106,9 @@ class Basket:
                        .where(restaurants.c.city==self.profile.city).order_by(restaurants.c.id)
                        .with_for_update(read=True)).mappings()}
         self.pin = location(self.profile,list(self.stores.values()))
+        geo_row = conn.execute(select(user_geo_session).where(user_geo_session.c.user_id == uid)).mappings().first()
+        self.area_fence = dict(geo_row["area_fence"]) if (geo_row and isinstance(geo_row.get("area_fence"), dict)) else None
+        self.selected_outlet = dict(geo_row["selected_outlet"]) if (geo_row and isinstance(geo_row.get("selected_outlet"), dict)) else None
 
     def calculate(self, items=None, limits=None, now=None):
         items = self.items if items is None else items

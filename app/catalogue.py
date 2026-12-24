@@ -122,7 +122,7 @@ def location(p,stores):
     return tuple(sum(s[key] for s in stores)/len(stores) for key in ("lat","lng"))
 
 
-def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None = None, limits=None, active_dislikes: list[str] | None = None):
+def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None = None, limits=None, active_dislikes: list[str] | None = None, area_fence: dict | None = None):
     if limits:
         p = limits.profile(p)
     dislikes = list(active_dislikes or [])
@@ -130,6 +130,24 @@ def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None =
         paused = set(limits.paused_dislikes)
         dislikes = [d for d in dislikes if d not in paused]
     now=time.time()
+    fence_ids: set[str] | None = None
+    if (
+        area_fence
+        and isinstance(area_fence, dict)
+        and area_fence.get("city") == p.city
+        and area_fence.get("lat") is not None
+        and area_fence.get("lng") is not None
+        and area_fence.get("radius_km")
+    ):
+        from . import geo_spatial
+        hits = geo_spatial.query_radius(
+            p.city,
+            float(area_fence["lat"]),
+            float(area_fence["lng"]),
+            float(area_fence["radius_km"]),
+            only_open=False,
+        )
+        fence_ids = {h["id"] for h in hits}
     with engine.connect() as conn:
         stores = (
             conn.execute(select(restaurants).where(restaurants.c.city == p.city))
@@ -137,6 +155,8 @@ def read(p: Profile, filters: Filters | None = None, restaurant_id: str | None =
             .all()
         )
         pin = location(p,stores)
+        if fence_ids is not None:
+            stores = [s for s in stores if s["id"] in fence_ids]
         if restaurant_id is not None:
             stores = [s for s in stores if s["id"] == restaurant_id]
         if filters:
@@ -225,10 +245,10 @@ def recommend(items,hour,scores=None):
     return dish,f"{reason} · {dish.price} INR · {dish.eta_min} min estimated · ★ {dish.rating:.1f}"
 
 
-def search(p, filters, hour=None, limits=None, active_dislikes: list[str] | None = None,uid=None):
+def search(p, filters, hour=None, limits=None, active_dislikes: list[str] | None = None,uid=None, area_fence: dict | None = None):
     eff = limits.profile(p) if limits else p
     unverified = unverified_custom_terms(getattr(eff, "custom_allergens", []) or [])
-    menus = read(p, filters=filters, limits=limits, active_dislikes=active_dislikes)
+    menus = read(p, filters=filters, limits=limits, active_dislikes=active_dislikes, area_fence=area_fence)
     items = [d for m in menus for d in m.dishes]
     if hour is None:
         hour = datetime.now(timezone(timedelta(hours=5,minutes=30))).hour
