@@ -45,7 +45,7 @@ Local Uvicorn after SDK checkout reported 166.14 MiB RSS, 0.683 s training time,
 - [x] 5 · SQLite, PostgreSQL 17, 59 deadlines, npm unit/check/build, SDK and Playwright
 - [x] Release preflight · reviewed the working diff, checked excluded paths and credentials, updated documentation
 
-The release step is an ordinary commit and push to origin main. Its proof is equality between local HEAD and the remote main reference after the push. Delivery to GitHub by itself does not establish that Render has deployed this revision.
+- [x] Published code revision `3336ec5` and verified equality of local HEAD and the remote main reference. The [Render check](LIVE_E2E_REPORT.md#read-only-render-verification-after-the-push) found the matching web entry, six cities, 176.37 MiB RSS and the expected offline metrics. Provider-backed evaluation is deferred.
 
 The ten additional tests passed in 31.206 seconds in an isolated SQLite process. Enumeration checks budgets ₹1–29 for both dynamic programs. A changed catalogue price invalidated a previously verified offer. Tests checked five meal phrasings, owner isolation, high-reward dish exclusion, redacted resources, prompt discovery and a deliberately over-budget executor result. The three solver kernels use SQL snapshots from six cities in `scripts/benchmark_decisions.py`. These timings exclude menu I/O, ML filtering and the host approval step.
 

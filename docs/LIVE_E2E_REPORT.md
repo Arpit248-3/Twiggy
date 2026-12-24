@@ -16,7 +16,11 @@ Baseline `725cfad`. The following checks use ephemeral databases and a single lo
 | `.venv\Scripts\python.exe scripts/benchmark_decisions.py` | Peak city medians 0.489 ms for frontier, 2.862 ms for combo and 1.652 ms for squad in isolation. The [timing table](TOP1_ENGINEERING_SPEC.md#solver-latency) also records slower runs under contention. |
 | `GET /api/ml/metrics` after SDK smoke | 3,000 rows, 46 families, 230 signatures. Row F1 1.0000, unseen F1 0.4794, training 0.683 s, RSS 166.14 MiB, offline_fallback, probe F1 null. |
 
-The recorded server used `.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8795 --no-access-log` with dotenv loading disabled, model credentials unset, a private SQLite path and one BLAS thread. No live checkout, model spend or current public deployment verification. The Docker CLI was unavailable.
+The recorded server used `.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8795 --no-access-log` with dotenv loading disabled, model credentials unset, a private SQLite path and one BLAS thread. No live checkout or paid model evaluation was run. The local Docker CLI was unavailable.
+
+### Read-only Render verification after the push
+
+GitHub returned `3336ec5a1fc75b78f8a1ce5932d87dccb1b13b21` for `refs/heads/main`. The first public poll still served the older release. On 24 December 2026 the subsequent check of [health](https://twiggy-19eq.onrender.com/health) reported six cities. The public [metrics](https://twiggy-19eq.onrender.com/api/ml/metrics) were ready with 176.37 MiB RSS, 4.306 s model training time, 1.0000 row F1 and 0.4794 unseen F1. The probe reported `offline_fallback` and null. The public `/assets/index-MwTfIyFR.js` filename matched the local production build. The served JavaScript contained Squad Feast, Your Taste DNA and Add Combo to Cart. The checks used unauthenticated GET requests. The interactive checkout and MCP mutation evidence is local only.
 
 ### Browser evidence and failure analysis
 

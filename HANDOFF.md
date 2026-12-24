@@ -11,6 +11,8 @@ Starting revision `725cfad`. Follow [the engineering contract](docs/TOP1_ENGINEE
 5. All 73 tests passed on each database. All 46 browser scenarios, 59 deadline cases and 21 MCP checks passed. Independent checkout and cancellation passed. The largest isolated solver median was 2.862 ms. Under concurrent tests two solvers exceeded 10 ms. One Windows socket reset callback appeared in the final server log.
 6. Verification evidence and outstanding work are recorded in [the E2E report](docs/LIVE_E2E_REPORT.md). Private logs and screenshots stay ignored. The owner's separate playbook PDF is outside the change.
 
+7. Published code revision `3336ec5` to origin main and verified the remote reference. Render served the matching frontend bundle and six-city health response. The public offline metrics sample was 176.37 MiB RSS, 4.306 s training and 0.4794 grouped macro F1. No provider benchmark or live mutation tests were performed. See the [read-only deployment check](docs/LIVE_E2E_REPORT.md#read-only-render-verification-after-the-push).
+
 ### Earlier checkpoints
 
 ## 23 December 2026 · Zero-Dictionary ML+Geo City Resolver, Leaflet Map Picker & Unseen-Dish ML Generalization

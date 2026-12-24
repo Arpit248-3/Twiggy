@@ -133,7 +133,7 @@ The seed has 3,000 rows, 230 distinct signatures and 46 base families. Row split
 | Soy | 0.7684 | 0.5573 | 0.6461 | 375 |
 | Tree nut | 0.2105 | 0.4023 | 0.2764 | 348 |
 
-Dairy and tree nut predictions are especially weak. Authoritative tags, explicit exclusions and unverified ingredient notices remain essential. The measured offline training time was 0.683 s. A single local Windows Uvicorn worker reported 166.14 MiB RSS after independent SDK checkout. This is a point sample. A paid embedding run and a fresh Render measurement remain outstanding.
+Dairy and tree nut predictions are especially weak. Authoritative tags, explicit exclusions and unverified ingredient notices remain essential. The measured offline training time was 0.683 s. A single local Windows Uvicorn worker reported 166.14 MiB RSS after independent SDK checkout. This is a point sample. The [read-only Render check](docs/LIVE_E2E_REPORT.md#read-only-render-verification-after-the-push) after publishing `3336ec5` measured 176.37 MiB RSS and 4.306 s training, with the same offline scores. A real embedding benchmark remains pending.
 
 With an initialized database and an explicitly configured compatible endpoint, `scripts/warm_embeddings.py` can fill missing vectors. Automatic warming runs after startup and can incur provider charges. Inspect `GET /api/ml/metrics` for the active stack and probe status. An incomplete cache leaves the probe score null.
 
