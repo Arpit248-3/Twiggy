@@ -52,10 +52,10 @@ async def project(owner, ref, tasks, payload=None):
         _next_lookup = time.monotonic()+3
         tasks.add_task(geo_spatial.get_restaurant_locality_labels,stores,max_uncached=1)
     deadline = ml_eta.deadline_minutes_from_limits(owner.get("limits"))
+    with engine.connect() as db:
+        prep = dict(db.execute(select(dishes.c.restaurant_id,func.min(dishes.c.prep_minutes))
+             .where(dishes.c.restaurant_id.in_(labels)).group_by(dishes.c.restaurant_id)).all())
     if payload is None:
-        with engine.connect() as db:
-            prep = dict(db.execute(select(dishes.c.restaurant_id,func.min(dishes.c.prep_minutes))
-                 .where(dishes.c.restaurant_id.in_(labels)).group_by(dishes.c.restaurant_id)).all())
         payload = {"restaurants":[dict(restaurant_id=s["id"],name=s["name"],is_open=s["is_open"],
             cuisine=s["cuisine"],rating=s["rating"],city=profile.city) for s in stores]}
     by_id = {s["id"]:s for s in stores}

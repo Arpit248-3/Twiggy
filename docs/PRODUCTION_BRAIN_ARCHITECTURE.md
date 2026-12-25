@@ -2,6 +2,8 @@
 
 The service runs one Uvicorn worker. Authoritative facts come from the SQL catalogue, authenticated tools and the account that owns the current request. A proposed JSON plan cannot place an order.
 
+> **Part A status (current branch).** The brain path below was re-audited statically (runtime-unverified). Two fixes landed outside this diagram: `app/entity_repair.py` (lossless repair on malformed coordinates) and `app/kitchens.py` (`prep` computed unconditionally, closing the `UnboundLocalError`/KeyError the reference path could hit). The single-worker + synchronous-DB characteristic noted here is a real concurrency ceiling — see `docs/LIMITATIONS_FAILURES_AND_REALWORLD_GAPS.md` §0.3, §4.1.
+
 ```mermaid
 flowchart TD
   Chat["POST /api/chat"] --> Guard{Owner, replay and injection checks}

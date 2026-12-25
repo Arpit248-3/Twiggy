@@ -1,6 +1,6 @@
 # Combinatorial verification
 
-The run recorded in [stress_test_5000.json](../evidence/stress_test_5000.json) used seed 42, a fresh SQLite file and the in-process FastAPI application. It completed **5,100 distinct inputs** with 750 HTTP cases, 100% of assertions passing, 56.870 seconds elapsed and a peak working set of 178.38 MiB. This is a local offline result. No throughput or production accuracy claim follows from it.
+The run recorded in [stress_test_5000.json](../evidence/stress_test_5000.json) used seed 42, a fresh SQLite file and the in-process FastAPI application. It completed **5,100 distinct inputs** with 750 HTTP cases, 100% of assertions passing, 37.729 seconds elapsed and a peak working set of 179.02 MiB (the committed JSON is authoritative; timing and RSS vary per run and host). This is a local offline result. No throughput or production accuracy claim follows from it.
 
 ```text
 Random(42) and seeded SQL rows

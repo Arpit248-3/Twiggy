@@ -11,6 +11,7 @@ import { ThemedSelect } from "./ThemedSelect";
 import { AnimatedScooter } from "./ThemeAccents";
 import { FoodImage } from "./Kitchen";
 import { MapLocationPicker } from "./MapLocationPicker";
+import type { VoiceActionHandlers, Panel } from "./voiceActions";
 import "./shop.css";
 
 export type Options = {cuisines?:string[],cities:string[],diets:string[],allergens:string[],city_pins?:Record<string,[number,number]>};
@@ -60,7 +61,11 @@ export type CorridorSearchResult = {
   corridor_width_km:number,route_polyline:[number,number][],matches:number,restaurant_count:number,
   restaurants:CorridorStop[]
 };
-export type PromptRequest = {id:number,text:string};
+export type PromptRequest = {id:number,text:string,source?:"voice"|"text"};
+// Shared with the voice agent (VoiceOrb.tsx): what Genie's chat is doing right now.
+export type GenieVoice = {speaking:boolean,mic:boolean,review:"quote"|"second"|"swap"|null};
+// Account-form fields the voice agent may fill from speech. There is deliberately no password.
+export type AuthPrefill = {email?:string,address?:string,city?:string,lat?:number,lng?:number,serviceable?:boolean};
 type Account = {email:string,profile:Profile,dietary_dislikes?:DislikeItem[],active_recipient?:Recipient|null};
 type Line = Dish & {quantity:number,locked:boolean};
 export type Cart = {diet:string, allergens:string[], custom_allergens?:string[], dislikes?:DislikeItem[], active_dislikes?:string[], unverified_custom_allergens?:string[], restriction_details?:string[],
@@ -102,6 +107,17 @@ export function useShop(){
   const [selectedOutlet,setSelectedOutlet]=useState<SelectedOutlet|null>(null);
   const [pendingSelfConfirm,setPendingSelfConfirm]=useState(false);
   const [panel,setPanel]=useState("");
+  const [voiceFocusSeq,setVoiceFocusSeq]=useState(0);
+  function requestVoiceFocus(){setVoiceFocusSeq(s=>s+1)}
+  // Voice agent <-> Genie chat signals. Counters ("seq") are one-shot requests the chat reacts to.
+  const [genieVoice,setGenieVoice]=useState<GenieVoice>({speaking:false,mic:false,review:null});
+  const [voiceMuted,setVoiceMuted]=useState(false);
+  const [voiceInterruptSeq,setVoiceInterruptSeq]=useState(0);
+  function interruptGenie(){setVoiceInterruptSeq(s=>s+1)}
+  const [voiceDecision,setVoiceDecision]=useState<{seq:number,kind:"approve"|"decline"}>({seq:0,kind:"decline"});
+  function voiceDecide(kind:"approve"|"decline"){setVoiceDecision(d=>({seq:d.seq+1,kind}))}
+  const [authPrefill,setAuthPrefill]=useState<AuthPrefill&{seq:number}>({seq:0});
+  function prefillAuth(fields:AuthPrefill){setAuthPrefill(p=>({...fields,seq:p.seq+1}))}
   const [pendingPrompt,setPendingPrompt]=useState<PromptRequest|null>(null);
   const promptSeq=useRef(0);
   const [error,setError]=useState("");
@@ -163,9 +179,9 @@ export function useShop(){
     setError("");setPanel(name);
     if(account && name==="Cart")void run(sync,{silent:true})
   }
-  function askGenie(text:string){
+  function askGenie(text:string,source:"voice"|"text"="text"){
     setError("");
-    setPendingPrompt({id:++promptSeq.current,text:text.trim()});
+    setPendingPrompt({id:++promptSeq.current,text:text.trim(),source});
     setPanel(account?"Genie":"Sign in");
   }
   function clearPrompt(){
@@ -268,12 +284,50 @@ export function useShop(){
   return {
     distanceRef,setDistanceRef,revision,setRevision,
     account,setAccount,cart,setCart,dislikes,recipients,activeRecipient,spots,areaFence,setAreaFence,selectedOutlet,setSelectedOutlet,pendingSelfConfirm,setPendingSelfConfirm,
-    panel,setPanel,pendingPrompt,askGenie,clearPrompt,error,busy,run,refresh,open,edit,sync,
+    panel,setPanel,voiceFocusSeq,requestVoiceFocus,pendingPrompt,askGenie,clearPrompt,error,busy,run,refresh,open,edit,sync,
+    genieVoice,setGenieVoice,voiceMuted,setVoiceMuted,voiceInterruptSeq,interruptGenie,voiceDecision,voiceDecide,authPrefill,prefillAuth,
     toggleDislike,deleteDislike,decidePreference,switchRecipient,backToSelf,createRecipient,deleteRecipient,
     createSpot,deleteSpot,setOrResizeAreaFence,selectOutlet,
   };
 }
 export type Shop = ReturnType<typeof useShop>;
+
+// Maps the server's ui_actions onto the shop's own setters, so a spoken "open my orders" moves the
+// real UI. Screens without a drawer of their own (menu, maps) close the drawers and scroll the
+// page; content Genie's chat already renders (corridor, outlets, confirmations) opens the Genie
+// drawer that shows it. The password field is never filled by voice.
+const PANEL_DRAWER: Record<Panel, string> = {
+  explore: "", genie: "Genie", profile: "Profile", cart: "Cart", preview: "Cart",
+  orders: "Orders", corridor: "Genie", squad: "Genie", ops: "Genie",
+  map: "", city_map: "", auth: "Sign in",
+};
+
+export function voiceHandlers(shop: Shop): VoiceActionHandlers {
+  const toDrawer = (panel: Panel) => {
+    const name = PANEL_DRAWER[panel] ?? "Genie";
+    if (name !== "") { shop.open(name); return; }
+    shop.setPanel("");
+    // The drawer is a modal dialog; scroll once it has closed.
+    window.setTimeout(() => document.getElementById("explore")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  };
+  return {
+    openPanel: (panel) => toDrawer(panel),
+    closePanels: () => shop.setPanel(""),
+    switchDistanceRef: (refType, refId) =>
+      shop.setDistanceRef(refType === "current" || !refId ? "current" : refType + ":" + refId),
+    triggerQuickDemo: () => shop.askGenie("Plan a quick demo order within my budget"),
+    openCorridorResults: () => shop.open("Genie"),
+    openBeatLastCard: () => shop.open("Genie"),
+    openSquadSplit: () => shop.open("Genie"),
+    runOpsProbe: () => shop.open("Genie"),
+    selectOutletPrompt: () => shop.open("Genie"),
+    promptVoiceConfirm: () => shop.open("Cart"),
+    setAreaFenceView: () => shop.setPanel(""),
+    prefillAuthField: () => shop.open("Sign in"),       // reveal the form; value never auto-typed
+    activatePrivacyShield: () => shop.open("Sign in"),
+    focusTextInput: () => { shop.open("Genie"); shop.requestVoiceFocus(); },
+  };
+}
 
 export function RecipientBanner({shop}:{shop:Shop}){
   const r=shop.activeRecipient;
@@ -338,6 +392,22 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
     }
   },[p?.city,p?.diet,p?.address,p?.lat,p?.lng,JSON.stringify(p?.custom_allergens||[])]);
 
+  // Details the voice agent heard ("my email is ..., I live near ...") land in the form so the user
+  // can see and correct them. The password input is never touched.
+  const emailRef=useRef<HTMLInputElement>(null);
+  useEffect(()=>{
+    const f=shop.authPrefill;
+    if(!f.seq||p)return;
+    if(f.email&&emailRef.current)emailRef.current.value=f.email;
+    if(f.address)setAddrVal(f.address);
+    if(f.city&&opts.cities.includes(f.city))setSelectedCity(f.city);
+    if(typeof f.lat==="number"&&typeof f.lng==="number"){
+      setLatVal(String(f.lat));
+      setLngVal(String(f.lng));
+      setPinServiceable(f.serviceable!==false);
+    }
+  },[shop.authPrefill.seq]);
+
   function addCustomTag(){
     const cleaned=customInput.trim().toLowerCase().replace(/[^a-z0-9_ ]+/g," ").replace(/\s+/g," ").trim();
     if(!cleaned||!/[a-z]/.test(cleaned)||cleaned.length>40)return;
@@ -374,7 +444,7 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
   <form onSubmit={submit}>
     {!p&&<div className="profileCard">
       <h3><UserRound size={16}/>Account access</h3>
-      <label>Email<input required type="email" name="email" autoComplete="username"/></label>
+      <label>Email<input ref={emailRef} required type="email" name="email" autoComplete="username"/></label>
       <label>Password · 10 or more characters<input required minLength={10} maxLength={128} name="password"
         type="password" autoComplete={panel==="Sign in"?"current-password":"new-password"}/></label>
     </div>}
@@ -732,7 +802,7 @@ export function ShopBar({shop,opts,theme="ember"}:{shop:Shop,opts:Options,theme?
         const r=e.currentTarget.getBoundingClientRect();
         if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)setPanel("");
       }}>
-      <div className="pair drawerHead"><h2>{panel}</h2><button aria-label="Close panel" onClick={()=>setPanel("")}><X size={18}/></button></div>
+      <div className="pair drawerHead"><h2>{panel}</h2><button aria-label="Close panel" onClick={()=>setPanel("")}><X size={18}/></button><span className="voiceOrbSlot"/></div>
       {shop.error&&<p role="alert">{shop.error}</p>}
       {shop.busy&&<small role="status">Updating…</small>}
       {panel==="Orders"?<><div className="ordersBeatBar"><BeatLastButton shop={shop} onResult={setOrdersBeat}/></div><BeatLastCard shop={shop} data={ordersBeat} onClose={()=>setOrdersBeat(null)}/><Usual shop={shop}/><Live shop={shop} history/></>:panel==="Genie"?<Checkout chat shop={shop} opts={opts} theme={theme}/>:panel==="Cart"?<Basket shop={shop} theme={theme}/>:<AccountForm shop={shop} opts={opts}/>}

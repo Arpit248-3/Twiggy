@@ -5,6 +5,7 @@ import { api, Add, ShopBar, useShop, type AreaFence } from "./Shop";
 import { CorridorPanel } from "./CorridorPanel";
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
+import VoiceOrbDock from "./VoiceOrb";
 import { MotionConfig, motion } from "motion/react";
 import {
   ArrowUpRight,
@@ -916,6 +917,7 @@ function App() {
           )}
         </div>
       </dialog>
+      <VoiceOrbDock shop={shop} paused={paused} />
     </MotionConfig>
   );
 }

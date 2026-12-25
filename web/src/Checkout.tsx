@@ -197,6 +197,11 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   const controller=useRef<AbortController|null>(null);
   const langTriggerRef=useRef<HTMLDivElement>(null);
   const askInputRef=useRef<HTMLInputElement>(null);
+  // Voice agent signals (see Shop.tsx): a barge-in silences the reply of the turn in flight.
+  const muteTurn=useRef(false);
+  const seenInterrupt=useRef(shop.voiceInterruptSeq);
+  const seenDecision=useRef(shop.voiceDecision.seq);
+  const seenFocus=useRef(shop.voiceFocusSeq);
   const [workflow,setWorkflow]=useState<Workflow|null>(null);
   const [draftNickname,setDraftNickname]=useState("");
   const cart=shop.cart;
@@ -209,6 +214,13 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
     bhashiniConfigured:Boolean(translation?.configured),
     onTranscript:(text)=>setDraft(text),
   });
+  useEffect(()=>{
+    // Voice autopilot FOCUS_TEXT_INPUT lands on the Genie ask field (voiceFocusSeq bumps per request).
+    if(shop.voiceFocusSeq===seenFocus.current||shop.panel!=="Genie")return;
+    seenFocus.current=shop.voiceFocusSeq;
+    askInputRef.current?.focus();
+    askInputRef.current?.scrollIntoView({block:"nearest",behavior:"smooth"});
+  },[shop.voiceFocusSeq,shop.panel]);
   useEffect(()=>{
     let live=true;
     api<Status>("genie").then(x=>{
@@ -233,6 +245,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
     if(voice.listening)voice.stopListening();
     void shop.run(async()=>{
       const abort=new AbortController();controller.current=abort;
+      muteTurn.current=false;
       setMeal(undefined);setAudit(undefined);setCards([]);
       setTrace([]);setNotice("");setReview(null);setIgnoredRaws([]);setPreferencePrompt(null);setRecipientPrompt(null);
       setBranchDisambig(null);setWrongLocality(null);setVoiceConfirm(null);setVoicePickMap(false);setCorridorResult(null);setBeatLast(null);
@@ -348,13 +361,16 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
           }
         }
         if(!finished)throw Error("Stream interrupted. Review the saved basket before retrying.");
-        if(latestReview){
+        if(muteTurn.current){
+          muteTurn.current=false;   // the user interrupted this turn: show the reply, do not read it
+        }else if(latestReview){
           const rc=latestReview.cart;
+          // Nothing is ordered until the user approves on screen or says the exact phrase.
           const q=latestReview.kind==="second"
-            ?"Above 2000 rupees, second confirmation required. Approve or decline on screen."
+            ?"Above 2000 rupees, second confirmation required. Approve or decline on screen, or say: approve high value order."
             :latestReview.kind==="swap"
-              ?"Review proposed swap on screen and approve or decline."
-              :"Approve or decline this simulated order on screen.";
+              ?"Review proposed swap on screen and approve or decline, or say: approve swap."
+              :"Approve or decline this simulated order on screen, or say: confirm order.";
           voice.speak(`${reply?reply+" ":""}Total ₹${rc.total}, about ${rc.eta_min} minutes. ${q}`);
         }else if(reply){
           voice.speak(reply);
@@ -374,10 +390,37 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
     shop.clearPrompt();
     if(!prompt.text)return;
     setDraft(prompt.text);
-    if(enabled)send("message",prompt.text);
+    // A spoken request is always sent (hands-free), including in local filter mode.
+    if(enabled||prompt.source==="voice")send("message",prompt.text,prompt.source);
   },[chat,shop.pendingPrompt,enabled]);
   const expired=review&&(now>=review.expires||cart?.version!==review.cart.version||cart?.total!==review.cart.total||
     (review.kind!=="swap"&&(cart?.code!=="OK"||(!!cart?.limits.deadline&&now+cart.eta_min*60>Number(cart.limits.deadline)))));
+  // ── voice agent bridge ──
+  // Tell the orb when Genie is reading a reply, when its own mic is in use, and which review (if
+  // any) is waiting, so the orb can close its microphone and offer spoken confirmation. This runs
+  // for both places this component is mounted (Genie chat and the cart's review); only one of them
+  // exists at a time.
+  const reviewKind=review&&!expired?review.kind:null;
+  const setGenieVoice=shop.setGenieVoice;
+  useEffect(()=>{
+    setGenieVoice({speaking:voice.speaking,mic:voice.listening,review:reviewKind});
+  },[setGenieVoice,voice.speaking,voice.listening,reviewKind]);
+  useEffect(()=>()=>{setGenieVoice({speaking:false,mic:false,review:null})},[]);
+  useEffect(()=>{voice.setMuted(shop.voiceMuted)},[shop.voiceMuted]);
+  useEffect(()=>{
+    // Barge-in: stop reading now; if a turn is still running, its reply will not be read either.
+    if(shop.voiceInterruptSeq===seenInterrupt.current)return;
+    seenInterrupt.current=shop.voiceInterruptSeq;
+    voice.stopSpeaking();
+    if(shop.busy)muteTurn.current=true;
+  },[shop.voiceInterruptSeq]);
+  useEffect(()=>{
+    // "confirm order" / "decline order": the server matched the exact phrase for the review on
+    // screen. It goes through the same approve/decline call as the buttons.
+    if(shop.voiceDecision.seq===seenDecision.current)return;
+    seenDecision.current=shop.voiceDecision.seq;
+    if(review&&!expired&&!shop.busy)send(shop.voiceDecision.kind);
+  },[shop.voiceDecision.seq]);
   const activeCity=cart?.city||shop.account?.profile.city||"";
   const activeDiet=String(cart?.diet||shop.account?.profile.diet||"");
   const profileAllergens=shop.account?.profile.allergens||[];

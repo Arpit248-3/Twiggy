@@ -1,3 +1,26 @@
+# Milestone-1 hostile re-audit (current branch, MacBook resume)
+
+**Static-checked, runtime-unverified** (audit host: Python 3.9, no deps/Node/Postgres/browser).
+A static verifier (`py_compile` on all 55 `.py`, AST import-symbol resolution, FastAPI
+route-collision, dual-DB SQL heuristic, stub/secret/native-`<select>` scans) reported
+**0 structural failures** (320 imported symbols resolve; 21 app routes, 0 collisions; 0 stubs;
+0 secrets; `NATIVE_SELECT_HITS=0`). The 3 SQL warnings are false positives (dialect-guarded
+`PRAGMA`/`autoincrement`).
+
+Two real defects were found and fixed; the big files were cleared.
+
+| Area | Result |
+|------|--------|
+| `app/entity_repair.py` | **FIXED** — `repair_fields` early-returned on malformed coordinates, dropping budget coercion + other broken-field detection (violates the lossless/pinpoint contract). Now accumulates `coord_broken` and continues. Verified by a behavioral smoke test. |
+| `app/kitchens.py` | **FIXED** — latent `UnboundLocalError` on `prep` when `project()` is called with a provided payload and a dishless restaurant; `prep` now computed unconditionally. (This is the same `app/kitchens.py` path the KeyError note below flagged.) |
+| `app/genie.py` (subagent + spot-check) | No confirmed defect. Verified live: `commerce.Limits.profile` re-unions permanent allergens; `place_order` excluded from the model `ALLOWED` set (`app/genie.py:33`); provider `edit_cart action=limits` refused; second-approval (>₹2,000) intact. |
+| `app/geo_spatial.py` (subagent) | No CRITICAL/HIGH. BallTree km↔radian units, Haversine, router owner-isolation (404 on foreign ids), empty-dish guards, dual-DB JSON all verified safe. One MEDIUM (sync DB I/O inside `async`) → see `docs/LIMITATIONS_FAILURES_AND_REALWORLD_GAPS.md` §0.3. |
+| `app/migrations.py` v13 | Dual-DB safe (`ALTER … ADD COLUMN {TEXT|REAL}` guarded by `inspect()`, omits `NOT NULL`; PRAGMAs dialect-guarded). |
+
+The baseline audit that follows is retained as historical evidence.
+
+---
+
 # Production brain audit at 4bc6697
 
 Evidence below uses baseline line numbers. Reproduce with `git show 4bc6697:app/genie.py` and the initial `tests.test_production_brain` run in an isolated database. Three tests failed in 3.377 seconds with exit 1. The noise case received an error before reaching the no-lookup assertion. The missing flags and missing map endpoint failed independently.

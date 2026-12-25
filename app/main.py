@@ -23,7 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 import asyncio
 from . import ml_bandit, ml_eta, mcp_server, ops, reorder_memory
 from .catalogue import Filters, Menu, Search, read, search
-from . import auth, commerce, geo_spatial, ml_allergens, ml_location, orders, preferences, tracking, guardian, translate
+from . import auth, commerce, geo_spatial, ml_allergens, ml_location, orders, preferences, tracking, guardian, translate, voice_os
 from .data import ROOT, as_profile, Profile, choices, new_guest, resolve, seed
 
 web = ROOT / "web" / "dist"
@@ -149,6 +149,7 @@ app.include_router(ops.router)
 app.include_router(reorder_memory.router)
 app.include_router(tracking.router)
 app.include_router(translate.router)
+app.include_router(voice_os.router)
 
 
 from fastapi.exceptions import RequestValidationError

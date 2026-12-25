@@ -51,13 +51,14 @@ def repair_fields(fields):
             data[name], data["address"] = data["address"], data[name]
             moves.extend({"from":a,"to":b,"value":data[b]} for a,b in ((name,"address"),("address",name)))
             break
+    coord_broken = []
     if "lat" in data and "lng" in data and data["lat"] is not None and data["lng"] is not None:
         try:
             if 90 < abs(float(data["lat"])) <= 180 and abs(float(data["lng"])) <= 90:
                 data["lat"], data["lng"] = data["lng"], data["lat"]
                 moves.extend({"from":a,"to":b,"value":data[b]} for a,b in (("lat","lng"),("lng","lat")))
         except (TypeError, ValueError):
-            return data, moves, ["lat","lng"]
+            coord_broken = ["lat", "lng"]
     broken = [k for k in ("phone","email") if data.get(k) is not None and signature(data[k]) != k]
     for name in ("name", "recipient_name"):
         if data.get(name) and signature(data[name]) != "name":
@@ -68,7 +69,7 @@ def repair_fields(fields):
             broken.append("budget")
         else:
             data["budget"] = int(raw)
-    return data, moves, broken
+    return data, moves, broken + coord_broken
 
 
 def resolve_reference(query, rows):

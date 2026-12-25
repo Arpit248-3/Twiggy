@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./Shop";
+import { reportVoiceActivity } from "./voiceActivity";
+import { speechLocaleFor } from "./voiceAgentCore.js";
 
 export const SPEECH_LOCALES: Record<string, string> = {
   auto: "en-IN",
@@ -126,6 +128,10 @@ export function useVoiceGenie({
   const streamRef = useRef<MediaStream | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const mutedRef = useRef(false);
+  // True while an utterance queued by THIS hook is pending or playing. The browser has one global
+  // speech queue, shared with the voice orb, so this hook may only cancel speech it started.
+  const ownSpeechRef = useRef(false);
+  const activityId = useRef(Symbol("genie-voice"));
 
   const sttSupported =
     getSpeechRecognitionCtor() !== null ||
@@ -179,6 +185,7 @@ export function useVoiceGenie({
       audioRef.current.pause();
       audioRef.current = null;
     }
+    ownSpeechRef.current = false;
     setSpeaking(false);
   }, []);
 
@@ -340,7 +347,9 @@ export function useVoiceGenie({
       const cleaned = text.replace(/[*_`#]+/g, " ").replace(/\s+/g, " ").trim();
       if (mutedRef.current || !cleaned) return;
       stopSpeaking();
-      const locale = SPEECH_LOCALES[lang] || "en-IN";
+      // On "Auto", a reply written in an Indian script is read by that language's voice; an
+      // English voice cannot read Devanagari. Latin text (English, Hinglish) keeps the en-IN voice.
+      const locale = lang === "auto" ? speechLocaleFor(cleaned, "en-IN") : SPEECH_LOCALES[lang] || "en-IN";
       if (
         typeof window !== "undefined" &&
         "speechSynthesis" in window &&
@@ -350,11 +359,19 @@ export function useVoiceGenie({
           const utter = new SpeechSynthesisUtterance(cleaned);
           utter.lang = locale;
           utter.onstart = () => setSpeaking(true);
-          utter.onend = () => setSpeaking(false);
-          utter.onerror = () => setSpeaking(false);
+          utter.onend = () => {
+            ownSpeechRef.current = false;
+            setSpeaking(false);
+          };
+          utter.onerror = () => {
+            ownSpeechRef.current = false;
+            setSpeaking(false);
+          };
+          ownSpeechRef.current = true;
           window.speechSynthesis.speak(utter);
           return;
         } catch {
+          ownSpeechRef.current = false;
           setSpeaking(false);
         }
       }
@@ -387,11 +404,21 @@ export function useVoiceGenie({
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      // Only our own speech: another speaker (the voice orb) may be talking through the same queue.
+      if (ownSpeechRef.current && typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
       audioRef.current?.pause();
     };
+  }, []);
+
+  // Let the voice orb know when this mic or voice is in use (see voiceActivity.ts).
+  useEffect(() => {
+    reportVoiceActivity(activityId.current, { mic: listening, speaking });
+  }, [listening, speaking]);
+  useEffect(() => {
+    const id = activityId.current;
+    return () => reportVoiceActivity(id, null);
   }, []);
 
   return {
