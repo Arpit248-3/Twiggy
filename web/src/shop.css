@@ -1752,6 +1752,33 @@ html[data-theme="dosa"] :is(.beatLastCard,.splitBillCard,.opsKpiCard,.opsCacheCa
   border-radius:10px;
 }
 
+.kitchenEntry {display:flex;flex-direction:column;min-width:0;gap:6px}
+.kitchenEntry .store {width:100%;flex:1;justify-content:space-between}
+.cityLabel,.cityJump {display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px;color:var(--ink)}
+.cityLabel {margin:8px 0;line-height:1.5}
+.cityJump {border:none;background:transparent;justify-content:center;padding:10px;cursor:pointer;font-weight:700}
+.cityJump:hover,.cityJump:focus-visible {text-decoration:underline;color:var(--brand)}
+.cityControls {display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin:16px 0;scroll-margin-top:30px}
+.cityControls>div,.cityControls label {display:flex;align-items:center;gap:8px;max-width:100%;flex-wrap:wrap}
+.cityControls label {font-weight:700}
+.cityControls [role=radiogroup] label {padding:9px 16px;position:relative;border:1px solid var(--line);border-radius:var(--radiusUi,16px);cursor:pointer}
+.cityControls [role=radiogroup] label:has(:checked) {background:var(--brand);color:var(--accentInk,#150e18)}
+.cityControls [role=radiogroup] label:focus-within {outline:2px solid var(--ink);outline-offset:3px}
+.cityControls input[type=radio] {position:absolute;inset:0;opacity:0;cursor:pointer;margin:0}
+.cityMap.leaflet-container {background-color:var(--panel);background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:42px 42px}
+.cityControls label>* {max-width:min(320px,80vw);min-width:0}
+.cityMap {height:clamp(360px,60vh,630px);border-radius:var(--radiusUi,22px);isolation:isolate;border:1px solid var(--line);margin-top:12px}
+.cityAtlas {margin-bottom:36px;color:var(--muted);font-size:14px}
+.streetLayer {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
+.streetLayer small {flex:1 1 140px;margin:0;line-height:1.4}
+.coordinateTile {background:var(--panel);border-top:1px solid var(--line);border-left:1px solid var(--line);padding:5px;font:11px monospace;color:var(--muted)}
+.mapPickerCanvas .leaflet-tile-pane:has(.coordinateTile) {filter:none}
+.cityReference,.cityKitchen {border:3px solid white;box-shadow:0 2px 7px #22152166;background:var(--brand);border-radius:50%}
+.cityReference {background:#fff;border:7px double #222}
+.cityKitchen.closed {background:#747474}
+.cityMap .leaflet-popup-content-wrapper,.cityMap .leaflet-popup-tip {background:var(--panel);color:var(--ink)}
+.cityPopup {display:grid;gap:8px;overflow-wrap:anywhere}
+.workflowCard {overflow-wrap:anywhere}
 html[data-motion="off"] :is(.beatLastCard,.splitBillCard,.agentOpsDialog,.etaBandPill) * {
   transition:none !important;
   animation:none !important;

@@ -17,7 +17,7 @@ export type Options = {cuisines?:string[],cities:string[],diets:string[],allerge
 export type DislikeItem = {term:string,enabled:boolean,paused?:boolean};
 export type Recipient = {
   id?:string,mode?:"self"|"saved"|"one_time",recipient_id?:string|null,
-  label:string,recipient_name:string,city:string,address:string,lat:number,lng:number,
+  label:string,recipient_name:string,city:string,address:string,lat:number,lng:number,nickname?:string|null,landmark_hint?:string|null,
   diet?:string|null,allergens?:string[],custom_allergens?:string[],override_preferences?:boolean
 };
 export type Profile = {city:string,diet:string,allergens:string[],custom_allergens?:string[],budget:number,address:string,lat:number,lng:number};
@@ -92,7 +92,13 @@ export function useShop(){
   const [recipients,setRecipients]=useState<Recipient[]>([]);
   const [activeRecipient,setActiveRecipient]=useState<Recipient|null>(null);
   const [spots,setSpots]=useState<SavedSpot[]>([]);
+  const [distanceRef,setDistanceRef]=useState("current");
+  const [revision,setRevision]=useState(0);
   const [areaFence,setAreaFence]=useState<AreaFence|null>(null);
+  useEffect(()=>{
+    if(!account || (distanceRef!=="current" && !recipients.some(r=>"recipient:"+r.id===distanceRef)
+      && !spots.some(s=>"spot:"+s.id===distanceRef)))setDistanceRef("current");
+  },[account,recipients,spots,distanceRef]);
   const [selectedOutlet,setSelectedOutlet]=useState<SelectedOutlet|null>(null);
   const [pendingSelfConfirm,setPendingSelfConfirm]=useState(false);
   const [panel,setPanel]=useState("");
@@ -123,9 +129,9 @@ export function useShop(){
     setAccount(user);
     if(user.dietary_dislikes)setDislikes(user.dietary_dislikes);
     const [rec,sp,gen]=await Promise.all([
-      api<{recipients:Recipient[],active_recipient:Recipient|null}>("recipients").catch(()=>({recipients:[],active_recipient:null})),
-      api<{spots:SavedSpot[]}>("spots").catch(()=>({spots:[]})),
-      api<{active_area_fence?:AreaFence|null,selected_outlet?:SelectedOutlet|null}>("genie").catch(()=>({active_area_fence:null,selected_outlet:null})),
+      api<{recipients:Recipient[],active_recipient:Recipient|null}>("recipients"),
+      api<{spots:SavedSpot[]}>("spots"),
+      api<{active_area_fence?:AreaFence|null,selected_outlet?:SelectedOutlet|null}>("genie"),
     ]);
     setRecipients(rec.recipients||[]);
     setActiveRecipient(rec.active_recipient??user.active_recipient??null);
@@ -139,8 +145,9 @@ export function useShop(){
     await refresh();
   }
   useEffect(()=>{
-    api<Account>("profile")
+    api<Account|null>("session")
       .then(async user=>{
+        if(!user){setAccount(null);return}
         await hydrateAccount(user);
         void run(async()=>{await refresh()},{silent:true});
       })
@@ -259,6 +266,7 @@ export function useShop(){
     return out;
   }
   return {
+    distanceRef,setDistanceRef,revision,setRevision,
     account,setAccount,cart,setCart,dislikes,recipients,activeRecipient,spots,areaFence,setAreaFence,selectedOutlet,setSelectedOutlet,pendingSelfConfirm,setPendingSelfConfirm,
     panel,setPanel,pendingPrompt,askGenie,clearPrompt,error,busy,run,refresh,open,edit,sync,
     toggleDislike,deleteDislike,decidePreference,switchRecipient,backToSelf,createRecipient,deleteRecipient,
@@ -471,6 +479,8 @@ function ProfilePreferencesAndRecipients({shop,opts}:{shop:Shop,opts:Options}){
   const [dislikeInput,setDislikeInput]=useState("");
   const [addingRecip,setAddingRecip]=useState(false);
   const [rName,setRName]=useState("");
+  const [nickname,setNickname]=useState("");
+  const [landmark,setLandmark]=useState("");
   const [rLabel,setRLabel]=useState("Friend");
   const defaultRCity=opts.cities[0]||"Bengaluru";
   const [rCity,setRCity]=useState(defaultRCity);
@@ -492,7 +502,7 @@ function ProfilePreferencesAndRecipients({shop,opts}:{shop:Shop,opts:Options}){
   function saveRecipient(e:FormEvent){
     e.preventDefault();
     void shop.createRecipient({
-      recipient_name:rName.trim(),
+      recipient_name:rName.trim(),nickname:nickname.trim()||null,landmark_hint:landmark.trim()||null,
       label:rLabel,
       city:rCity,
       address:rAddr.trim(),
@@ -503,7 +513,7 @@ function ProfilePreferencesAndRecipients({shop,opts}:{shop:Shop,opts:Options}){
       custom_allergens:[],
       override_preferences:Boolean(rDiet||rAllergens.length),
     }).then(()=>{
-      setAddingRecip(false);setRName("");setRAddr("");setRAllergens([]);setRDiet("");
+      setAddingRecip(false);setRName("");setRAddr("");setRAllergens([]);setRDiet("");setNickname("");setLandmark("");
     });
   }
 
@@ -541,6 +551,8 @@ function ProfilePreferencesAndRecipients({shop,opts}:{shop:Shop,opts:Options}){
       {addingRecip&&<form onSubmit={saveRecipient} className="recipientForm">
         <div className="pair">
           <label>Recipient name<input required value={rName} onChange={e=>setRName(e.target.value)} maxLength={80} placeholder="e.g. Priya"/></label>
+          <label>Nickname<input value={nickname} onChange={e=>setNickname(e.target.value)} maxLength={60}/></label>
+          <label>Nearby landmark<input value={landmark} onChange={e=>setLandmark(e.target.value)} maxLength={120}/></label>
           <label>Relationship
             <ThemedSelect label="Relationship" value={rLabel} onChange={setRLabel}
               options={["Friend","Family","Colleague","Partner","Other"].map(x=>({value:x,label:x}))}/>

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import L from "leaflet";
+import {StreetLayer} from "./StreetLayer";
 import "leaflet/dist/leaflet.css";
 import { BookmarkPlus, Crosshair, Link2, MapPin, Search, ShieldAlert, X } from "lucide-react";
 
@@ -102,6 +103,7 @@ export function MapLocationPicker({
   const listboxId = useId();
   const mapHostRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const [loaded,setLoaded]=useState<L.Map|null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const fenceLayerRef = useRef<L.Circle | null>(null);
   const corridorLayerRef = useRef<L.LayerGroup | null>(null);
@@ -210,10 +212,8 @@ export function MapLocationPicker({
       fadeAnimation: false,
       markerZoomAnimation: false,
     });
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: "&copy; OpenStreetMap",
-    }).addTo(map);
+    L.control.scale({imperial:false}).addTo(map);
+    setLoaded(map);
 
     const pinIcon = L.divIcon({
       className: "twiggyMapPinWrap",
@@ -547,8 +547,9 @@ export function MapLocationPicker({
         className={"mapPickerCanvas" + (compact ? " compact" : "")}
         role="region"
         aria-label={corridor ? "Corridor route map" : areaFence ? "Area fence map" : "Interactive delivery pin map"}
-        title={GOOGLE_MAPS_API_KEY ? "Interactive map (Google Maps key detected)" : "Interactive OpenStreetMap pin picker"}
+        title={GOOGLE_MAPS_API_KEY ? "Interactive map (Google Maps key detected)" : "Interactive pin picker"}
       />
+      <StreetLayer map={loaded}/>
 
       {!corridor && (
         <div className="pair" style={{ marginBlock: "8px 4px" }}>

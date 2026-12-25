@@ -39,6 +39,10 @@ class RecipientCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = Field(min_length=1, max_length=40, pattern=r"\S")
     recipient_name: str = Field(min_length=1, max_length=80, pattern=r"\S")
+    nickname: str | None = Field(None, max_length=60)
+    landmark_hint: str | None = Field(None, max_length=120)
+    phone: str | None = Field(None, max_length=20)
+    email: str | None = Field(None, max_length=254)
     city: str
     address: str = Field(min_length=3, max_length=240, pattern=r"\S")
     lat: float = Field(ge=-90, le=90)
@@ -135,14 +139,19 @@ def resolve_effective_context(home_profile_dict: dict, prefs: dict) -> tuple[Del
 
 def _validate_recipient(data: RecipientCreate) -> dict:
     from .ml_location import resolve_city_name_sync
-    options = choices()
-    city = next((c for c in options["cities"] if c.casefold() == data.city.strip().casefold()), "")
+    from .data import CANONICAL_ALLERGENS
+    city = next((c for c in ml_location.get_city_centroids() if c.casefold() == data.city.strip().casefold()), "")
     if not city and data.city.strip():
         city = resolve_city_name_sync(data.city).get("canonical_city") or ""
     if not city:
         raise HTTPException(422, "Unsupported delivery city for recipient.")
+    if ml_location.resolve_city_from_coordinates(data.lat,data.lng)["canonical_city"]!=city:
+        raise HTTPException(422, "Check recipient coordinates and city.")
+    from .entity_repair import repair_fields
+    if repair_fields(data.model_dump())[2]:
+        raise HTTPException(422, "Check recipient name, phone or email.")
     core_in = [s.strip().casefold().replace(" ", "_") for s in data.allergens]
-    if not set(core_in).issubset(options["allergens"]):
+    if not set(core_in).issubset(CANONICAL_ALLERGENS):
         raise HTTPException(422, "Unsupported recipient allergen.")
     cleaned_custom = []
     for raw in data.custom_allergens:
@@ -152,6 +161,7 @@ def _validate_recipient(data: RecipientCreate) -> dict:
         cleaned_custom.append(norm)
     folded, unlisted = partition_allergens(cleaned_custom)
     return {
+        **data.model_dump(include={"nickname","landmark_hint","phone","email"}),
         "label": data.label.strip(),
         "recipient_name": data.recipient_name.strip(),
         "city": city,
@@ -339,15 +349,32 @@ def list_recipients(request: Request):
 
 
 @router.post("/api/recipients")
-async def create_recipient(request: Request, body: RecipientCreate):
+async def create_recipient(request: Request, body: dict):
+    from .entity_repair import repair_fields
+    from pydantic import ValidationError
     user = await run_in_threadpool(auth.owner, request)
+    raw, repairs, broken = repair_fields(body)
+    try:
+        body = RecipientCreate.model_validate(raw)
+    except ValidationError as err:
+        broken.extend(str(e["loc"][0]) for e in err.errors())
+    if broken:
+        from .semantic_brain import retain_draft
+        retain_draft(user.id, "recipients", raw, broken, repairs)
+        raise HTTPException(422, "Check " + ", ".join(broken))
     res = await ml_location.resolve_city_name_async(body.city)
     if res.get("canonical_city"):
         body = body.model_copy(update={"city": res["canonical_city"]})
-    validated = await run_in_threadpool(_validate_recipient, body)
+    try:
+        validated = await run_in_threadpool(_validate_recipient, body)
+    except HTTPException as exc:
+        from .semantic_brain import retain_draft
+        retain_draft(user.id,"recipients",raw,[exc.detail],repairs)
+        raise
     rid = uuid.uuid4().hex
     now = int(time.time())
     row = {
+        **body.model_dump(include={"nickname","landmark_hint","phone","email"}),
         "id": rid,
         "user_id": user.id,
         "label": validated["label"],
@@ -365,7 +392,7 @@ async def create_recipient(request: Request, body: RecipientCreate):
         with transaction() as conn:
             conn.execute(saved_recipients.insert().values(**row))
     await run_in_threadpool(_ins)
-    return {"recipient": row}
+    return {"recipient": row, "repaired_fields":repairs}
 
 
 @router.delete("/api/recipients/{recipient_id}")

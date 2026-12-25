@@ -19,7 +19,8 @@ import {CorridorPanel} from "./CorridorPanel";
 type Review={id:string,kind:"second"|"quote"|"swap",expires:number,cart:Cart};
 type Chat={role:string,content:string};
 type TranslationInfo={configured:boolean,provider:string,languages:Record<string,string>};
-type Status={glass_box_trace?:Trace,language?:string,configured:boolean,review:Review|null,history:Chat[],translation?:TranslationInfo,active_area_fence?:AreaFence|null,selected_outlet?:SelectedOutlet|null,voice_retry_count?:number};
+type Workflow={id:string,kind:string,expected_count?:number,collected_items:{recipient_name:string,nickname?:string}[],missing_fields:string[],repair_notes:{from:string,to:string}[],draft_payload:{remove?:string[]}};
+type Status={pending_workflow?:Workflow|null,glass_box_trace?:Trace,language?:string,configured:boolean,review:Review|null,history:Chat[],translation?:TranslationInfo,active_area_fence?:AreaFence|null,selected_outlet?:SelectedOutlet|null,voice_retry_count?:number};
 type Order={order_id:string,status:string,created:number,cart:Cart,can_cancel:boolean,
   recipient_name?:string|null,recipient_label?:string|null,delivery_city?:string|null,delivery_address?:string|null,
   events:{id:number,status:string,at:number}[]};
@@ -196,6 +197,8 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   const controller=useRef<AbortController|null>(null);
   const langTriggerRef=useRef<HTMLDivElement>(null);
   const askInputRef=useRef<HTMLInputElement>(null);
+  const [workflow,setWorkflow]=useState<Workflow|null>(null);
+  const [draftNickname,setDraftNickname]=useState("");
   const cart=shop.cart;
   const cityPins=opts?.city_pins||{};
   useEffect(()=>{
@@ -210,6 +213,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
     let live=true;
     api<Status>("genie").then(x=>{
       if(live){
+        setWorkflow(x.pending_workflow??null);
         setAudit(x.glass_box_trace);setEnabled(x.configured);setDetected(x.language||"");setMessages(x.history);setReview(x.review);setTranslation(x.translation);
         if(x.active_area_fence!==undefined)shop.setAreaFence(x.active_area_fence||null);
         if(x.selected_outlet!==undefined)shop.setSelectedOutlet(x.selected_outlet||null);
@@ -222,7 +226,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
     const timer=setInterval(()=>setNow(Date.now()/1000),1000);
     return ()=>clearInterval(timer)
   },[review]);
-  function send(action:string,overrideText?:string,sourceOverride?:"text"|"voice"){
+  function send(action:string,overrideText?:string,sourceOverride?:"text"|"voice",workflowAction?:string){
     const text=action==="message"?(overrideText??draft).trim():"";
     const sendSource:"voice"|"text"=sourceOverride??(action==="message"&&voice.fromVoice?"voice":"text");
     if(text&&sendSource==="voice")setLastVoiceQuery(text);
@@ -234,11 +238,13 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
       setBranchDisambig(null);setWrongLocality(null);setVoiceConfirm(null);setVoicePickMap(false);setCorridorResult(null);setBeatLast(null);
       voice.clearVoiceState();
       if(text){setMessages(m=>[...m,{role:"user",content:text}]);setDraft("")}
-      let finished=false,ordered=false,reply="",outcome="";
+      let finished=false,ordered=false,reply="",outcome="",sync=false;
       let latestReview:Review|null=null;
       try{
         const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({request_id:crypto.randomUUID(),action,text,review_id:review?.id||"",lang,source:sendSource}),signal:abort.signal});
+          body:JSON.stringify({request_id:crypto.randomUUID(),action,text,review_id:review?.id||"",lang,source:sendSource,
+            workflow_action:workflowAction,workflow_id:workflowAction?workflow?.id:undefined,
+            nickname:workflowAction==="nickname"?draftNickname:undefined}),signal:abort.signal});
         if(!response.ok||!response.body)throw Error(response.status===401?"Session expired":"Check cart and history, then try again.");
         const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
         let buffer="";
@@ -328,7 +334,16 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
                 break;
               case "notice":outcome=event.message;setNotice(outcome);break;
               case "error":outcome=event.message;setNotice(outcome);if(text)setDraft(text);break;
-              case "done":finished=true;break;
+              case "done":
+                finished=true;
+                if(event.pending_workflow!==undefined)setWorkflow(event.pending_workflow);
+                if(workflowAction==="nickname")setDraftNickname("");
+                sync=Boolean(event.mutation_flags?.length);
+                if(event.distance_ref){
+                  const r=event.distance_ref;
+                  shop.setDistanceRef(r.ref_id?r.ref_type+":"+r.ref_id:"current");
+                }
+                break;
             }
           }
         }
@@ -346,7 +361,8 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
         }
       }finally{
         controller.current=null;
-        await shop.refresh();
+        if(sync){await shop.sync();shop.setRevision(v=>v+1)}
+        else await shop.refresh();
         if(ordered)shop.open("Orders")
         else requestAnimationFrame(()=>reveal(outcome?feedback.current:lastReply.current));
       }
@@ -780,6 +796,29 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
       <ul className="traceList">{trace.map((x,i)=><li key={i}><i className="traceDot"/><span>{x}</span></li>)}</ul>
     </details>}
     {notice&&<div ref={feedback} className="genieNotice" role="status">{notice}</div>}
+    {chat&&workflow&&<article className="profileCard workflowCard" aria-label="Pending workflow">
+      {workflow.kind==="allergen_removal_confirm"?<>
+        <strong>Remove {workflow.draft_payload.remove?.join(", ")} from permanent exclusions?</strong>
+        <p>These stay excluded until you confirm.</p>
+        <button disabled={shop.busy} onClick={()=>send("message","Confirm Allergy Removal","text","remove_allergy")}>Confirm Allergy Removal</button>
+      </>:<>
+        <strong>{workflow.kind==="recipients"?workflow.collected_items.length+" of "+(workflow.expected_count??workflow.collected_items.length)+" recipients ready":"Review details"}</strong>
+        <p>{workflow.collected_items.map(r=>r.nickname||r.recipient_name).join(" · ")}</p>
+        {!!workflow.missing_fields.length&&<p>Check {workflow.missing_fields.join(", ")}</p>}
+        {workflow.repair_notes.map((r,i)=><p key={i}>{r.from} → {r.to}</p>)}
+        {workflow.kind==="recipients"&&<div className="pair">
+          {!!workflow.collected_items.length&&<>
+            <label>Nickname for {workflow.collected_items.at(-1)?.recipient_name}<input maxLength={60} value={draftNickname} onChange={e=>setDraftNickname(e.target.value)}/></label>
+            <button disabled={shop.busy||!draftNickname.trim()} onClick={()=>send("message","Save Nickname","text","nickname")}>Save Nickname</button>
+          </>}
+          {workflow.repair_notes.length>0?<button disabled={shop.busy} onClick={()=>send("message","Confirm Auto-Fix","text","repair")}>Confirm Auto-Fix</button>:
+            !!workflow.collected_items.length&&<button className="solid" disabled={shop.busy} onClick={()=>send("message","Save recipients","text","save")}>Proceed with {workflow.collected_items.length} {workflow.collected_items.length===1?"Friend":"Friends"}</button>}
+          <button disabled={shop.busy} onClick={()=>send("message","Add Remaining","text","remaining")}>Add Remaining</button>
+          <button disabled={shop.busy} onClick={()=>send("message","Undo","text","undo")}>Undo</button>
+        </div>}
+      </>}
+      <button disabled={shop.busy} onClick={()=>send("message","Cancel Workflow","text","cancel")}>Cancel Workflow</button>
+    </article>}
     {chat&&preferencePrompt&&<article className="preferencePromptCard" role="region" aria-label="Habit confirmation">
       <div className="pair" style={{marginBlock:"0 6px",justifyContent:"space-between"}}>
         <b><Sparkles size={15}/> Save preference for “{preferencePrompt.term}”?</b>

@@ -104,6 +104,14 @@ def restrictions(d, r, p):
     return reasons
 
 
+def reference_eta(store, pin, prep, deadline=None):
+    minutes = travel(store, pin)
+    distance = ml_location.haversine_km(*pin, store["lat"], store["lng"])
+    band = ml_eta.predict_eta_band(eta_min=prep + minutes, prep_minutes=prep,
+        travel_min=minutes, distance_km=distance, deadline_minutes=deadline)
+    return dict(distance_km=round(distance, 4), eta_min=band["eta_min"], eta_band=band)
+
+
 def travel(r, pin):
     y, x = map(math.radians, pin)
     y2, x2 = map(math.radians, (r["lat"], r["lng"]))

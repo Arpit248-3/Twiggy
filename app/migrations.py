@@ -102,7 +102,14 @@ saved_recipients = Table("saved_recipients", schema,
     Column("diet", String, nullable=True),
     Column("allergens", JSON, nullable=False, default=list),
     Column("custom_allergens", JSON, nullable=False, default=list),
+    Column("nickname", String), Column("landmark_hint", String),
+    Column("phone", String), Column("email", String),
     Column("created_at", Integer, nullable=False))
+
+genie_working_memory = Table("genie_working_memory", schema,
+    Column("user_id", ForeignKey("users.id"), primary_key=True),
+    Column("state_json", String, nullable=False),
+    Column("updated_at", String, nullable=False))
 city_resolution_cache = Table("city_resolution_cache", schema,
     Column("raw_query", String, primary_key=True),
     Column("canonical_city", String, nullable=True),
@@ -272,3 +279,13 @@ def migrate(conn):
     if 12 not in done:
         agent_ops_events.create(conn, checkfirst=True)
         conn.execute(revisions.insert().values(version=12))
+
+    if 13 not in done:
+        from sqlalchemy import inspect
+        present = {c["name"] for c in inspect(conn).get_columns("saved_recipients")}
+        for name in ("nickname", "landmark_hint", "phone", "email", "lat", "lng"):
+            if name not in present:
+                kind = "REAL" if name in ("lat", "lng") else "TEXT"
+                conn.exec_driver_sql(f"ALTER TABLE saved_recipients ADD COLUMN {name} {kind}")
+        genie_working_memory.create(conn, checkfirst=True)
+        conn.execute(revisions.insert().values(version=13))

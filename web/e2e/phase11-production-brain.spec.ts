@@ -1,0 +1,57 @@
+import {test,expect} from "@playwright/test";
+import {randomUUID} from "node:crypto";
+
+test("Owner references, keyboard map, partial intake and permanent exclusions",async({page,baseURL},info)=>{
+  test.setTimeout(90000);
+  const errors:string[]=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.on("response",r=>{if(r.status()===401)errors.push("unexpected 401")});
+  const headers={Origin:baseURL!};
+  const home={city:"Bengaluru",diet:"veg",budget:500,allergens:["peanut"],address:"Test gate",lat:12.97,lng:77.59};
+  const user=await page.request.post("/api/signup",{headers,data:{email:randomUUID()+"@example.test",password:randomUUID(),profile:home}});
+  expect(user.ok()).toBeTruthy();
+  const spot=await page.request.post("/api/spots",{headers,data:{nickname:"Garden",city:home.city,address:"Gate",lat:12.99,lng:77.5}});
+  expect(spot.ok()).toBeTruthy();
+  await page.goto("/#explore");
+  const facts=page.locator(".cityLabel").first();
+  await expect(facts).toContainText("km");
+  const before=await facts.innerText();
+  await page.getByRole("button",{name:"Distance from"}).click();
+  await page.getByRole("option",{name:/Garden/}).click();
+  await expect(facts).not.toHaveText(before);
+  await page.getByRole("button",{name:"View on Map"}).first().click();
+  await expect(page.locator(".cityReference")).toHaveCount(1);
+  const map=await (await page.request.get("/api/kitchens/map")).json();
+  await expect(page.locator(".cityKitchen")).toHaveCount(map.restaurants.length);
+  await page.locator(".cityAtlas").screenshot({path:info.outputPath("map.png"),animations:"disabled"});
+  await page.getByRole("button",{name:"Open Menu"}).click();
+  await expect(page.locator("dialog .dish").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("radio",{name:"City Map"}).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByRole("radio",{name:"List",exact:true})).toBeChecked();
+  await expect(facts).toBeVisible();
+  await page.locator(".shopBar").getByText("Genie").click();
+  const sheet=page.locator(".drawer");
+  async function ask(text:string){
+    await sheet.getByLabel("Ask Genie").fill(text);
+    await sheet.getByRole("button",{name:"Send",exact:true}).click();
+    await expect(sheet.locator(".chatLog p").last()).toContainText("Genie ·");
+  }
+  await ask("4 friends");
+  await ask("Asha | Park Gate | Bengaluru | 12.97,77.59");
+  await expect(sheet.locator(".workflowCard")).toContainText("1 of 4");
+  await ask("cart total?");
+  await sheet.getByRole("button",{name:"Proceed with 1 Friend",exact:true}).click();
+  await expect(sheet.locator(".workflowCard")).toHaveCount(0);
+  expect((await (await page.request.get("/api/recipients")).json()).recipients[0].recipient_name).toBe("Asha");
+  await ask("remove peanut allergy");
+  await expect(sheet.getByRole("button",{name:"Confirm Allergy Removal"})).toBeVisible();
+  expect((await (await page.request.get("/api/profile")).json()).profile.allergens).toContain("peanut");
+  await sheet.getByRole("button",{name:"Cancel Workflow"}).click();
+  await expect(sheet.locator(".workflowCard")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+  await page.screenshot({path:info.outputPath("city.png"),animations:"disabled"});
+});

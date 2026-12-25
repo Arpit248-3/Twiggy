@@ -1,0 +1,23 @@
+{
+  "seed": 42,
+  "unique_fingerprints": 5100,
+  "http_e2e_cases": 750,
+  "counts": {
+    "1": 1200,
+    "2": 400,
+    "3": 500,
+    "4": 350,
+    "5": 400,
+    "6": 450,
+    "7": 400,
+    "8": 300,
+    "9": 300,
+    "10": 300,
+    "11": 250,
+    "12": 250
+  },
+  "elapsed_seconds": 37.729,
+  "peak_rss_mb": 179.02,
+  "pass_rate": 100.0,
+  "fingerprint_set_sha256": "33845efe14b1f4d5821012e77fc56b59fa9d2c6ecb61944c136cfe9fe8a9062d"
+}

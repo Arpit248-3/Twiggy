@@ -27,7 +27,8 @@ from .migrations import chats, invalidate_reviews, saved_recipients, turns, tran
 from .preferences import ensure_preferences_writable, normalize_prefs_row
 from .translate import LANGUAGES, LanguageCode, TranslationError, bhashini_configured, resolve_input_language, translate
 
-PROMPT_VERSION = "twiggy-v2"
+from . import semantic_brain as brain
+PROMPT_VERSION = "twiggy-v3"
 IST = timezone(timedelta(hours=5,minutes=30))
 ALLOWED = {"view_cart","search_restaurants","get_menu","add_to_cart","edit_cart","preview_order","deadline_plan","accept_swap"}
 STREAM_HEADERS = {"Cache-Control":"no-cache","Connection":"keep-alive","X-Accel-Buffering":"no"}
@@ -72,29 +73,6 @@ class SemanticConstraints(BaseModel):
     max_spice_delta: int | None = Field(default=None, ge=-5, le=5)
     min_rating_delta: float | None = Field(default=None, ge=0.0, le=3.0)
     same_cuisine: bool = False
-
-
-_SLANG_CUES = re.compile(
-    r"\b(lactose|celiac|intolerant|intolerance|throat|stomach|acidity|ulcer|gala|pet|hurts?|bland|gentle|soothing|broke|pocket|tight|upset|sensitive|mess|fasting|upvas|vrat)\b",
-    re.I,
-)
-
-
-def _needs_semantic_extraction(text: str, analyzed: dict) -> bool:
-    """Invoke Layer 2 semantic extractor only when configured and indirect/slang phrasing needs it."""
-    if not configured():
-        return False
-    toks = words(text)
-    if len(toks) < 3 or (toks & {"unlock", "swap"}):
-        return False
-    if _SLANG_CUES.search(text):
-        return True
-    lim = analyzed["limits"]
-    if re.search(r"\b(cheap|sasta|affordable)\b", text, re.I) and "budget" not in lim:
-        return True
-    if re.search(r"\baf\b", text, re.I) and "spice_min" not in lim and "spice_max" not in lim:
-        return True
-    return False
 
 
 def _merge_semantic_constraints(
@@ -162,6 +140,9 @@ class Turn(BaseModel):
     review_id: str=Field(default="",max_length=64)
     lang: LanguageCode="auto"
     source: Literal["text","voice"]="text"
+    workflow_action: Literal["cancel","remaining","repair","undo","save","nickname","remove_allergy"]|None=None
+    nickname: str|None=Field(None,max_length=60)
+    workflow_id: str=Field("",max_length=64)
 
 
 def api_format(base_url:str|None=None,explicit_fmt:str|None=None)->str:
@@ -179,7 +160,9 @@ def configured():
 
 
 def _primary_provider()->dict:
-    base=os.getenv("MODEL_BASE_URL","https://api.openai.com/v1").strip().rstrip("/") or "https://api.openai.com/v1"
+    default=("https://generativelanguage.googleapis.com/v1beta/openai"
+             if os.getenv("MODEL_NAME","").casefold().startswith("gemini-") else "https://api.openai.com/v1")
+    base=os.getenv("MODEL_BASE_URL","").strip().rstrip("/") or default
     return {"name":"primary","api_key":os.getenv("MODEL_API_KEY","").strip(),
             "model":os.getenv("MODEL_NAME","").strip(),"base_url":base,"format":api_format(base)}
 
@@ -187,6 +170,9 @@ def _primary_provider()->dict:
 def _fallback_provider()->dict|None:
     key=os.getenv("FALLBACK_MODEL_API_KEY","").strip()
     model=os.getenv("FALLBACK_MODEL_NAME","").strip()
+    if not key and model and os.getenv("GROQ_API_KEY"):
+        return {"name":"fallback","api_key":os.environ["GROQ_API_KEY"],"model":model,
+                "base_url":"https://api.groq.com/openai/v1","format":"chat_completions"}
     if not (key and model):
         return None
     base=os.getenv("FALLBACK_MODEL_BASE_URL","https://api.openai.com/v1").strip().rstrip("/") or "https://api.openai.com/v1"
@@ -244,7 +230,7 @@ def reserve(uid,turn):
         if db.scalar(select(turns.c.request_id).where(turns.c.user_id==uid,turns.c.request_id==str(turn.request_id))):
             raise HTTPException(409,"Already received. Refresh the cart and order history.")
         row=db.execute(select(chats).where(where(uid,turn.conversation))).mappings().first()
-        if row and row.busy_until>time.time():
+        if db.scalar(select(chats.c.user_id).where(chats.c.user_id==uid,chats.c.busy_until>time.time())):
             raise HTTPException(409,"Another turn is running. Refresh shortly.")
         state=dict(row.state) if row else {}
         until=int(time.time())+95
@@ -257,8 +243,10 @@ def reserve(uid,turn):
         return state
 
 
-def persist(uid,turn,state,summary):
+def persist(uid,turn,state,summary,memory=None):
     with transaction() as db:
+        if memory is not None:
+            brain.save_memory(db,uid,memory)
         db.execute(chats.update().where(where(uid,turn.conversation)).values(state=state,busy_until=0))
         db.execute(turns.update().where(turns.c.user_id==uid,turns.c.request_id==str(turn.request_id)).values(outcome=summary))
 
@@ -335,6 +323,14 @@ class Session:
         self.geo_grounding=None
         self.active_area_fence=None
         self.user_id=None
+        self.flags=set()
+        self.executed=[]
+        self.repairs=[]
+        self.distance_ref=None
+        self.semantic=None
+        self.compat_step=None
+        self.memory={}
+        self.unavailable=False
 
     def say(self,text):
         self.reply=text
@@ -368,6 +364,10 @@ class Session:
         event={"name":name,"code":self.result.get("code","OK"),"ms":round(1000*(time.monotonic()-start))}
         self.trace.append(event)
         yield frame("finish",**event)
+        if name in ("edit_cart","add_to_cart","accept_swap","place_order"):
+            self.flags.update(("cart","browse","profile"))
+            if name=="place_order":
+                self.flags.add("orders")
         if name=="search_restaurants":
             self.taste=self.interactions>0
             if self.active_area_fence and self.geo_grounding is None:
@@ -382,6 +382,7 @@ class Session:
                         "restaurant_ids":[m["restaurant_id"] for m in self.result.get("restaurants",[])],
                     }
             self.verdict=critic.review_search(self.result,self.cart,self.plan,self.trace,self.taste)
+            self.memory["last_suggestions"]=brain.remember_search(self.result,self.user_id)
             if self.geo_grounding is not None:
                 geo_ok,geo_reason=critic.verify_geo_grounding(self.geo_grounding)
                 self.verdict["critic_checks"].append({"name":"geo_grounding_verified","passed":bool(geo_ok)})
@@ -457,7 +458,13 @@ class Session:
         if fmt=="chat_completions":
             chat_msgs=_to_chat_messages(messages)
             chat_tools=[{"type":"function","function":{"name":t["name"],"description":t["description"],"parameters":t["parameters"]}} for t in tools]
-            payload=dict(model=model,messages=chat_msgs,tools=chat_tools,max_tokens=700)
+            payload=dict(model=model,messages=chat_msgs,max_tokens=1600)
+            if tools:
+                payload["tools"]=chat_tools
+            if getattr(self,"planning",False):
+                payload.update(temperature=0,response_format={"type":"json_object"})
+                if tools:
+                    payload["tool_choice"]="none"
             resp=await http.post(base+"/chat/completions",headers=headers,json=payload)
             resp.raise_for_status()
             body=resp.json()
@@ -494,7 +501,7 @@ class Session:
         if not final:
             raise ValueError("Incomplete provider response")
         self.usage.append(tokens(final,provider))
-        self.reply=reply_buf
+        self.reply=reply_buf or "".join(p.get("text","") for out in final["output"] for p in out.get("content",[]))
         messages.extend(final["output"])
         calls=[o for o in final["output"] if o["type"]=="function_call"]
         return calls,None,streamed
@@ -589,8 +596,37 @@ class Session:
                 self.provider=fallback
                 return await self._call_provider(http,fallback,messages,tools,defer_text)
 
-    async def process(self,turn,user):
+    async def structured_plan(self,prompt,snapshot,raw):
+        messages=[{"role":"developer","content":prompt},{"role":"developer","content":json.dumps(snapshot)},
+                  {"role":"user","content":raw}]
+        tools=[dict(type="function",name=t.name,description=t.description,parameters=t.inputSchema,strict=False)
+               for t in self.registry.values() if t.name in ALLOWED]
+        async with httpx.AsyncClient(timeout=8,trust_env=False) as http:
+            self.planning=True
+            try:
+                step=await self._llm_step(http,messages,tools,True)
+            finally:
+                self.planning=False
+            if step[0]:
+                # Older compatible endpoints may return an MCP request instead of a JSON plan.
+                self.compat_step=(step,messages)
+                return None
+            raw_reply,self.reply=self.reply,""
+            try:
+                return brain.SemanticTurnPlan.model_validate_json(raw_reply).model_dump_json()
+            except ValueError:
+                fallback=_fallback_provider()
+                if not fallback or self.provider["name"]=="fallback":
+                    raise
+                self.provider=fallback
+                await self._call_provider(http,fallback,messages[:3],[],True)
+                raw_reply,self.reply=self.reply,""
+                return raw_reply
+
+    async def process(self,turn,user,request):
         self.user_id=user.id
+        with transaction() as db:
+            self.memory=brain.load_memory(db,user.id)
         self.interactions=0
         pending=self.state.pop("pending",None)
         translation_error=None
@@ -652,27 +688,38 @@ class Session:
         with transaction() as db:
             geo_sess=geo_spatial.load_geo_session(db,user.id)
         self.active_area_fence=geo_sess["area_fence"]
-        if turn.action=="message" and turn.text.strip():
-            if turn.source=="text" and geo_sess["voice_retry_count"]>0:
-                with transaction() as db:
-                    geo_spatial.save_geo_session(db,user.id,voice_retry_count=0)
-            elif turn.source=="voice":
-                voice_res=await geo_spatial.disambiguate_voice_query(user.id,cart["city"],effective_text)
-                if voice_res["status"]=="confirm" or (voice_res["status"]=="unresolved" and voice_res["suggest_typing"]):
-                    yield frame("voice_confirmation",**{k:v for k,v in voice_res.items() if k!="status"})
-                    cands=voice_res.get("candidates") or []
-                    if cands:
-                        cand_str=", ".join(f"{c['canonical']} ({int(round(c['score']*100))}%)" for c in cands[:3])
-                        suffix=" Voice retries reached 2 — try typing instead or picking on the map." if voice_res["suggest_typing"] else ""
-                        yield self.say(f"I heard '{voice_res['raw_heard']}' — did you mean {cand_str}? Accept a suggestion, pick on the map, or type instead.{suffix}")
-                    else:
-                        yield self.say(f"Couldn't match '{voice_res['raw_heard']}' clearly after {voice_res['retry_count']} voice attempts. Please type instead or pick on the map.")
+        snapshot=brain.snapshot(user.id,cart,self.memory)
+        snapshot["cities"]=self.options["cities"]
+        context={"snapshot":snapshot,"provider":self.structured_plan if configured() and not turn.workflow_action else None}
+        plan=self.semantic=await brain.plan_turn(turn.text,self.memory,context)
+        self.unavailable=context.get("unavailable",False)
+        if plan.intent_domain=="unclear_audio":
+            plan.actions=[brain.Clarify(question="Could you repeat that or type what you need?")]
+        for action in plan.actions:
+            domain,query=brain.entity_scope(action)
+            if query:
+                check=await geo_spatial.disambiguate_voice_query(user.id,cart["city"],query,domain=domain)
+                if check["status"]=="confirm":
+                    yield frame("voice_confirmation",**check)
+                    yield self.say("Which match did you mean?"+(" Try typing instead." if check["suggest_typing"] else ""))
                     return
-                if voice_res["status"]=="resolved" and voice_res.get("candidates"):
-                    top_c=voice_res["candidates"][0]
-                    if geo_spatial._norm_ascii(top_c["label"])!=geo_spatial._norm_ascii(effective_text):
-                        yield frame("notice",message=f"Voice matched: {top_c['canonical']}")
+        if geo_sess["voice_retry_count"]:
+            with transaction() as db:
+                geo_spatial.save_geo_session(db,user.id,voice_retry_count=0)
+        catalogue_request=context.get("offline") and isinstance(plan.actions[0],brain.Search)
+        if turn.workflow_action or not (catalogue_request or self.compat_step):
+            try:
+                async for event in brain.execute(self,plan,snapshot,request,turn):
+                    yield event
+            except HTTPException as exc:
+                yield self.say(exc.detail if isinstance(exc.detail,str) else exc.detail.get("message","Review your details."))
+            return
+        async for event in self.process_catalogue(turn,user,effective_turn,effective_text,translation_error,reply_lang,geo_sess):
+            yield event
 
+    async def process_catalogue(self,turn,user,effective_turn,effective_text,translation_error,reply_lang,geo_sess):
+        """Existing offline grammar and guarded legacy MCP tool-call compatibility."""
+        cart=self.cart
         text=normalized(effective_text)
         pending_disambig=self.state.pop("pending_disambiguation",None)
         if pending_disambig and turn.action=="message":
@@ -797,7 +844,7 @@ class Session:
         compose,count=planner.meal_intent(text,bool(previous))
         sem=None
         if configured() and not command_args and not turn.review_id and not unsupported_city_cand and (
-            compose or _needs_semantic_extraction(text,analyzed) or
+            compose or
             (len(words(text))>=3 and not scoped.browse and not scoped.cuisine and not re.search(r"\b(lock|unlock|swap|remove|clear)\b",text))):
             sem=await self._extract_constraints_llm(effective_text,self.options["allergens"])
             if sem and sem.intent_kind=="meal_composition":
@@ -890,9 +937,8 @@ class Session:
 
         merge_rest={k:v for k,v in changes.items() if k not in ("budget","spice_min","spice_max")}
         limits=restrict(base_limits,merge_rest)
-        if _needs_semantic_extraction(text,analyzed):
+        if sem is not None:
             allowed_tags=set(self.options.get("allergens") or [])
-            sem=sem or await self._extract_constraints_llm(effective_text,list(allowed_tags))
             limits=_merge_semantic_constraints(limits,changes,sem,user_profile_budget,allowed_tags)
 
         # Load permanent allergies vs toggleable dislikes from SQL & handle include/4x habit promotion cleanly.
@@ -963,7 +1009,12 @@ class Session:
         if cart.get("unverified_custom_allergens"):
             yield frame("notice",message=f"Note: catalogue verifies 7 core allergens only; custom terms ({', '.join(cart['unverified_custom_allergens'])}) check dish/store names and ML/semantic matches only — cross-contact unverified.")
         if had_profile_allergen:
-            yield frame("notice",message="Saved Profile allergen exclusions remain active; update them in Profile.")
+            removed=(profile_allergens|profile_custom) if clear_all_allergens else (profile_allergens&remove_allergens)|(profile_custom&remove_custom)
+            brain.stage_allergies(self.memory,removed)
+            if not (scoped.browse or scoped.order or scoped.cuisine):
+                yield self.say("Still excluded. Confirm removal of "+", ".join(sorted(removed))+"?")
+                return
+            yield frame("notice",message="Saved Profile allergen exclusions remain active. Confirm removal separately.")
         self.state["language"]=reply_lang
         yield frame("constraints",city=cart["city"],requested_city=scoped.city,diet=cart["diet"],
                     allergens=cart["allergens"],custom_allergens=cart.get("custom_allergens",[]),
@@ -1251,7 +1302,9 @@ class Session:
         if cart["lines"] and scoped.order and not scoped.append:
             yield self.say(f"Your cart still contains {len(cart['lines'])} line(s). Clear it first or explicitly ask to add to it.")
             return
-        if not configured():
+        if self.unavailable and not (verified and scoped.order):
+            yield frame("error",message="Model unavailable. Showing locally verified menu results where possible.")
+        if not configured() or (self.unavailable and not (verified and scoped.order)):
             if constraints_changed or excluded_in_turn or paused_notice or stale_deadline_cleared:
                 if verified is None:
                     async for event in self.invoke("search_restaurants",{"cuisine":scoped.cuisine,"time_preference":True}):
@@ -1336,7 +1389,10 @@ class Session:
         defer_text=reply_lang!="en" and bhashini_configured()
         async with httpx.AsyncClient(timeout=15,trust_env=False) as http:
             for step in range(8):
-                calls,assistant_msg,streamed=await self._llm_step(http,messages,tools,defer_text)
+                if step==0 and self.compat_step:
+                    (calls,assistant_msg,streamed),messages=self.compat_step
+                else:
+                    calls,assistant_msg,streamed=await self._llm_step(http,messages,tools,defer_text)
                 fmt=self.provider["format"]
                 if not calls:
                     for chunk in streamed:
@@ -1483,7 +1539,10 @@ def install(app,client):
             geo_sess=geo_spatial.load_geo_session(db,user.id)
         pending=state.get("pending")
         prefs=normalize_prefs_row(user)
-        return {"configured":configured(),"fallback_configured":fallback_configured(),
+        with transaction() as db:
+            memory=brain.load_memory(db,user.id)
+        return {"working_memory_summary":memory,"pending_workflow":memory["pending_workflow"],
+                "configured":configured(),"fallback_configured":fallback_configured(),
                 "language":state.get("language"),"glass_box_trace":state.get("last_audit"),
                 "model":os.getenv("MODEL_NAME") if configured() else None,
                 "prompt_version":PROMPT_VERSION,"history":state.get("history",[]),
@@ -1527,7 +1586,7 @@ def install(app,client):
                         session.warnings=["Blocked instructions in untrusted text. Review group preferences in Squad Feast."]
                         replies.append(session.say(session.warnings[0]))
                     else:
-                        async for event in session.process(turn,user):
+                        async for event in session.process(turn,user,request):
                             if await request.is_disconnected():
                                 return
                             if json.loads(event)["type"] in ("text","review","combo_proposals","meal_clarifier"):
@@ -1548,6 +1607,8 @@ def install(app,client):
                             verdict["verified"]=False
                             if geo_reason:
                                 verdict["correction_reason"]=(verdict.get("correction_reason","")+" · "+geo_reason).strip(" ·")
+                    if session.executed:
+                        critic.audit_actions(verdict,session)
                     verdict["tool_steps"]=session.trace
                     state["last_audit"]=verdict
                     yield frame("glass_box_trace",**verdict)
@@ -1568,7 +1629,13 @@ def install(app,client):
                 yield frame("glass_box_trace",**failed)
                 yield frame("error",message="Genie could not finish. Check the cart and orders before retrying.")
             finally:
-                persist(user.id,turn,state,summary)
+                memory=session.memory if session and session.memory and not blocked else None
+                if memory and session.semantic:
+                    domain=session.semantic.intent_domain
+                    memory["last_turns"]=(memory["last_turns"]+[
+                        dict(role="user",summary=", ".join(a.kind for a in session.semantic.actions),intent_domain=domain,ts=int(time.time())),
+                        dict(role="assistant",summary=session.reply[:160],intent_domain=domain,ts=int(time.time()))])[-8:]
+                persist(user.id,turn,state,summary,memory)
                 lat_ms=(time.perf_counter()-turn_t0)*1000.0
                 llm_n=len(session.usage) if session else 0
                 route=(f"{session.provider['model']} ({session.provider['format']})" if (session and llm_n and session.provider) else "local_deterministic")
@@ -1579,11 +1646,14 @@ def install(app,client):
                     latency_ms=lat_ms,
                     llm_provider=route if llm_n else None,
                     est_cost_inr=ops.estimate_turn_cost_inr(route,llm_n),
-                    cache_hit=(llm_n==0 and not blocked),
+                    cache_hit=None,
                     critic_passed=(bool(verdict.get("verified")) if isinstance(verdict,dict) else None),
                     self_corrected=(bool(verdict.get("self_corrected")) if isinstance(verdict,dict) else False),
                     injection_blocked=blocked,
                     meta={"action":turn.action,"tool_count":len(session.trace) if session else 0},
                 )
-            yield frame("done",usage=session.usage if session else [])
+            yield frame("done",usage=session.usage if session else [],working_memory_summary=memory,
+                pending_workflow=memory.get("pending_workflow") if memory else None,
+                repaired_fields=session.repairs if session else [],mutation_flags=sorted(session.flags) if session else [],
+                distance_ref=session.distance_ref if session else None)
         return StreamingResponse(stream(),media_type="application/x-ndjson",headers=STREAM_HEADERS)

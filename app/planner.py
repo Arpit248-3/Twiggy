@@ -36,6 +36,21 @@ def prototypes():
     return tf,tf.fit_transform(concepts)
 
 
+@lru_cache(maxsize=1)
+def action_axes():
+    concepts = ("order status tracking delivery update", "compare suggestions best why alternatives tradeoffs clarify",
+                "recipient recipients friends contact onboarding", "cart total basket contents",
+                "distance reference", "cancel workflow reset", "undo draft", "profile diet allergy allergies edit",
+                "search food meal dish show menu", "budget deadline minutes", "add remove quantity", "remove", "add", "quantity")
+    vec = TfidfVectorizer()
+    return vec, vec.fit_transform(concepts)
+
+
+def action_scores(msg):
+    vectorizer, vectors = action_axes()
+    return (vectorizer.transform([msg]) @ vectors.T).toarray()[0]
+
+
 def meal_intent(text,waiting=False):
     s=expand_number_words(normalized(text))
     explicit=re.search(r"\b([1-4])[\s-]*(?:items?|dishes|dish|courses?|cheez(?:ein)?|combos?)\b|\bcombo\s+(?:of\s+)?([1-4])\b",s)
