@@ -1,9 +1,11 @@
+import {CityKitchensMap} from "./CityKitchensMap";
 import {Tradeoffs,type Trade} from "./Decisions";
 import {EtaBandBadge,type EtaBand} from "./EtaBadge";
 import { api, Add, ShopBar, useShop, type AreaFence } from "./Shop";
 import { CorridorPanel } from "./CorridorPanel";
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
+import VoiceOrbDock from "./VoiceOrb";
 import { MotionConfig, motion } from "motion/react";
 import {
   ArrowUpRight,
@@ -58,6 +60,9 @@ export type Menu = {
   cuisine: string;
   dishes: Dish[];
   rating: number;
+  locality_label?:string;
+  distance_km?:number;
+  eta_band?:EtaBand;
   distance_from_anchor_km?: number;
   distance_from_landmark_km?: number;
 };
@@ -140,7 +145,7 @@ function Arrival({ dish }: { dish: Dish }) {
 function ResultsPanel({
   data,
   city,
-  openMenu,
+  openMenu, viewMap,
   emptyReset,
   mode,
   setMode,
@@ -149,6 +154,7 @@ function ResultsPanel({
   data: Results;
   city: string;
   openMenu: (k: Menu, id?: string) => void;
+  viewMap:(id:string)=>void;
   emptyReset?: () => void;
   mode: number;
   setMode: (n: number) => void;
@@ -317,8 +323,8 @@ function ResultsPanel({
         ) : (
           <div className="grid" key={mode}>
             {results.slice(0, limit).map(({ m, d }, idx) => (
+              <div key={d?.id ?? m.restaurant_id} className="kitchenEntry">
               <motion.button
-                key={d?.id ?? m.restaurant_id}
                 type="button"
                 className={"store" + (d ? " dishCard" : "")}
                 initial={paused ? false : { opacity: 0, y: 14 }}
@@ -363,6 +369,8 @@ function ResultsPanel({
                   />
                   {d && <Arrival dish={d} />}
                 </span>
+                {!d&&m.locality_label&&<span className="cityLabel"><MapPin size={14}/>{m.locality_label} · {m.distance_km?.toFixed(2)} km
+                  <EtaBandBadge band={m.eta_band} compact/></span>}
                 <span className="storeBottom">
                   {d ? (
                     <>
@@ -386,6 +394,8 @@ function ResultsPanel({
                   <ArrowUpRight size={18} />
                 </span>
               </motion.button>
+              {!d&&<button className="cityJump" onClick={()=>viewMap(m.restaurant_id)}><MapPin size={14}/> View on Map</button>}
+              </div>
             ))}
           </div>
         )}
@@ -412,6 +422,8 @@ function App() {
   const [avoid, setAvoid] = useState("");
   const [budget, setBudget] = useState("500");
   const [showOnMyWay, setShowOnMyWay] = useState(false);
+  const [mapFocus,setMapFocus]=useState<string|null>(null);
+  const [ref_type,ref_id]=shop.distanceRef.split(":");
   const budgetEdited=useRef(false);
   const [minutes, setMinutes] = useState("");
   const [spiceFloor,setSpiceFloor]=useState(0);
@@ -445,6 +457,7 @@ function App() {
         },
   );
   const filters = JSON.stringify({
+    ...(saved?{ref_type,ref_id}:{}),
     time_preference: !!saved,
     query: query.trim(),
     max_price: budget ? Number(budget) : null,
@@ -454,7 +467,7 @@ function App() {
   const fenceKey = shop.areaFence
     ? `${shop.areaFence.city}:${shop.areaFence.label}:${shop.areaFence.lat}:${shop.areaFence.lng}:${shop.areaFence.radius_km}:${shop.areaFence.mode}`
     : "";
-  const key = profile + filters + (shop.cart?.version??"") + fenceKey;
+  const key = profile + filters + (shop.cart?.version??"") + fenceKey + shop.revision;
   const data = response?.key === key ? response.data : null;
   useEffect(() => {
     request<Options>("/api/options")
@@ -467,8 +480,8 @@ function App() {
   useEffect(() => {
     if (!saved) return;
     setCity(effectiveSavedCity || saved.city); setDiet(shop.cart?.diet ?? saved.diet); setAvoid("");
-    if(!budgetEdited.current)setBudget(String(saved.budget));
-  }, [JSON.stringify(saved), effectiveSavedCity, shop.cart?.diet]);
+    if(!budgetEdited.current)setBudget(String(shop.cart?.budget??saved.budget));
+  }, [JSON.stringify(saved), effectiveSavedCity, shop.cart?.diet,shop.cart?.budget]);
   useEffect(()=>{
     if (!city || shop.account===undefined) return;
     if(saved){setSession({key:profile,token:""});return}
@@ -751,6 +764,19 @@ function App() {
               </button>
             )}
           </div>
+          <div className="shop cityControls">
+            <div role="radiogroup" aria-label="Kitchen view">
+              <label><input type="radio" name="kitchenView" checked={mapFocus===null} onChange={()=>setMapFocus(null)}/>List</label>
+              <label><input type="radio" name="kitchenView" checked={mapFocus!==null} onChange={()=>setMapFocus("")}/>City Map</label>
+            </div>
+            {saved&&<label>Distance from
+              <ThemedSelect label="Distance from" value={shop.distanceRef} onChange={shop.setDistanceRef}
+                options={[{value:"current",label:"My Location / Home"},
+                  ...shop.recipients.map(r=>({value:"recipient:"+r.id,label:(r.nickname||r.recipient_name)+" · "+r.city})),
+                  ...shop.spots.map(s=>({value:"spot:"+s.id,label:s.nickname+" · "+s.city}))]}/>
+            </label>}
+            {ref_id&&<small>Comparison only. Checkout uses your delivery pin.</small>}
+          </div>
           {saved && showOnMyWay && (
             <div className="exploreCorridorWrap">
               <CorridorPanel
@@ -778,11 +804,14 @@ function App() {
             <div className="notice" role="alert">
               {error} <button onClick={() => location.reload()}>Reload</button>
             </div>
+          ) : mapFocus!==null && session.key===profile ? (
+            <CityKitchensMap key={effectiveSavedCity+city+shop.revision} token={session.token} refKey={shop.distanceRef} focus={mapFocus} openMenu={openMenu}/>
           ) : data ? (
             <ResultsPanel
               data={data}
               city={city}
               openMenu={openMenu}
+              viewMap={id=>{setMapFocus(id);document.querySelector(".cityControls")?.scrollIntoView({block:"start"})}}
               emptyReset={minutes || spicy || query ? clearSearch : undefined}
               mode={mode}
               setMode={setMode}
@@ -888,6 +917,7 @@ function App() {
           )}
         </div>
       </dialog>
+      <VoiceOrbDock shop={shop} paused={paused} />
     </MotionConfig>
   );
 }

@@ -175,6 +175,11 @@ def logout(request: Request):
     return response
 
 
+@router.get("/api/session")
+def session_status(request: Request):
+    return profile(request) if resolve(authorization(request)) else None
+
+
 @router.get("/api/profile")
 def profile(request: Request):
     user=owner(request)
@@ -190,8 +195,19 @@ def profile(request: Request):
 
 
 @router.post("/api/profile")
-async def save(request: Request, p: Delivery):
+async def save(request: Request, p: dict):
+    from pydantic import ValidationError
+    from .entity_repair import repair_fields
+    from .semantic_brain import retain_draft
     user = await run_in_threadpool(owner, request)
+    raw, repairs, broken = repair_fields(p)
+    try:
+        p = Delivery.model_validate(raw)
+    except ValidationError as err:
+        broken.extend(str(e["loc"][0]) for e in err.errors())
+    if broken:
+        retain_draft(user.id,"profile",raw,broken,repairs)
+        raise HTTPException(422,"Check " + ", ".join(broken))
     if not user.email:
         raise HTTPException(403,"Sign in to save a delivery address.")
     resolved = await ml_location.resolve_city_name_async(p.city)
@@ -201,7 +217,15 @@ async def save(request: Request, p: Delivery):
 
     def _save_tx():
         with transaction() as conn:
-            conn.execute(select(users).where(users.c.id==user.id).with_for_update())
+            from .semantic_brain import load_memory, save_memory, stage_allergies
+            previous=conn.scalar(select(users.c.profile).where(users.c.id==user.id).with_for_update())
+            removed=set(previous.get("allergens",[])+previous.get("custom_allergens",[]))-set(p.allergens+p.custom_allergens)
+            if removed:
+                memory=load_memory(conn,user.id)
+                stage_allergies(memory,removed)
+                save_memory(conn,user.id,memory)
+                p.allergens=sorted(set(p.allergens)|set(previous.get("allergens",[])))
+                p.custom_allergens=sorted(set(p.custom_allergens)|set(previous.get("custom_allergens",[])))
             invalidate_reviews(conn,user.id)
             conn.execute(users.update().where(users.c.id==user.id).values(profile=p.model_dump()))
             conn.execute(carts.update().where(carts.c.user_id==user.id).values(
@@ -209,7 +233,7 @@ async def save(request: Request, p: Delivery):
 
     await run_in_threadpool(_save_tx)
     await ml_allergens.warm_term_intelligence([*(p.allergens or []), *(p.custom_allergens or [])])
-    return {"profile": p, "email": user.email}
+    return {"profile": p, "email": user.email, "repaired_fields":repairs}
 
 # Expiring read-only guest filters. Uses PREVIEW_SECRET (or SESSION_SECRET SHA-256 fallback)
 # so guest tokens survive restarts whenever a secret env var is configured.

@@ -1,5 +1,40 @@
 # Current checkpoint
 
+## 26 December 2026 · Voice agent rebuilt (Claude Code) — NOT yet run on the owner's machine
+
+Branch `feat/production-brain-voice-os`, working tree only (nothing committed or pushed).
+
+**Why.** The first voice layer detected speech but did nothing. Cause: the hook parsed `/api/chat`
+itself, read `frame.text` (the server sends `delta`), rendered nothing, and waited for a `voice_meta`
+field that endpoint never sends.
+
+**What it is now.** The browser hears "…Genie"; `POST /api/voice/intent` decides (model if a key is
+set, offline matcher otherwise) whether to open a screen, help with sign-in, or hand the sentence
+to the unchanged Genie chat. Design: `docs/VOICE_OS_ARCHITECTURE.md`.
+
+- New: `app/voice_intent.py`, `web/src/voiceAgentCore.js` (+ `.d.ts`), `web/src/voiceActivity.ts`, `tests/test_voice_intent.py`,
+  `web/e2e/voiceAgentCore.test.js`, `docs/WINDOWS_RUN_GUIDE.md`.
+- Changed: `app/voice_os.py`, `web/src/{useVoiceAgent.ts,VoiceOrb.tsx,voiceWake.ts,useVoiceGenie.ts,Shop.tsx,Checkout.tsx,main.tsx}`,
+  `web/package.json` (`test:unit`), `tests/test_voice_os.py`, `web/e2e/{voiceWake.test.ts,phase12-voice-os.spec.ts}`, docs.
+- Untouched: `/api/chat`, the eight MCP tools, `/api/voice/{transcribe,speak}`, schema, `requirements.txt`.
+
+**Verified by real runs (on a Mac without Node or the package indexes):** decision core 24/24,
+`voice_os.py` handlers 22/22 with stand-ins for FastAPI/httpx, controller 30/30 in Chromium.
+
+**Not verified — do these first (`docs/WINDOWS_RUN_GUIDE.md`):**
+1. `cd web; npm.cmd run check; npm.cmd run build` — first real compile of the React/TypeScript glue.
+2. `.\.venv\Scripts\python.exe -m unittest tests.test_voice_intent tests.test_voice_os -v`
+3. `cd web; node --test e2e/voiceAgentCore.test.js; npx.cmd playwright test e2e/phase12-voice-os.spec.ts --workers=1`
+4. `py -3.12 start.py`, then the spoken script in the guide with a real microphone.
+5. Full regression: `start.py test` and the whole Playwright suite (the orb now renders on every page).
+
+**Listening language.** EN / हिं button beside the orb (`agent.setLang`, remembered in localStorage).
+Spoken "confirm order" is only guaranteed in English listening.
+
+**Open items.** No model key was available: the LLM path is tested only with scripted responses.
+"gene" wakes it. Stress Pillar 13 not added. `ARCHITECTURE.md` does not mention the voice
+agent yet (`README.md` has a short section).
+
 ## 24 December 2026 · Top-0.5% Differentiator Sprint & Production Polish (Turns 1 & 2 Complete & Pushed)
 
 Starting revision `57ed710`. Completed both Turn 1 (Polish Addendum + 5 Backend Engines + Migration v12 + 48-case Benchmark + SQLite/PostgreSQL 17 suites) and Turn 2 (`qrcode` + `@types/node` + 5-Theme UI across `ember`/`candy`/`garden`/`wok`/`dosa` + `web/e2e/phase9-top05.spec.ts` + live MCP QA + full 50/50 Playwright + docs). `data/twiggy_genie_v1.zip` (SHA-256 `C05D33D4...68F`) and `.env` remain untouched; `Twiggy-Genie-Implementation-Playbook (1).pdf` remains untracked.

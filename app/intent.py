@@ -476,6 +476,12 @@ def analyze_utterance(text: str, now) -> dict:
     }
 
 
+def structural_reference(text):
+    """Return explicit numeric indexes, never guess a dish or infer consent."""
+    match = re.search(r"(?<!\w)(?:#(\d{1,2})|(\d{1,2})(?:st|nd|rd|th))\b",text,re.I)
+    return int(match[1] or match[2]) if match else None
+
+
 def targets(text, now):
     parsed = analyze_utterance(text, now)
     return parsed["limits"], parsed["ambiguous"]

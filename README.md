@@ -90,6 +90,27 @@ The six additional MCP tools are `meal_options`, `what_if`, `taste_feedback`, `p
 | **Bonus (P5D/P5E)** · Voice ordering (P5D implemented; P5E excluded) | **P5D verified locally (UI controls/chips/safety/doubles)** | `web/src/useVoiceGenie.ts` Web Speech STT (`en-IN`, `hi-IN`, `kn-IN`, etc.) + algorithmic Damerau-Levenshtein/phonetic one-tap correction chips (`web/src/voiceNormalize.ts`, `2/2` unit tests) + TTS readback + Mute/Stop + editable safety highlight + Bhashini `POST /api/voice/transcribe` & `/api/voice/speak` (`503` when unconfigured); physical hardware audio capture skipped in headless CI. P5E group carts not implemented |
 | **P6 Hosting** · Public HTTPS deployment & live verification | **Verified live (`0f1ac7d` read-only & MCP audit); re-verify after latest push** | Live at `https://twiggy-19eq.onrender.com`; HTTPS `301` redirect, trusted-host & `/mcp` `401` guardrails, 5-theme desktop/phone UI (`0` console errors/overflow), all 6 seed cities, and `audit.py --require-eight` (`21/21` at `0f1ac7d`) verified |
 
+## Hands-Free Voice Agent (`app/voice_intent.py`, `app/voice_os.py`, `web/src/voiceAgentCore.js`)
+
+Click the orb, say **"Hey Genie"**, then just talk. The browser listens for the name; the server
+decides what each sentence means (`POST /api/voice/intent` — your chat model when a key is set, a
+small offline matcher otherwise) and the app acts on it in front of you:
+
+- **Navigation** — "open my orders", "cart dikhao", "close this panel" move the real drawers.
+- **Tasks** — "show me veg dosa under 300" is handed, unchanged, to the same Genie chat as typing,
+  which shows its cards and reads the reply aloud. The conversation continues without the wake word.
+- **Signed out** — Genie says so in your language, opens sign-in, can fill a dictated email and
+  delivery area, and keeps your request for after you sign in. The password is never taken by voice;
+  the microphone closes while a password box has focus.
+- **Ordering** — nothing is placed by a loose "yes". With the review card on screen, only the exact
+  phrase **"confirm order"** (or the Approve button) approves it.
+
+Listening is English/Hinglish by default; the **EN / हिं** button beside the orb switches it to Hindi.
+Chrome or Edge on desktop. No speech keys needed (browser speech in, browser voice out); a chat
+model key is recommended for open-ended and multilingual speech. Design, safety table and the exact
+verification status: [docs/VOICE_OS_ARCHITECTURE.md](docs/VOICE_OS_ARCHITECTURE.md). First run on
+Windows: [docs/WINDOWS_RUN_GUIDE.md](docs/WINDOWS_RUN_GUIDE.md).
+
 ## Clean-Clone Setup (Windows / Linux)
 
 1. **Provision the official dataset (`twiggy_genie_v1.zip`)** — the dataset ZIP is intentionally excluded from Git (`data/*.zip` in `.gitignore`).

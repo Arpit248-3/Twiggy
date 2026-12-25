@@ -23,7 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 import asyncio
 from . import ml_bandit, ml_eta, mcp_server, ops, reorder_memory
 from .catalogue import Filters, Menu, Search, read, search
-from . import auth, commerce, geo_spatial, ml_allergens, ml_location, orders, preferences, tracking, guardian, translate
+from . import auth, commerce, geo_spatial, ml_allergens, ml_location, orders, preferences, tracking, guardian, translate, voice_os
 from .data import ROOT, as_profile, Profile, choices, new_guest, resolve, seed
 
 web = ROOT / "web" / "dist"
@@ -126,7 +126,7 @@ async def lifespan(app):
     async def background():
         if not app.state.ready:
             await asyncio.to_thread(initialize)
-        await ml_allergens.warm_embeddings()
+        # Provider I/O is reserved for user-triggered requests.
 
     app.state.ready=False
     if ZIP.exists() and engine.url.host in (None,'127.0.0.1','localhost','::1'):
@@ -149,6 +149,7 @@ app.include_router(ops.router)
 app.include_router(reorder_memory.router)
 app.include_router(tracking.router)
 app.include_router(translate.router)
+app.include_router(voice_os.router)
 
 
 from fastapi.exceptions import RequestValidationError
@@ -256,8 +257,27 @@ genie.install(app,client)
 mcp_server.install(app,via_mcp)
 
 
+from fastapi import BackgroundTasks, Depends
+from . import kitchens
+
+
+@app.get("/api/kitchens/map")
+async def kitchens_map(request: Request, tasks: BackgroundTasks, ref: kitchens.Reference = Depends()):
+    identity = auth.transport_identity(auth.authorization(request))
+    if not identity:
+        raise HTTPException(401, "Session expired")
+    return await kitchens.project(identity,ref,tasks)
+
+
+@app.get("/api/browse")
+async def browse_query(request: Request, tasks: BackgroundTasks, filters: kitchens.Browse = Depends()):
+    return await browse(request, filters, tasks)
+
+
 @app.post("/api/browse")
-async def browse(request: Request, f: Filters):
+async def browse(request: Request, f: kitchens.Browse, tasks: BackgroundTasks):
+    ref = f
+    f = Filters.model_validate(f.model_dump())
     if f.query.strip() and translate.bhashini_configured():
         lang = translate.detect_script_language(f.query)
         if lang != "en":
@@ -266,12 +286,23 @@ async def browse(request: Request, f: Filters):
                 f = f.model_copy(update={"query": res.text[:90]})
             except translate.TranslationError as exc:
                 raise HTTPException(503, str(exc)) from exc
-    response=await via_mcp(request, "search_restaurants", f.model_dump(exclude_none=True))
     import json
-    payload=json.loads(response.body)
-    identity=await run_in_threadpool(resolve,auth.authorization(request))
+    credential=auth.authorization(request)
+    # A concurrent recipient switch can change the effective city during MCP discovery.
+    for attempt in range(2):
+        response=await via_mcp(request, "search_restaurants", f.model_dump(exclude_none=True))
+        payload=json.loads(response.body)
+        identity=await run_in_threadpool(auth.transport_identity,credential)
+        if not identity:
+            raise HTTPException(401,"Session expired")
+        profile,_,_=preferences.resolve_effective_context(identity["profile"],preferences.normalize_prefs_row(identity))
+        if all(menu["city"]==profile.city for menu in payload["restaurants"]):
+            break
+    else:
+        raise HTTPException(409,"Delivery changed. Refresh the current menu.")
+    await kitchens.project(identity,ref,tasks,payload)
     if payload["matches"]<3 or max(d["rating"] for m in payload["restaurants"] for d in m["dishes"])<4.2:
-        if identity:
+        if identity and identity.get("id"):
             cards=await via_mcp(request,"what_if",{"filters":f.model_dump()})
             payload.update(json.loads(cards.body))
     fence=identity.get("area_fence") if identity else None

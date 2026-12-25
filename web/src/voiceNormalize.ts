@@ -26,45 +26,6 @@ const DEFAULT_CITIES = ["Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", 
 const DEFAULT_ALLERGENS = ["soy", "peanut", "tree_nut", "gluten", "dairy", "egg", "shellfish"];
 const DEFAULT_DIETS = ["veg", "jain", "eggetarian", "nonveg"];
 
-const ALLERGEN_ALIASES: Record<string, string> = {
-  soya: "soy",
-  soybean: "soy",
-  soybeans: "soy",
-  moongfali: "peanut",
-  mungfali: "peanut",
-  groundnut: "peanut",
-};
-
-const DIET_ALIASES: Record<string, string> = {
-  vegetarian: "veg",
-  shakahari: "veg",
-  eggitarian: "eggetarian",
-};
-
-// Ordinary English / Hinglish / menu words that must never trigger false-positive correction chips.
-const STOPWORDS = new Set([
-  "meal", "meals", "food", "foods", "paneer", "under", "below", "over", "above", "within", "upto",
-  "spicy", "mild", "light", "heavy", "teekha", "tikha", "kam", "less", "more", "extra", "very",
-  "plate", "plates", "bowl", "bowls", "portion", "order", "want", "need", "give", "send", "bring",
-  "please", "bhej", "khana", "khane", "bhai", "bro", "yaar", "dost", "menu", "dish", "dishes",
-  "rice", "dosa", "idli", "vada", "upma", "roti", "naan", "paratha", "thali", "biryani", "curry",
-  "masala", "tikka", "chilli", "chili", "chaat", "puri", "poha", "korma", "kebab", "kabab",
-  "lunch", "dinner", "breakfast", "snack", "snacks", "today", "tonight", "morning", "night",
-  "good", "best", "nice", "fine", "okay", "cool", "sure", "just", "only", "sirf", "some", "any",
-  "none", "with", "without", "bina", "nahi", "nhi", "haan", "mat", "bilkul", "thoda", "zyada",
-  "bahut", "kuch", "chahiye", "karo", "make", "double", "single", "triple", "price", "cost",
-  "bill", "budget", "limit", "cap", "rupees", "rupay", "rupaye", "bucks", "paisa", "paise",
-  "niche", "neeche", "andar", "time", "mins", "minute", "minutes", "hour", "hours", "fast",
-  "soon", "late", "early", "near", "here", "home", "work", "city", "daily", "milk", "butter",
-  "cheese", "cream", "ghee", "sugar", "salt", "water", "chai", "coffee", "juice", "soup",
-  "salad", "bread", "pasta", "pizza", "burger", "noodle", "noodles", "chicken", "mutton",
-  "fish", "meat", "aloo", "gobi", "palak", "chole", "rajma", "fried", "grilled", "baked",
-  "fresh", "warm", "cold", "hot", "sweet", "taste", "tasty", "clear", "remove", "lock",
-  "unlock", "cancel", "track", "status", "cart", "basket", "everything", "anything", "nothing",
-  "broke", "cheap", "sasta", "tight", "pocket", "lowkey", "genie", "hello", "thanks", "sorry",
-  "throat", "hurts", "hurt", "stomach", "acidity", "healthy", "clean", "check", "find", "show",
-]);
-
 export function damerauLevenshtein(a: string, b: string): number {
   const m = a.length;
   const n = b.length;
@@ -131,16 +92,8 @@ function buildTargets(cities: string[], allergens: string[]): CandidateTarget[] 
     const la = a.toLowerCase().replace(/_/g, "");
     out.push({ surface: la, canonical: a, kind: "allergen", skeleton: consonantSkeleton(la) });
   }
-  for (const [alias, canonical] of Object.entries(ALLERGEN_ALIASES)) {
-    if (allergenList.includes(canonical)) {
-      out.push({ surface: alias, canonical, kind: "allergen", skeleton: consonantSkeleton(alias) });
-    }
-  }
   for (const d of DEFAULT_DIETS) {
     out.push({ surface: d, canonical: d, kind: "diet", skeleton: consonantSkeleton(d) });
-  }
-  for (const [alias, canonical] of Object.entries(DIET_ALIASES)) {
-    out.push({ surface: alias, canonical, kind: "diet", skeleton: consonantSkeleton(alias) });
   }
   return out;
 }
@@ -186,27 +139,7 @@ export function analyzeTranscript(
       }
     }
 
-    if (ignored.has(lower) || STOPWORDS.has(lower)) continue;
-
-    // Indic synonym -> offer canonical chip (e.g. soya -> soy).
-    const directAlias = targets.find(
-      (t) => t.surface === lower && t.canonical.toLowerCase() !== lower && `${t.canonical.toLowerCase()}s` !== lower,
-    );
-    if (directAlias) {
-      const key = `${start}:${end}`;
-      if (!seenSpan.has(key)) {
-        seenSpan.add(key);
-        corrections.push({
-          id: `${directAlias.kind}:${raw}:${directAlias.canonical}:${start}`,
-          raw,
-          canonical: directAlias.canonical,
-          kind: directAlias.kind,
-          start,
-          end,
-        });
-      }
-      continue;
-    }
+    if (ignored.has(lower)) continue;
 
     // Do not suggest typo correction for exact canonical tokens or standard plurals.
     if (exactSurfaceSet.has(lower)) continue;
@@ -215,7 +148,8 @@ export function analyzeTranscript(
     const skel = consonantSkeleton(lower);
     let best: { target: CandidateTarget; score: number } | null = null;
     for (const t of targets) {
-      if (t.surface.length < 4) continue;
+      // Very short labels need a full prefix and a single extra character.
+      if (t.surface.length < 4 && !(lower.startsWith(t.surface) && lower.length === t.surface.length + 1)) continue;
       if (Math.abs(lower.length - t.surface.length) > 2) continue;
       const dl = damerauLevenshtein(lower, t.surface);
       const skelDl = damerauLevenshtein(skel, t.skeleton);
@@ -234,7 +168,7 @@ export function analyzeTranscript(
       ) {
         matched = true;
       } else if (len <= 5) {
-        matched = dl <= 1 && (lower[0] === t.surface[0] || skel === t.skeleton);
+        matched = dl <= 1 && (lower.startsWith(t.surface) || skel === t.skeleton);
       } else if (len <= 8) {
         matched = dl <= 1 || (dl <= 2 && skel === t.skeleton);
       } else {
@@ -286,7 +220,7 @@ export function extractVoiceGeoCandidates(
   for (const m of text.matchAll(/\b(?:in|to|at|from|near)\s+([A-Za-z]{4,24})\b/gi)) {
     const raw = m[1];
     const lower = raw.toLowerCase();
-    if (known.has(lower) || ignored.has(lower) || STOPWORDS.has(lower)) continue;
+    if (!/^\p{Lu}/u.test(raw) || known.has(lower) || ignored.has(lower)) continue;
     const start = (m.index ?? 0) + m[0].lastIndexOf(raw);
     out.push({ raw, start, end: start + raw.length });
     if (out.length >= 2) break;

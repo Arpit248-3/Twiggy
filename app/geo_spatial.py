@@ -108,6 +108,7 @@ class VoiceDisambiguateRequest(BaseModel):
     conversation: str = Field(default="main", pattern=r"^[a-zA-Z0-9_-]{1,64}$")
     retry_count: int | None = Field(default=None, ge=0, le=20)
     reset: bool = False
+    domain: Literal["dish","restaurant","area","saved_spot","local_index"] = "local_index"
 
 
 class SpotCreateRequest(BaseModel):
@@ -608,7 +609,9 @@ def resolve_saved_spot_sync(
     min_score: float = 0.78,
 ) -> dict[str, Any] | None:
     """Resolve user's saved informal spot nickname in active_city with 0 external OSM calls."""
-    qn = _norm_ascii(query)
+    from .entity_repair import resolve_reference
+    from .migrations import saved_recipients
+    qn = _norm_ascii(query) or "".join(c for c in query.casefold() if c.isalnum())
     if not uid or not qn:
         return None
     rows = conn.execute(
@@ -617,8 +620,13 @@ def resolve_saved_spot_sync(
             saved_spot_nicknames.c.city == active_city,
         )
     ).mappings().all()
-    if not rows:
-        return None
+    recipients = conn.execute(select(saved_recipients).where(
+        saved_recipients.c.user_id==uid,saved_recipients.c.city==active_city)).mappings().all()
+    match = resolve_reference(query,[*rows,*recipients])
+    if match and match.get("lat") is not None:
+        return {"lat":match["lat"],"lng":match["lng"],"city":active_city,
+                "label":match.get("nickname") or match["recipient_name"],
+                "relation":"saved_spot","source":"saved_spot","score":1.0}
     for row in rows:
         if row["nickname_norm"] == qn:
             return {
@@ -816,7 +824,7 @@ async def resolve_locality_in_city(
 ) -> dict[str, Any]:
     """Resolve saved spots, seeded city relations, SQL geo cache, or city-locked OSM bounded to active_city."""
     raw = " ".join(query.strip().split())
-    qn = _norm_ascii(raw)
+    qn = _norm_ascii(raw) or "".join(c for c in raw.casefold() if c.isalnum())
     if not qn:
         return {"query": query, "relation": "unresolved", "city": active_city, "source": "none"}
 
@@ -921,7 +929,14 @@ async def resolve_locality_in_city(
 
 
 def format_coord_fallback(city: str, lat: float, lng: float) -> str:
-    return f"{city} ({lat:.3f}, {lng:.3f})"
+    center = ml_location.get_city_centroids().get(city)
+    if not center:
+        return city
+    dx = (lng - center["centroid_lng"]) * math.cos(math.radians(lat))
+    dy = lat - center["centroid_lat"]
+    bearing = round(math.atan2(dx,dy)*4/math.pi) % 8
+    zone = ("North","North-east","East","South-east","South","South-west","West","North-west")[bearing]
+    return f"{zone} {city} · {math.hypot(dx,dy)*111:.1f} km from centre"
 
 
 async def get_restaurant_locality_labels(
@@ -949,6 +964,8 @@ async def get_restaurant_locality_labels(
     for s in stores:
         if s["id"] in cached:
             labels[s["id"]] = cached[s["id"]]
+        elif s.get("address"):
+            labels[s["id"]] = str(s["address"]).split(",")[-2 if "," in s["address"] else 0].strip() or s["city"]
         else:
             uncached.append(s)
             labels[s["id"]] = format_coord_fallback(s["city"], float(s["lat"]), float(s["lng"]))
@@ -1454,6 +1471,7 @@ async def disambiguate_voice_query(
     retry_count_override: int | None = None,
     *,
     allow_osm: bool = True,
+    domain: Literal["catalogue", "dish", "restaurant", "area", "saved_spot", "recipient", "local_index"] = "catalogue",
 ) -> dict[str, Any]:
     """Score voice transcript against active-city brands, spots, dishes & city-locked localities."""
     cities = ensure_spatial_index()
@@ -1470,12 +1488,14 @@ async def disambiguate_voice_query(
         }
 
     with engine.connect() as conn:
-        spot_rows = conn.execute(
-            select(saved_spot_nicknames).where(
-                saved_spot_nicknames.c.user_id == uid,
-                saved_spot_nicknames.c.city == active_city,
-            )
-        ).mappings().all()
+        from .migrations import saved_recipients
+        # Distance comparisons can reference a saved address in another city.
+        spot_query=select(saved_spot_nicknames).where(saved_spot_nicknames.c.user_id==uid)
+        if domain!="saved_spot":
+            spot_query=spot_query.where(saved_spot_nicknames.c.city==active_city)
+        spot_rows=conn.execute(spot_query).mappings().all() if domain in ("saved_spot","area","local_index") else []
+        people=conn.execute(select(saved_recipients.c.recipient_name,saved_recipients.c.nickname,
+            saved_recipients.c.landmark_hint).where(saved_recipients.c.user_id==uid)).all() if domain=="recipient" else []
         cached_loc_rows = conn.execute(
             select(
                 geo_locality_cache.c.short_label,
@@ -1491,6 +1511,10 @@ async def disambiguate_voice_query(
         ).mappings().all()
 
     local_cands: list[dict[str, Any]] = []
+    for person in people:
+        for name in person:
+            if name:
+                local_cands.append({"label":name, "canonical":name, "kind":"recipient"})
     seen_cached_locs: set[str] = set()
     for r in cached_loc_rows:
         lbl = str(r["short_label"] or "").strip()
@@ -1513,25 +1537,13 @@ async def disambiguate_voice_query(
     for dn in data.dish_names:
         local_cands.append({"label": dn, "canonical": dn, "kind": "dish"})
 
-    # Extract candidate segments (spatial phrase + brand/food noun chunks + whole phrase)
-    spatial = extract_spatial_intent(cleaned)
-    spans: list[str] = []
-    if spatial.get("place_query"):
-        spans.append(spatial["place_query"])
-    if spatial.get("start_query"):
-        spans.append(spatial["start_query"])
-    if spatial.get("end_query"):
-        spans.append(spatial["end_query"])
-    # Also scan content chunks (adjacent 1..2 non-grammar tokens)
-    content_toks = [t for t in _norm_ascii(cleaned).split() if t not in _GRAMMAR_STOP and len(t) >= 3]
-    for i in range(len(content_toks)):
-        if i + 1 < len(content_toks):
-            spans.append(f"{content_toks[i]} {content_toks[i + 1]}")
-        spans.append(content_toks[i])
-    spans = list(dict.fromkeys(s for s in spans if s))
-
-    # Evaluate longer/full spans first so exact multi-word matches aren't shadowed by sub-tokens
-    spans.sort(key=lambda s: (-len(s.split()), -len(s)))
+    kinds = {"catalogue":{"restaurant","dish"}, "area":{"locality","landmark","saved_spot"}}.get(domain,{domain})
+    if domain != "local_index":
+        local_cands = [c for c in local_cands if c["kind"] in kinds]
+    if domain == "area":
+        # A cached neighbourhood cannot stand in for a more specific landmark.
+        local_cands = [c for c in local_cands if len(c["label"].split()) == len(cleaned.split())]
+    spans = [cleaned]
 
     best_auto: list[dict[str, Any]] = []
     drift_cands: list[dict[str, Any]] = []
@@ -1546,7 +1558,8 @@ async def disambiguate_voice_query(
 
         # Check exact match in local_cands first
         exact_local = next(
-            (c for c in local_cands if _norm_ascii(c["label"]) == sn or _norm_ascii(c["canonical"]) == sn),
+            (c for c in local_cands if c["label"].casefold()==span.casefold() or
+             (sn and (_norm_ascii(c["label"]) == sn or _norm_ascii(c["canonical"]) == sn))),
             None,
         )
         if exact_local:
@@ -1565,16 +1578,12 @@ async def disambiguate_voice_query(
             if 0.60 <= h["score"] <= 0.87:
                 drift_cands.append({**h, "raw_span": span})
 
-        # If this span is a spatial place query (or unmatched single/two-word non-dish token), check city-locked OSM
-        is_place = span == spatial.get("place_query") or span == spatial.get("start_query")
-        if (is_place or (not hits and span not in data.dish_tokens and not span.isdigit())) and allow_osm:
+        if domain == "area" and allow_osm and not hits:
             osm_hit = await resolve_locality_in_city(
-                span, active_city, uid=uid, is_landmark_hint=(spatial.get("mode") == "landmark"), allow_cross_city_fallback=False
+                span, active_city, uid=uid, allow_cross_city_fallback=False
             )
             if osm_hit.get("relation") in ("in_city_locality", "in_city_landmark", "saved_spot"):
                 sc = hybrid_similarity(span, osm_hit["label"])
-                if not is_place and sc < 0.68:
-                    continue
                 cand = {
                     "label": osm_hit["label"],
                     "canonical": osm_hit["label"],
@@ -1605,6 +1614,7 @@ async def disambiguate_voice_query(
         with transaction() as db:
             sess = load_geo_session(db, uid)
             next_retry = retry_count_override if retry_count_override is not None else (sess["voice_retry_count"] + 1)
+            next_retry = min(next_retry, 2)
             save_geo_session(db, uid, voice_retry_count=next_retry)
         return {
             "status": "confirm",
@@ -1634,6 +1644,7 @@ async def disambiguate_voice_query(
     with transaction() as db:
         sess = load_geo_session(db, uid)
         next_retry = retry_count_override if retry_count_override is not None else (sess["voice_retry_count"] + 1)
+        next_retry = min(next_retry, 2)
         save_geo_session(db, uid, voice_retry_count=next_retry)
     return {
         "status": "unresolved",
@@ -1791,7 +1802,7 @@ async def api_voice_disambiguate(request: Request, body: VoiceDisambiguateReques
 
     active_city = await run_in_threadpool(_city)
     return await disambiguate_voice_query(
-        user.id, active_city, body.text, retry_count_override=body.retry_count
+        user.id, active_city, body.text, retry_count_override=body.retry_count, domain=body.domain
     )
 
 
@@ -1808,8 +1819,17 @@ def list_spots(request: Request):
 
 
 @router.post("/api/spots")
-async def create_spot(request: Request, body: SpotCreateRequest):
+async def create_spot(request: Request, body: dict):
+    from .entity_repair import repair_fields
+    from pydantic import ValidationError
     user = await run_in_threadpool(auth.owner, request)
+    raw, repairs, broken = repair_fields(body)
+    try:
+        body = SpotCreateRequest.model_validate(raw)
+    except ValidationError as err:
+        from .semantic_brain import retain_draft
+        retain_draft(user.id, "spot", raw, [str(e["loc"][0]) for e in err.errors()], repairs)
+        raise HTTPException(422, "Check spot details.") from err
     svc = ml_location.resolve_city_from_coordinates(body.lat, body.lng)
     if not svc["serviceable"] or not svc["canonical_city"]:
         raise HTTPException(422, "Spot coordinates are outside our 6 serviceable cities.")
@@ -1824,7 +1844,7 @@ async def create_spot(request: Request, body: SpotCreateRequest):
             raise HTTPException(422, f"Spot coordinates belong to {coord_city}, not {req_city}.")
 
     nick = " ".join(body.nickname.strip().split())
-    nick_norm = _norm_ascii(nick)
+    nick_norm = _norm_ascii(nick) or "".join(c for c in nick.casefold() if c.isalnum())
     if not nick_norm:
         raise HTTPException(422, "Spot nickname must contain alphabetic or numeric characters.")
 
@@ -1847,7 +1867,7 @@ async def create_spot(request: Request, body: SpotCreateRequest):
             conn.execute(saved_spot_nicknames.insert().values(**row))
 
     await run_in_threadpool(_insert)
-    return {"spot": row}
+    return {"spot": row, "repaired_fields": repairs}
 
 
 @router.delete("/api/spots/{spot_id}")

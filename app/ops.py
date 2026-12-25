@@ -95,8 +95,8 @@ def record_event(
                 if keep_ids:
                     conn.execute(agent_ops_events.delete().where(agent_ops_events.c.id.notin_(keep_ids)))
     except Exception:
-        # Telemetry must never fail core commerce or chat flows.
-        pass
+        import logging
+        logging.getLogger(__name__).warning("AgentOps event could not be recorded")
 
 
 def estimate_turn_cost_inr(route: str, llm_calls: int = 0) -> float:

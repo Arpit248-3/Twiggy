@@ -212,3 +212,26 @@ def review_search(result,cart,plan,steps,taste):
     final=dict(cart,code="OK",lines=[slowest] if slowest else [],restrictions=[],
                total=slowest["price"] if slowest else 0,eta_min=slowest["eta_min"] if slowest else 0)
     return audit(final,plan,steps,reason=reason,taste=taste,now=now)
+
+
+def safe_question(text):
+    from .planner import hostile_message
+    return text.endswith(("?","？")) and not hostile_message(text) and not any(c.isdigit() or c in "₹{}<>" for c in text)
+
+
+def audit_actions(verdict,session):
+    from .semantic_brain import priority
+    ranks=[priority(a) for a in session.executed]
+    checks={"action_order_verified":ranks==sorted(ranks)}
+    for a in session.executed:
+        if a.kind=="compare_or_clarify":
+            checks["comparison_grounded"]=all(d["eta_band"]["eta_low"]<=d["eta_min"]<=d["eta_band"]["eta_high"]
+                for d in session.memory["last_suggestions"])
+        if a.kind=="manage_recipients":
+            checks["entity_repair"]=all(r["from"]!=r["to"] for r in session.repairs)
+        if a.kind=="order_status":
+            from .orders import history
+            checks["order_owner_verified"]=not a.order_id or a.order_id not in session.reply or any(
+                o.order_id==a.order_id for o in history(session.user_id))
+    verdict["critic_checks"].extend(dict(name=k,passed=v) for k,v in checks.items())
+    verdict["verified"]=verdict["verified"] and all(checks.values())
