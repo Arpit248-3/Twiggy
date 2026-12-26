@@ -1,12 +1,12 @@
-import {MealChoices,Scorecard,SquadFeast,TasteDNA,Tradeoffs,type Meal,type Trace,type Trade} from "./Decisions";
+import {MealChoices,Scorecard,SquadFeast,SquadProposal,TasteDNA,Tradeoffs,type Meal,type SquadResult,type Trace,type Trade} from "./Decisions";
 import {Guardian} from "./Guardian";
 import {EtaBandBadge} from "./EtaBadge";
 import {BeatLastButton,BeatLastCard,type BeatLastOrderResult} from "./BeatLastCard";
 import {SplitBillCard} from "./SplitBillCard";
 import {useState,useEffect,useRef} from "react";
 import {motion} from "motion/react";
-import {AlertTriangle,Clock3,Flame,Globe,IndianRupee,Leaf,Lock,MapPin,Mic,Navigation,Radar,ReceiptText,Route,ShieldAlert,ShieldCheck,SlidersHorizontal,Sparkles,Store,Users,Volume2,VolumeX,X} from "lucide-react";
-import {api,RecipientBanner,tool,type Shop,type Cart,type Options,type AreaFence,type SelectedOutlet,type BranchDisambiguation,type WrongLocalityGuard,type VoiceConfirmation,type CorridorSearchResult} from "./Shop";
+import {AlertTriangle,Clock3,Flame,Globe,History,MessageSquarePlus,Trash2,IndianRupee,Leaf,Lock,MapPin,Mic,Navigation,Radar,ReceiptText,Route,ShieldAlert,ShieldCheck,SlidersHorizontal,Sparkles,Store,Users,Volume2,VolumeX,X} from "lucide-react";
+import {api,PAYMENT_MODES,RecipientBanner,tool,type Shop,type Cart,type Options,type AreaFence,type SelectedOutlet,type BranchDisambiguation,type WrongLocalityGuard,type VoiceConfirmation,type CorridorSearchResult} from "./Shop";
 import {styles,type Theme} from "./themes";
 import {ThemedSelect} from "./ThemedSelect";
 import {AnimatedScooter,ChefSteam,GenieAvatar,ThemeAmbience,VoiceEqualizer} from "./ThemeAccents";
@@ -15,15 +15,31 @@ import {useVoiceGenie} from "./useVoiceGenie";
 import {analyzeTranscript,applyCorrection,extractVoiceGeoCandidates,type TranscriptCorrection} from "./voiceNormalize";
 import {MapLocationPicker} from "./MapLocationPicker";
 import {CorridorPanel} from "./CorridorPanel";
+import {tr,useLang,useT,useTNode} from "./i18n";
 
 type Review={id:string,kind:"second"|"quote"|"swap",expires:number,cart:Cart};
-type Chat={role:string,content:string};
+type ChatStep={name:string,code?:string,ms?:number};
+type Chat={role:string,content:string,steps?:ChatStep[]};
+type ChatInfo={id:string,title:string,updated:number,messages:number};
+// What each server tool does, in plain words, for the "What Genie did" list.
+const STEP_LABEL:Record<string,string>={view_cart:"Read your cart and limits",search_restaurants:"Searched open kitchens for eligible dishes",
+  get_menu:"Read a kitchen's menu",add_to_cart:"Added to your cart",edit_cart:"Updated your cart or this order's limits",
+  preview_order:"Prepared the order review",place_order:"Placed the order after your approval",decline_order:"Closed the earlier review",
+  meal_options:"Built combos that fit your budget",squad_options:"Planned a shared order for the group",what_if:"Checked nearby alternatives",
+  deadline_plan:"Checked the arrival deadline",accept_swap:"Applied the swap you approved",track_order:"Checked the order status",
+  cancel_order:"Cancelled the order",parse_squad:"Read the group's preferences",load_proposal:"Loaded the chosen option",taste_feedback:"Saved your taste feedback"};
+// STEP_LABEL keeps the English text; the label is translated when it is asked for (display only).
+const stepLabel=(name:string)=>tr("genie.step."+name,STEP_LABEL[name]||name.replace(/_/g," "));
+const REPLY_LANGS=["hi","bn","ta","te","kn","ml","gu","pa","mr"];
+function storedConversation(){try{return window.localStorage.getItem("twiggy.conversation")||"main"}catch{return "main"}}
 type TranslationInfo={configured:boolean,provider:string,languages:Record<string,string>};
-type Workflow={id:string,kind:string,expected_count?:number,collected_items:{recipient_name:string,nickname?:string}[],missing_fields:string[],repair_notes:{from:string,to:string}[],draft_payload:{remove?:string[]}};
+type Workflow={id:string,kind:string,expected_count?:number,collected_items:{recipient_name:string,nickname?:string}[],missing_fields:string[],repair_notes:{from:string,to:string}[],draft_payload:{remove?:string[],diet?:string,diet_from?:string,budget?:number,budget_from?:number,target_city?:string,current_city?:string}};
 type Status={pending_workflow?:Workflow|null,glass_box_trace?:Trace,language?:string,configured:boolean,review:Review|null,history:Chat[],translation?:TranslationInfo,active_area_fence?:AreaFence|null,selected_outlet?:SelectedOutlet|null,voice_retry_count?:number};
+import {OrderRouteDisclosure,OrderTrackMap,type OrderRoute} from "./OrderTrackMap";
+// route: simulated courier trip saved by the server at placement (absent on older orders). received: client clock when the payload arrived.
 type Order={order_id:string,status:string,created:number,cart:Cart,can_cancel:boolean,
   recipient_name?:string|null,recipient_label?:string|null,delivery_city?:string|null,delivery_address?:string|null,
-  events:{id:number,status:string,at:number}[]};
+  events:{id:number,status:string,at:number}[],route?:OrderRoute|null,received?:number,payment_mode?:string|null};
 type PreferencePrompt={term:string,count:number,inferred_matches:string[],engine:string};
 type RecipientSwitchPrompt={
   requested_city:string,current_city:string,cart_count:number,
@@ -41,11 +57,12 @@ const parseDeadline=(value:FormDataEntryValue|null)=>{
 const statusName=(s:string)=>s.replaceAll("_"," ").toLowerCase();
 
 function Receipt({cart}:{cart:Cart}){
+  const t=useT();
   return <div className="receipt">
     {cart.lines.map(l=><p key={l.id}>{l.quantity} × {l.name} · ₹{l.price*l.quantity}</p>)}
-    <b>₹{cart.total} · about {cart.eta_min} min · {cart.city}</b>
+    <b>{t("review.summary","₹{total} · about {n} min · {city}",{total:cart.total,n:cart.eta_min,city:cart.city})}</b>
     {cart.eta_band&&<div style={{marginBlock:"4px"}}><EtaBandBadge band={cart.eta_band} compact/></div>}
-    <small>Basket limit ₹{cart.budget} · No fees</small>
+    <small>{t("review.limit_no_fees","Basket limit ₹{budget} · No fees",{budget:cart.budget})}</small>
   </div>
 }
 
@@ -58,11 +75,12 @@ const ORDER_STEPS=[
 ];
 
 export function Live({shop,history=false}:{shop:Shop,history?:boolean}){
+  const t=useT();
   const [orders,setOrders]=useState<Order[]>([]);
   const [online,setOnline]=useState(false);
   const [failed,setFailed]=useState(false);
   const [splitOrderId,setSplitOrderId]=useState<string|null>(null);
-  const refresh=()=>api<Order[]>("orders").then(o=>{setOrders(o);setFailed(false)}).catch(()=>setFailed(true));
+  const refresh=()=>api<Order[]>("orders").then(o=>{const received=Date.now();setOrders(o.map(x=>({...x,received})));setFailed(false)}).catch(()=>setFailed(true));
   useEffect(()=>{
     void refresh();
     const source=new EventSource("/api/events");
@@ -78,23 +96,32 @@ export function Live({shop,history=false}:{shop:Shop,history?:boolean}){
     return ()=>{source.close();clearTimeout(timer)}
   },[]);
   const visible=history?orders:orders.slice(0,1);
+  const lastDelivered=orders.find(o=>o.status==="DELIVERED")?.order_id;
+  // Orders seen in progress here keep their map open when they are delivered, so the arrival is not cut off.
+  const watched=useRef(new Set<string>());
   return <section className="timeline">
-    <small>Simulated delivery · {online&&!failed?"Live updates":"Reconnecting…"}</small>
-    {(failed||!online)&&<button onClick={refresh}>Refresh history</button>}
-    {history&&!failed&&!orders.length&&<p>No recent orders.</p>}
+    <small>{t("orders.simulated","Simulated delivery")} · {online&&!failed?t("orders.live","Live updates"):t("orders.reconnecting","Reconnecting…")}</small>
+    {(failed||!online)&&<button onClick={refresh}>{t("orders.refresh","Refresh history")}</button>}
+    {history&&!failed&&!orders.length&&<p>{t("orders.none","No recent orders.")}</p>}
     {visible.map(o=>{
       const cancelled=o.status==="CANCELLED";
+      const delivered=o.status==="DELIVERED";
+      if(o.route&&!cancelled&&!delivered)watched.current.add(o.order_id);
+      const liveMap=!!o.route&&!cancelled&&watched.current.has(o.order_id);
       const stepIdx=Math.max(0,ORDER_STEPS.findIndex(s=>s.key===o.status));
       const pct=cancelled?0:Math.round((stepIdx/4)*100);
       return <article key={o.order_id} className="orderCard">
         <div className="pair" style={{marginBlock:0,justifyContent:"space-between"}}>
-          <b>#{o.order_id.slice(0,8)} · {statusName(o.status)}</b>
+          <b>#{o.order_id.slice(0,8)} · {t("order.status."+o.status.toLowerCase(),statusName(o.status))}</b>
           <div className="pair" style={{marginBlock:0}}>
-            {o.recipient_name&&<span className="orderRecipientTag"><Users size={12}/>For {o.recipient_name} ({o.recipient_label}) · {o.delivery_city||o.cart.city}</span>}
-            {!o.can_cancel&&!cancelled&&o.status!=="DELIVERED"&&<span className="genieStatusPill"><Lock size={12}/>Kitchen active</span>}
+            {o.recipient_name&&<span className="orderRecipientTag"><Users size={12}/>{t("orders.for_recipient","For {name} ({label}) · {city}",{name:o.recipient_name,label:o.recipient_label??"",city:o.delivery_city||o.cart.city})}</span>}
+            {!o.can_cancel&&!cancelled&&o.status!=="DELIVERED"&&<span className="genieStatusPill"><Lock size={12}/>{t("orders.kitchen_active","Kitchen active")}</span>}
           </div>
         </div>
-        {o.delivery_address&&history&&<small style={{display:"block",marginTop:"4px"}}>Delivered to: {o.delivery_address}</small>}
+        {o.payment_mode&&<small style={{display:"block",marginTop:"4px"}}>{t("orders.payment","Payment: {mode} · simulated, nothing was charged",{mode:t("pay."+o.payment_mode,PAYMENT_MODES.find(m=>m.id===o.payment_mode)?.label||o.payment_mode)})}</small>}
+        {o.delivery_address&&history&&<small style={{display:"block",marginTop:"4px"}}>{o.status==="DELIVERED"?t("orders.delivered_to","Delivered to: {address}",{address:o.delivery_address}):cancelled?t("orders.addressed_to","Was addressed to: {address}",{address:o.delivery_address}):t("orders.delivering_to","Delivering to: {address}",{address:o.delivery_address})}</small>}
+        {liveMap&&<OrderTrackMap order={o} compact={!history}/>}
+        {!liveMap&&o.order_id===lastDelivered&&<OrderRouteDisclosure order={o}/>}
         {!cancelled&&<div className="orderStepper" aria-hidden="true">
           <div className="stepperTrackWrap">
             <div className="stepperBar"><div className="stepperFill" style={{width:Math.max(8,pct)+"%"}}/></div>
@@ -102,20 +129,20 @@ export function Live({shop,history=false}:{shop:Shop,history?:boolean}){
           </div>
           <div className="stepperNodes">
             {ORDER_STEPS.map((st,i)=><span key={st.key} className={"stepNode"+(i<stepIdx?" done":i===stepIdx?" current":"")}>
-              <i/><span>{st.label}</span>
+              <i/><span>{t("order.step."+st.key.toLowerCase(),st.label)}</span>
             </span>)}
           </div>
         </div>}
         {history&&<Receipt cart={o.cart}/>}
-        <ol>{o.events.map(e=><li key={e.id}>{clock(e.at)} IST · {statusName(e.status)}</li>)}</ol>
+        <ol>{o.events.map(e=><li key={e.id}>{t("orders.event","{time} IST · {status}",{time:clock(e.at),status:t("order.status."+e.status.toLowerCase(),statusName(e.status))})}</li>)}</ol>
         <div className="pair" style={{marginBlock:"6px 0"}}>
           {o.can_cancel&&<button disabled={shop.busy} onClick={()=>shop.run(async()=>{
             const result=await tool<{code:string,message:string}>("cancel_order",{order_id:o.order_id});
             await refresh();if(result.code!=="OK")throw Error(result.message)
-          })}>Cancel simulated order</button>}
+          })}>{t("orders.cancel","Cancel simulated order")}</button>}
           {history&&<button type="button" className="chipBtn" aria-expanded={splitOrderId===o.order_id}
             onClick={()=>setSplitOrderId(prev=>prev===o.order_id?null:o.order_id)}>
-            <ReceiptText size={13}/> Split Bill &amp; UPI QR
+            <ReceiptText size={13}/> {t("split.open","Split Bill & UPI QR")}
           </button>}
         </div>
         {history&&splitOrderId===o.order_id&&<SplitBillCard orderId={o.order_id}/>}
@@ -125,35 +152,42 @@ export function Live({shop,history=false}:{shop:Shop,history?:boolean}){
 }
 
 export function Usual({shop}:{shop:Shop}){
+  const t=useT();
   const [memory,set]=useState<Memory>();
   useEffect(()=>{api<Memory>("usual").then(set).catch(()=>set(undefined))},[]);
   if(!memory)return null;
   const thumbDish=memory.cart?.lines?.[0];
   return <section className="usualCard">
     <div className="pair" style={{marginBlock:"0 6px",justifyContent:"space-between"}}>
-      <h3 style={{margin:0}}>Your usual</h3>
-      {memory.enabled&&memory.cart&&<span className="genieStatusPill">Today ₹{memory.cart.total}</span>}
+      <h3 style={{margin:0}}>{t("usual.title","Your usual")}</h3>
+      {memory.enabled&&memory.cart&&<span className="genieStatusPill">{t("usual.today","Today ₹{total}",{total:memory.cart.total})}</span>}
     </div>
     {memory.enabled?<>{memory.cart?<>
         <div className="pair" style={{alignItems:"flex-start"}}>
           {thumbDish&&<FoodImage small dish={thumbDish} className="cartThumb"/>}
           <div style={{flex:1,minWidth:0}}><Receipt cart={memory.cart}/></div>
         </div>
-        <small>Last time ₹{memory.previous} · {memory.cart.message||"Rechecked for your current profile."}</small>
+        <small>{t("usual.last_time","Last time ₹{amount}",{amount:memory.previous??""})} · {memory.cart.message||t("usual.rechecked","Rechecked for your current profile.")}</small>
         <button disabled={shop.busy||memory.cart.code!=="OK"||!!shop.cart?.lines.length} onClick={()=>shop.run(async()=>{
           await api("usual",{fingerprint:memory.fingerprint});await shop.refresh();shop.open("Cart")
-        })}>Load into empty cart</button></>:<p>No remembered completed deliveries yet.</p>}</>:
-      <small>Opt in to suggest your last delivered meal at today's prices.</small>}
+        })}>{t("usual.load","Load into empty cart")}</button></>:<p>{t("usual.none","No remembered completed deliveries yet.")}</p>}</>:
+      <small>{t("usual.opt_in","Opt in to suggest your last delivered meal at today's prices.")}</small>}
     <button disabled={shop.busy} onClick={()=>shop.run(async()=>set(await api<Memory>("memory",{enabled:!memory.enabled})))}>
-      {memory.enabled?"Forget usual and turn off":"Remember my usual"}</button>
-    <small>Forgetting removes suggestions from earlier orders. Order history stays available.</small>
+      {memory.enabled?t("usual.forget","Forget usual and turn off"):t("usual.remember","Remember my usual")}</button>
+    <small>{t("usual.forget_note","Forgetting removes suggestions from earlier orders. Order history stays available.")}</small>
   </section>
 }
 
 export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:Options,chat?:boolean,theme?:Theme}){
+  const t=useT();
+  const tn=useTNode();
   const [enabled,setEnabled]=useState<boolean>();
   const [translation,setTranslation]=useState<TranslationInfo>();
   const [lang,setLang]=useState("auto");
+  // Genie answers in the language chosen in the chat; on Auto it follows the app's language
+  // (English and Hinglish stay on Auto: the reply then mirrors how the user wrote).
+  const uiLang=useLang();
+  const chatLang=lang!=="auto"?lang:REPLY_LANGS.includes(uiLang)?uiLang:"auto";
   const [detected,setDetected]=useState("");
   const feedback=useRef<HTMLDivElement>(null);
   const lastReply=useRef<HTMLParagraphElement>(null);
@@ -203,6 +237,27 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   const seenDecision=useRef(shop.voiceDecision.seq);
   const seenFocus=useRef(shop.voiceFocusSeq);
   const [workflow,setWorkflow]=useState<Workflow|null>(null);
+  const [conversation,setConversationId]=useState(storedConversation);
+  const [chats,setChats]=useState<ChatInfo[]>([]);
+  const [showChats,setShowChats]=useState(false);
+  const [squad,setSquad]=useState<SquadResult|null>(null);
+  // A page Genie asked to open is opened after the reply has been shown (and read aloud), never mid-answer.
+  const pendingNav=useRef<{command:string,value?:string}|null>(null);
+  const seenCommand=useRef(shop.genieCommand.seq);
+  function openConversation(id:string){
+    try{window.localStorage.setItem("twiggy.conversation",id)}catch{/* not remembered */}
+    setMessages([]);setReview(null);setTrace([]);setNotice("");setMeal(undefined);setSquad(null);shop.setGenieSteps([]);
+    setConversationId(id);setShowChats(false);
+  }
+  const newConversation=()=>openConversation("c"+Date.now().toString(36));
+  const loadChats=()=>api<{conversations:ChatInfo[]}>("genie/conversations").then(x=>setChats(x.conversations)).catch(()=>setChats([]));
+  function deleteConversation(id:string){
+    void shop.run(async()=>{
+      await api("genie/conversations/"+id,undefined,"DELETE");
+      if(id===conversation)openConversation("main");
+      await loadChats();
+    });
+  }
   const [draftNickname,setDraftNickname]=useState("");
   const cart=shop.cart;
   const cityPins=opts?.city_pins||{};
@@ -223,16 +278,16 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   },[shop.voiceFocusSeq,shop.panel]);
   useEffect(()=>{
     let live=true;
-    api<Status>("genie").then(x=>{
+    api<Status>("genie?conversation="+conversation).then(x=>{
       if(live){
         setWorkflow(x.pending_workflow??null);
         setAudit(x.glass_box_trace);setEnabled(x.configured);setDetected(x.language||"");setMessages(x.history);setReview(x.review);setTranslation(x.translation);
         if(x.active_area_fence!==undefined)shop.setAreaFence(x.active_area_fence||null);
         if(x.selected_outlet!==undefined)shop.setSelectedOutlet(x.selected_outlet||null);
       }
-    }).catch(()=>setNotice("Review unavailable. Reopen this panel to try again."));
+    }).catch(()=>setNotice(tr("error.review_unavailable","Review unavailable. Reopen this panel to try again.")));
     return ()=>{live=false;controller.current?.abort()}
-  },[]);
+  },[conversation]);
   useEffect(()=>{
     if(!review)return;
     const timer=setInterval(()=>setNow(Date.now()/1000),1000);
@@ -246,7 +301,8 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
     void shop.run(async()=>{
       const abort=new AbortController();controller.current=abort;
       muteTurn.current=false;
-      setMeal(undefined);setAudit(undefined);setCards([]);
+      setMeal(undefined);setAudit(undefined);setCards([]);setSquad(null);pendingNav.current=null;
+      shop.setGenieSteps(text?[{id:"think",label:tr("genie.step.thinking","Understanding your request"),status:"running"}]:[]);
       setTrace([]);setNotice("");setReview(null);setIgnoredRaws([]);setPreferencePrompt(null);setRecipientPrompt(null);
       setBranchDisambig(null);setWrongLocality(null);setVoiceConfirm(null);setVoicePickMap(false);setCorridorResult(null);setBeatLast(null);
       voice.clearVoiceState();
@@ -255,10 +311,11 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
       let latestReview:Review|null=null;
       try{
         const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({request_id:crypto.randomUUID(),action,text,review_id:review?.id||"",lang,source:sendSource,
+          body:JSON.stringify({request_id:crypto.randomUUID(),conversation,action,text,review_id:review?.id||"",lang:chatLang,source:sendSource,
+            payment_mode:action==="approve"&&review?.kind!=="swap"?(shop.paymentMode||"upi"):undefined,
             workflow_action:workflowAction,workflow_id:workflowAction?workflow?.id:undefined,
             nickname:workflowAction==="nickname"?draftNickname:undefined}),signal:abort.signal});
-        if(!response.ok||!response.body)throw Error(response.status===401?"Session expired":"Check cart and history, then try again.");
+        if(!response.ok||!response.body)throw Error(response.status===401?"Session expired":tr("error.check_cart_retry","Check cart and history, then try again."));
         const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
         let buffer="";
         while(true){
@@ -274,9 +331,35 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
                 const continuing=!!reply;reply+=event.delta;
                 const content=reply;
                 setMessages(m=>[...(continuing&&m.at(-1)?.role==="assistant"?m.slice(0,-1):m),{role:"assistant",content}]);break;
-              case "start":setTrace(t=>[...t,event.name+" …"]);break;
-              case "finish":setTrace(t=>[...t.slice(0,-1),event.name+" · "+event.code+" · "+event.ms+" ms"]);break;
-              case "swap":setNotice("Replace "+event.original+" with "+event.replacement.name+" · ₹"+event.replacement.price+" each?");break;
+              case "start":
+                setTrace(t=>[...t,event.name+" …"]);
+                shop.setGenieSteps(steps=>[...steps.map(st=>st.status==="running"?{...st,status:"done" as const}:st),
+                  {id:event.name+steps.length,label:stepLabel(event.name),status:"running",tool:event.name}]);
+                break;
+              case "finish":
+                setTrace(t=>[...t.slice(0,-1),event.name+" · "+event.code+" · "+event.ms+" ms"]);
+                shop.setGenieSteps(steps=>steps.map((st,i)=>i===steps.length-1?{...st,status:"done",ms:event.ms,detail:event.code==="OK"?undefined:String(event.code)}:st));
+                break;
+              case "ui_command":
+                // Size, language and payment apply at once; anything that leaves this panel waits for the reply.
+                if(["maximize","restore","set_language","payment"].includes(event.command))shop.uiCommand(event.command,event.value);
+                else pendingNav.current={command:event.command,value:event.value};
+                break;
+              case "squad_options":setSquad(event.result);break;
+              case "recipient_prompt":
+                setRecipientPrompt({requested_city:event.city||"",current_city:cart?.city||"",cart_count:cart?.lines.length||0,
+                  saved_matches:(event.saved||[]).map((p:{id:string,name:string,city:string})=>({id:p.id,label:p.name,recipient_name:p.name,city:p.city}))});
+                setShowOneTimeForm((event.saved||[]).length===0);
+                if(event.name&&event.name!=="them")setRecipName(event.name);
+                if(event.area)setRecipAddress(event.area);
+                setRecipClearCart((cart?.lines.length||0)>0);
+                {
+                  const pin=cityPins[event.city];
+                  if(pin){setRecipLat(String(pin[0]));setRecipLng(String(pin[1]))}
+                  setRecipServiceable(true);
+                }
+                break;
+              case "swap":setNotice(tr("genie.swap_notice","Replace {original} with {replacement} · ₹{price} each?",{original:event.original,replacement:event.replacement.name,price:event.replacement.price}));break;
               case "review":latestReview=event;setReview(event);setNow(Date.now()/1000);break;
               case "order":ordered=true;break;
               case "cart":shop.setCart(event.cart);break;
@@ -349,6 +432,10 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
               case "error":outcome=event.message;setNotice(outcome);if(text)setDraft(text);break;
               case "done":
                 finished=true;
+                shop.setGenieSteps(steps=>steps.map(st=>st.status==="running"?{...st,status:"done" as const}:st));
+                shop.setGenieTalk({lastReply:reply,awaiting:latestReview?(latestReview.kind==="second"?"second":"review")
+                  :["allergen_removal_confirm","profile_change_confirm","cross_city_confirm"].includes(event.pending_workflow?.kind)?"confirm"
+                  :reply.includes("?")?"question":null});
                 if(event.pending_workflow!==undefined)setWorkflow(event.pending_workflow);
                 if(workflowAction==="nickname")setDraftNickname("");
                 sync=Boolean(event.mutation_flags?.length);
@@ -360,18 +447,19 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
             }
           }
         }
-        if(!finished)throw Error("Stream interrupted. Review the saved basket before retrying.");
+        if(!finished)throw Error(tr("error.stream_interrupted","Stream interrupted. Review the saved basket before retrying."));
         if(muteTurn.current){
           muteTurn.current=false;   // the user interrupted this turn: show the reply, do not read it
         }else if(latestReview){
           const rc=latestReview.cart;
           // Nothing is ordered until the user approves on screen or says the exact phrase.
           const q=latestReview.kind==="second"
-            ?"Above 2000 rupees, second confirmation required. Approve or decline on screen, or say: approve high value order."
+            ?tr("genie.speak.second","Above 2000 rupees, second confirmation required. Approve or decline on screen, or say: approve high value order.")
             :latestReview.kind==="swap"
-              ?"Review proposed swap on screen and approve or decline, or say: approve swap."
-              :"Approve or decline this simulated order on screen, or say: confirm order.";
-          voice.speak(`${reply?reply+" ":""}Total ₹${rc.total}, about ${rc.eta_min} minutes. ${q}`);
+              ?tr("genie.speak.swap","Review proposed swap on screen and approve or decline, or say: approve swap.")
+              :tr("genie.speak.confirm","Approve or decline this simulated order on screen, or say yes, or confirm order.");
+          const pay=latestReview.kind==="quote"?" "+tr("genie.speak.payment","Payment is simulated: {mode}. Say UPI, card, wallet or cash to change it.",{mode:tr("pay."+(shop.paymentMode||"upi"),PAYMENT_MODES.find(m=>m.id===(shop.paymentMode||"upi"))?.label??"")}):"";
+          voice.speak(`${reply?reply+" ":""}${tr("genie.speak.total","Total ₹{total}, about {n} minutes.",{total:rc.total,n:rc.eta_min})}${pay} ${q}`);
         }else if(reply){
           voice.speak(reply);
         }
@@ -379,7 +467,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
         controller.current=null;
         if(sync){await shop.sync();shop.setRevision(v=>v+1)}
         else await shop.refresh();
-        if(ordered)shop.open("Orders")
+        if(ordered){pendingNav.current=null;shop.open("Orders")}
         else requestAnimationFrame(()=>reveal(outcome?feedback.current:lastReply.current));
       }
     })
@@ -393,6 +481,21 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
     // A spoken request is always sent (hands-free), including in local filter mode.
     if(enabled||prompt.source==="voice")send("message",prompt.text,prompt.source);
   },[chat,shop.pendingPrompt,enabled]);
+  useEffect(()=>{
+    // Open the page Genie asked for once the answer is on screen and has been read out.
+    const nav=pendingNav.current;
+    if(!nav||shop.busy||voice.speaking)return;
+    pendingNav.current=null;
+    if(nav.command==="new_chat")newConversation();
+    else if(!(nav.command==="open_cart"&&!chat))shop.uiCommand(nav.command==="minimize"?"close_genie":nav.command,nav.value);
+  },[shop.busy,voice.speaking]);
+  useEffect(()=>{
+    // Commands that arrive from the voice agent or a button while this panel is open.
+    if(shop.genieCommand.seq===seenCommand.current)return;
+    seenCommand.current=shop.genieCommand.seq;
+    if(shop.genieCommand.cmd==="new_chat"&&chat)newConversation();
+    if(shop.genieCommand.cmd==="clear_chat"&&chat)deleteConversation(conversation);
+  },[shop.genieCommand.seq]);
   const expired=review&&(now>=review.expires||cart?.version!==review.cart.version||cart?.total!==review.cart.total||
     (review.kind!=="swap"&&(cart?.code!=="OK"||(!!cart?.limits.deadline&&now+cart.eta_min*60>Number(cart.limits.deadline)))));
   // ── voice agent bridge ──
@@ -436,9 +539,9 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   const activeSpiceMin=cart?.limits?.spice_min!==undefined?Number(cart.limits.spice_min):0;
   const activeSpiceMax=cart?.limits?.spice_max!==undefined?Number(cart.limits.spice_max):5;
   const spiceLabel=activeSpiceMin>0&&activeSpiceMax<5?`${activeSpiceMin}-${activeSpiceMax}/5`:activeSpiceMin>0?`≥${activeSpiceMin}/5`:activeSpiceMax<5?`≤${activeSpiceMax}/5`:"";
-  const activeLangLabel=lang==="auto"?(detected?translation?.languages?.[detected]||detected:"Auto"):translation?.languages?.[lang]||lang;
+  const activeLangLabel=lang==="auto"?(detected?translation?.languages?.[detected]||detected:t("genie.lang_auto","Auto")):translation?.languages?.[lang]||lang;
   const genieStatus:("ready"|"searching"|"listening"|"local")=voice.listening?"listening":shop.busy?"searching":enabled===false?"local":"ready";
-  const statusLabel=genieStatus==="listening"?"Listening":genieStatus==="searching"?"Searching":genieStatus==="local"?"Constraint filters":"Ready";
+  const statusLabel=genieStatus==="listening"?t("genie.status.listening","Listening"):genieStatus==="searching"?t("genie.status.searching","Searching"):genieStatus==="local"?t("genie.status.local","Constraint filters"):t("genie.status.ready","Ready");
   const voiceAnalysis=voice.fromVoice&&draft.trim()
     ?analyzeTranscript(draft,{cities:opts?.cities,allergens:opts?.allergens,ignoredRaws:new Set(ignoredRaws)})
     :null;
@@ -481,11 +584,11 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
     return [...base,...geoCorrections.filter(c=>!seen.has(`${c.start}:${c.end}`))];
   })();
   const summaryParts=voiceAnalysis?[
-    voiceAnalysis.summary.cities.length?`City ${voiceAnalysis.summary.cities.join("/")}`:"",
-    voiceAnalysis.summary.diets.length?`Diet ${voiceAnalysis.summary.diets.join("/")}`:"",
-    voiceAnalysis.summary.allergens.length?`Allergens ${voiceAnalysis.summary.allergens.join(", ")}`:"",
-    voiceAnalysis.summary.budgets.length?`Budget ${voiceAnalysis.summary.budgets.join(", ")}`:"",
-    voiceAnalysis.summary.quantities.length?`Qty ${voiceAnalysis.summary.quantities.join(", ")}`:"",
+    voiceAnalysis.summary.cities.length?t("voicecheck.city","City {list}",{list:voiceAnalysis.summary.cities.join("/")}):"",
+    voiceAnalysis.summary.diets.length?t("voicecheck.diet","Diet {list}",{list:voiceAnalysis.summary.diets.join("/")}):"",
+    voiceAnalysis.summary.allergens.length?t("voicecheck.allergens","Allergens {list}",{list:voiceAnalysis.summary.allergens.join(", ")}):"",
+    voiceAnalysis.summary.budgets.length?t("voicecheck.budget","Budget {list}",{list:voiceAnalysis.summary.budgets.join(", ")}):"",
+    voiceAnalysis.summary.quantities.length?t("voicecheck.qty","Qty {list}",{list:voiceAnalysis.summary.quantities.join(", ")}):"",
   ].filter(Boolean):[];
   return <section>
     {chat&&<>
@@ -498,54 +601,54 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
             <span className="genieStatusPill"><i className="genieStatusDot"/>{statusLabel}</span>
           </div>
           {cart&&<div className="miniBasket" style={{padding:0,marginTop:"2px"}}>
-            <small style={{margin:0}}>{cart.lines.map(l=>l.quantity+" × "+l.name).join(", ")||"Empty basket"} · <button type="button" style={{padding:"2px 8px",minHeight:"24px",fontSize:"11.5px"}} onClick={()=>shop.open("Cart")}>Cart · ₹{cart.total}</button></small>
+            <small style={{margin:0}}>{cart.lines.map(l=>l.quantity+" × "+l.name).join(", ")||t("cart.empty_basket","Empty basket")} · <button type="button" style={{padding:"2px 8px",minHeight:"24px",fontSize:"11.5px"}} onClick={()=>shop.open("Cart")}>{t("cart.button","Cart · ₹{total}",{total:cart.total})}</button></small>
           </div>}
         </div>
       </div>
       <RecipientBanner shop={shop}/>
-      {shop.account&&<section className="constraintsBar" aria-label="Interpreted constraints">
+      {shop.account&&<section className="constraintsBar" aria-label={t("genie.constraints","Interpreted constraints")}>
         <div className="constraintsHead">
-          <small>Interpreted constraints</small>
+          <small>{t("genie.constraints","Interpreted constraints")}</small>
           <button type="button" className="chipEditBtn" onClick={()=>setEditingConstraints(x=>!x)}>
-            {editingConstraints?"Done":"Edit targets"}
+            {editingConstraints?t("common.done","Done"):t("genie.edit_targets","Edit targets")}
           </button>
         </div>
         <div className="constraintsChips">
-          <button type="button" className="chipBtn" data-chip="city" onClick={()=>shop.open("Profile")}><MapPin size={12}/>City · {activeCity}</button>
-          <button type="button" className="chipBtn" data-chip="diet" onClick={()=>setEditingConstraints(x=>!x)}><Leaf size={12}/>Diet · {activeDiet}</button>
+          <button type="button" className="chipBtn" data-chip="city" onClick={()=>shop.open("Profile")}><MapPin size={12}/>{t("chip.city","City · {value}",{value:activeCity})}</button>
+          <button type="button" className="chipBtn" data-chip="diet" onClick={()=>setEditingConstraints(x=>!x)}><Leaf size={12}/>{t("chip.diet","Diet · {value}",{value:activeDiet})}</button>
           <button type="button" className="chipBtn" data-chip="allergens" onClick={()=>setEditingConstraints(x=>!x)}>
-            <ShieldCheck size={12}/>Allergens · {combinedExclusions.length?combinedExclusions.join(", "):"none"} <span className="mlMicroTag">ML+Semantic</span>
+            <ShieldCheck size={12}/>{t("chip.allergens","Allergens · {value}",{value:combinedExclusions.length?combinedExclusions.join(", "):t("common.none","none")})} <span className="mlMicroTag">{t("chip.ml_semantic","ML+Semantic")}</span>
           </button>
-          <button type="button" className="chipBtn" data-chip="budget" onClick={()=>setEditingConstraints(x=>!x)}><IndianRupee size={12}/>Budget · ₹{activeBudget}</button>
-          {spiceLabel&&<button type="button" className="chipBtn" data-chip="spice" onClick={()=>setEditingConstraints(x=>!x)}><Flame size={12}/>Spice · {spiceLabel}</button>}
+          <button type="button" className="chipBtn" data-chip="budget" onClick={()=>setEditingConstraints(x=>!x)}><IndianRupee size={12}/>{t("chip.budget","Budget · ₹{value}",{value:activeBudget})}</button>
+          {spiceLabel&&<button type="button" className="chipBtn" data-chip="spice" onClick={()=>setEditingConstraints(x=>!x)}><Flame size={12}/>{t("chip.spice","Spice · {value}",{value:spiceLabel})}</button>}
           <button type="button" className={"chipBtn"+(deadlineExpired?" warnChip":"")} data-chip="deadline" onClick={()=>setEditingConstraints(x=>!x)}>
-            <Clock3 size={12}/>Deadline · {deadlineExpired?"Expired "+dateInput(activeDeadline).slice(11,16)+" IST":activeDeadline?dateInput(activeDeadline).slice(11,16)+" IST":activeMaxEta?activeMaxEta+" min":"Any time"}
+            <Clock3 size={12}/>{t("chip.deadline","Deadline · {value}",{value:deadlineExpired?t("chip.deadline_expired","Expired {time} IST",{time:dateInput(activeDeadline).slice(11,16)}):activeDeadline?t("chip.time_ist","{time} IST",{time:dateInput(activeDeadline).slice(11,16)}):activeMaxEta?t("unit.min","{n} min",{n:activeMaxEta}):t("chip.any_time","Any time")})}
           </button>
           {deadlineExpired&&<button type="button" className="chipBtn warnChip" onClick={()=>shop.edit({action:"limits",limits:{...cart?.limits,deadline:null}})}>
-            <X size={12}/>Clear expired deadline
+            <X size={12}/>{t("chip.clear_expired","Clear expired deadline")}
           </button>}
           <button type="button" className="chipBtn" data-chip="language" onClick={()=>(langTriggerRef.current?.querySelector("button") as HTMLButtonElement|null)?.focus()}>
-            <Globe size={12}/>Language · {activeLangLabel}
+            <Globe size={12}/>{t("chip.language","Language · {value}",{value:activeLangLabel})}
           </button>
           {shop.selectedOutlet&&<button type="button" className="chipBtn" data-chip="selected-outlet" onClick={()=>shop.setSelectedOutlet(null)}>
-            <Store size={12}/>Outlet · {shop.selectedOutlet.name}<X size={12}/>
+            <Store size={12}/>{t("chip.outlet","Outlet · {name}",{name:shop.selectedOutlet.name})}<X size={12}/>
           </button>}
-          {shop.areaFence&&<div className="areaFencePill" data-chip="area-fence" role="group" aria-label="Active area filter">
+          {shop.areaFence&&<div className="areaFencePill" data-chip="area-fence" role="group" aria-label={t("fence.aria","Active area filter")}>
             <button type="button" className="areaFenceMainBtn" onClick={()=>setShowFenceMap(x=>!x)}>
-              <Radar size={12}/>{shop.areaFence.mode==="landmark"?"Near":"Area"} · {shop.areaFence.label} ({shop.areaFence.radius_km} km)
+              <Radar size={12}/>{shop.areaFence.mode==="landmark"?t("fence.near","Near"):t("fence.area","Area")} · {shop.areaFence.label} ({t("unit.km","{n} km",{n:shop.areaFence.radius_km})})
             </button>
-            <div className="radiusSwitchGroup" role="group" aria-label="Radius options">
+            <div className="radiusSwitchGroup" role="group" aria-label={t("fence.radius_aria","Radius options")}>
               {Array.from(new Set([2.5,...(shop.areaFence.mode==="landmark"||fenceSuggestedRadius===3.5?[3.5]:[]),4,6])).map(r=><button key={r} type="button"
                 className={"radiusBtn"+(Math.abs(shop.areaFence!.radius_km-r)<0.05?" active":"")}
                 aria-pressed={Math.abs(shop.areaFence!.radius_km-r)<0.05}
                 onClick={()=>void shop.setOrResizeAreaFence({action:"resize",radius_km:r}).then(res=>{if(res)setFenceSuggestedRadius(res.suggested_radius_km??null)})}>
-                {r} km
+                {t("unit.km","{n} km",{n:r})}
               </button>)}
             </div>
-            <button type="button" className="radiusBtn" aria-label="Toggle area fence map preview" aria-pressed={showFenceMap} onClick={()=>setShowFenceMap(x=>!x)}>
-              {showFenceMap?"Hide map":"Map"}
+            <button type="button" className="radiusBtn" aria-label={t("fence.toggle_map_aria","Toggle area fence map preview")} aria-pressed={showFenceMap} onClick={()=>setShowFenceMap(x=>!x)}>
+              {showFenceMap?t("fence.hide_map","Hide map"):t("fence.map","Map")}
             </button>
-            <button type="button" className="areaFenceClearBtn" aria-label="Clear area fence" onClick={()=>{
+            <button type="button" className="areaFenceClearBtn" aria-label={t("fence.clear_aria","Clear area fence")} onClick={()=>{
               setShowFenceMap(false);
               setFenceSuggestedRadius(null);
               void shop.setOrResizeAreaFence({action:"clear"});
@@ -573,8 +676,8 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
             }}
           />
         </div>}
-        {shop.dislikes.length>0&&<div className="dislikeStrip" aria-label="Toggleable dietary dislikes">
-          <small style={{margin:"0 6px 0 0",display:"inline-flex",alignItems:"center",gap:"4px"}}><SlidersHorizontal size={12}/>Dislikes:</small>
+        {shop.dislikes.length>0&&<div className="dislikeStrip" aria-label={t("profile.dislikes_title","Toggleable dietary dislikes")}>
+          <small style={{margin:"0 6px 0 0",display:"inline-flex",alignItems:"center",gap:"4px"}}><SlidersHorizontal size={12}/>{t("genie.dislikes","Dislikes:")}</small>
           {shop.dislikes.map(d=><button key={d.term} type="button" className={"dislikeToggleBtn compact"+(d.enabled&&!d.paused?" active":"")}
             aria-pressed={d.enabled&&!d.paused} data-dislike={d.term} disabled={shop.busy}
             onClick={()=>void shop.toggleDislike(d.term,!d.enabled)}>
@@ -583,7 +686,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
         </div>}
         {activeUnverified.length>0&&<div className="unverifiedBanner" role="status">
           <ShieldAlert size={15}/>
-          <span>Custom exclusions ({activeUnverified.join(", ")}) check dish &amp; store names only — catalogue verifies the 7 core allergens; cross-contact is unverified.</span>
+          <span>{t("genie.custom_note","Custom exclusions ({list}) check dish & store names only — catalogue verifies the 7 core allergens; cross-contact is unverified.",{list:activeUnverified.join(", ")})}</span>
         </div>}
         {editingConstraints&&cart&&<form className="constraintsEdit" key={`${cart.version}-${editingConstraints}`} onSubmit={e=>{
           e.preventDefault();
@@ -599,19 +702,19 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
           setEditingConstraints(false);
         }}>
           <div className="pair">
-            <label>Session budget ₹<input type="number" min={0} name="cap" defaultValue={String(cart.limits.budget??"")}/></label>
-            <label>Target minutes<input type="number" min={0} name="eta" defaultValue={String(cart.limits.max_eta_min??"")}/></label>
+            <label>{t("targets.session_budget","Session budget ₹")}<input type="number" min={0} name="cap" defaultValue={String(cart.limits.budget??"")}/></label>
+            <label>{t("targets.minutes","Target minutes")}<input type="number" min={0} name="eta" defaultValue={String(cart.limits.max_eta_min??"")}/></label>
           </div>
           <div className="pair">
-            <label>Deliver by · IST<input name="deadline" type="datetime-local" defaultValue={activeDeadline?dateInput(activeDeadline):""}/></label>
-            <label>Stricter diet
-              <ThemedSelect label="Stricter diet" value={editDiet} onChange={setEditDiet}
-                options={[{value:"",label:`Profile (${shop.account.profile.diet})`},
+            <label>{t("targets.deliver_by","Deliver by · IST")}<input name="deadline" type="datetime-local" defaultValue={activeDeadline?dateInput(activeDeadline):""}/></label>
+            <label>{t("targets.stricter_diet","Stricter diet")}
+              <ThemedSelect label={t("targets.stricter_diet","Stricter diet")} value={editDiet} onChange={setEditDiet}
+                options={[{value:"",label:t("targets.profile_diet","Profile ({diet})",{diet:shop.account.profile.diet})},
                   ...(opts?.diets||["veg","jain","eggetarian","nonveg"]).map(d=>({value:d,label:d,icon:<Leaf size={13}/>}))]}/>
             </label>
           </div>
           {opts?.allergens&&opts.allergens.length>0&&<fieldset>
-            <legend>Additional session allergens</legend>
+            <legend>{t("targets.session_allergens","Additional session allergens")}</legend>
             {opts.allergens.map(a=>{
               const fromProfile=profileAllergens.includes(a);
               return <label key={a}>
@@ -621,30 +724,44 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
             })}
           </fieldset>}
           <div className="pair">
-            <button className="solid" disabled={shop.busy}>Save constraints</button>
+            <button className="solid" disabled={shop.busy}>{t("targets.save","Save constraints")}</button>
             <button type="button" disabled={shop.busy} onClick={()=>{
               shop.edit({action:"limits",limits:{budget:null,max_eta_min:null,deadline:null,diet:null,allergens:[],custom_allergens:[],spice_min:0,spice_max:5}});
               setEditingConstraints(false);
-            }}>Clear targets</button>
-            <button type="button" onClick={()=>shop.open("Profile")}>City / Profile</button>
+            }}>{t("targets.clear","Clear targets")}</button>
+            <button type="button" onClick={()=>shop.open("Profile")}>{t("targets.city_profile","City / Profile")}</button>
           </div>
         </form>}
       </section>}
       {messages.length===0&&<div className="genieWelcome">
         <ChefSteam/>
-        <p>Ask naturally in English, Hinglish, or Indian scripts — set budgets, allergies, custom exclusions, or deadlines anytime.</p>
+        <p>{t("genie.intro","Ask naturally in English, Hinglish, or Indian scripts — set budgets, allergies, custom exclusions, or deadlines anytime.")}</p>
         <div className="starterGrid">
-          {(opts?.cuisines??[]).slice(0,3).map(cuisine=>"Show me "+cuisine).map(promptText=><button key={promptText} type="button" className="starterBtn"
-            onClick={()=>{setDraft(promptText);send("message",promptText)}}>{promptText}</button>)}
+          {(opts?.cuisines??[]).slice(0,3).map(cuisine=>({cuisine,promptText:"Show me "+cuisine})).map(({cuisine,promptText})=><button key={promptText} type="button" className="starterBtn"
+            onClick={()=>{setDraft(promptText);send("message",promptText)}}>{t("genie.starter_show_me","Show me {cuisine}",{cuisine})}</button>)}
         </div>
       </div>}
+      <div className="chatsBar">
+        <button type="button" aria-expanded={showChats} onClick={()=>{setShowChats(v=>!v);if(!showChats)void loadChats()}}><History size={15}/> {t("chats.button","Chats")}</button>
+        <button type="button" disabled={shop.busy} onClick={newConversation}><MessageSquarePlus size={15}/> {t("chats.new","New chat")}</button>
+        {messages.length>0&&<button type="button" disabled={shop.busy} onClick={()=>{if(window.confirm(t("chats.delete_confirm","Delete this chat? Your cart and orders are kept.")))deleteConversation(conversation)}}><Trash2 size={15}/> {t("chats.delete_this","Delete this chat")}</button>}
+      </div>
+      {showChats&&<ul className="chatsList" aria-label={t("chats.aria","Your chats")}>
+        {chats.length===0&&<li><small>{t("chats.empty","No saved chats yet.")}</small></li>}
+        {chats.map(c=><li key={c.id} className={c.id===conversation?"active":""}>
+          <button type="button" className="chatOpen" disabled={shop.busy} onClick={()=>openConversation(c.id)}>
+            <b>{c.title||t("chats.new","New chat")}</b><small>{c.messages===1?t("chats.count_one","{n} message",{n:c.messages}):t("chats.count_many","{n} messages",{n:c.messages})} · {new Date(c.updated*1000).toLocaleString("en-IN",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}</small></button>
+          <button type="button" aria-label={t("chats.delete_aria","Delete chat: {title}",{title:c.title||t("chats.new","New chat")})} disabled={shop.busy}
+            onClick={()=>{if(window.confirm(t("chats.delete_confirm","Delete this chat? Your cart and orders are kept.")))deleteConversation(c.id)}}><Trash2 size={15}/></button>
+        </li>)}
+      </ul>}
       <div className="decisionTools">
         <SquadFeast shop={shop}/>
         <BeatLastButton shop={shop} onResult={setBeatLast}/>
         <TasteDNA shop={shop} compact/>
         <button type="button" className={"corridorToggleBtn"+(showCorridor?" active":"")} aria-expanded={showCorridor}
           onClick={()=>setShowCorridor(x=>!x)}>
-          <Route size={15}/> On My Way
+          <Route size={15}/> {t("corridor.toggle","On My Way")}
         </button>
       </div>
       {showCorridor&&<CorridorPanel shop={shop} compact initialResult={corridorResult}
@@ -655,15 +772,20 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
       <div className="chatLog" aria-live="polite">{messages.map((m,i)=><motion.p key={i}
         className={m.role==="user"?"chatUser":"chatBot"}
         initial={{opacity:0,y:6}} animate={{opacity:1,y:0}} transition={{duration:0.18}}
-        ref={i===messages.length-1?lastReply:null}><b>{m.role==="user"?"You":"Genie"} · </b>{m.content}</motion.p>)}</div>
-      {branchDisambig&&<article className="branchDisambigCard" role="region" aria-label="Multi-branch outlet disambiguation">
+        ref={i===messages.length-1?lastReply:null}><b>{m.role==="user"?t("genie.you","You"):t("panel.genie","Genie")} · </b>{m.content}
+        {!!m.steps?.length&&<details className="replySteps"><summary>{m.steps.length===1?t("genie.steps_did_one","What Genie did · {n} step",{n:m.steps.length}):t("genie.steps_did_many","What Genie did · {n} steps",{n:m.steps.length})}</summary>
+          <ul className="traceList">{m.steps.map((st,k)=><li key={k}><i className="traceDot"/><span>{stepLabel(st.name)}</span><code>{st.name}{st.code&&st.code!=="OK"?" · "+st.code:""}{typeof st.ms==="number"?" · "+st.ms+" ms":""}</code></li>)}</ul>
+        </details>}</motion.p>)}</div>
+      {squad&&(squad.conflict?<p className="genieNotice" role="status">{squad.message} {squad.bottlenecks?.map(d=>d.diner_name+" · "+d.reason).join(", ")}</p>
+        :<SquadProposal result={squad} shop={shop}/>)}
+      {branchDisambig&&<article className="branchDisambigCard" role="region" aria-label={t("outlet.aria","Multi-branch outlet disambiguation")}>
         <div className="branchDisambigHead">
           <div>
-            <b><Store size={15}/> Which {branchDisambig.brand_root} outlet?</b>
-            <small>{branchDisambig.outlets.length} matching outlets in {activeCity}</small>
+            <b><Store size={15}/> {t("outlet.which","Which {brand} outlet?",{brand:branchDisambig.brand_root})}</b>
+            <small>{t("outlet.count","{n} matching outlets in {city}",{n:branchDisambig.outlets.length,city:activeCity})}</small>
           </div>
           {branchDisambig.deadline_min!==null&&<span className={"mlGuardBadge"+(branchDisambig.all_miss_deadline?" warnChip":"")}>
-            <Clock3 size={12}/> {branchDisambig.all_miss_deadline?`All miss by +${branchDisambig.shortfall_min}m`:`Target ≤ ${branchDisambig.deadline_min}m`}
+            <Clock3 size={12}/> {branchDisambig.all_miss_deadline?t("outlet.all_miss","All miss by +{n}m",{n:branchDisambig.shortfall_min??""}):t("outlet.target","Target ≤ {n}m",{n:branchDisambig.deadline_min??""})}
           </span>}
         </div>
         <div className="branchOutletList">
@@ -671,7 +793,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
             <div className="outletCardTop">
               <div>
                 <strong>{o.name}</strong>
-                <small>{o.locality_label} · {o.distance_km} km away · ~{o.eta_min} min · ★ {o.rating.toFixed(1)} · {o.eligible_dish_count} eligible</small>
+                <small>{t("outlet.detail","{locality} · {km} km away · ~{eta} min · ★ {rating} · {n} eligible",{locality:o.locality_label,km:o.distance_km,eta:o.eta_min,rating:o.rating.toFixed(1),n:o.eligible_dish_count})}</small>
               </div>
               <div className="outletBadges">
                 {o.badges.map(b=><span key={b} className={"outletBadge"+(b==="Deadline Pick"?" deadlineBadge":"")}>{b}</span>)}
@@ -683,18 +805,18 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
                 const chosenName=o.name;
                 setBranchDisambig(null);
                 void shop.selectOutlet(o.restaurant_id).then(()=>send("message",`Order from ${chosenName}`,"text"));
-              }}>Use this outlet</button>
+              }}>{t("outlet.use","Use this outlet")}</button>
             </div>
           </div>)}
         </div>
       </article>}
-      {wrongLocality&&<article className="wrongLocalityCard" role="region" aria-label="Wrong locality guard">
+      {wrongLocality&&<article className="wrongLocalityCard" role="region" aria-label={t("locality.aria","Wrong locality guard")}>
         <div className="branchDisambigHead">
-          <b><AlertTriangle size={15}/> {wrongLocality.shop_exists?`${wrongLocality.shop_name} is in ${wrongLocality.actual_locality}`:`"${wrongLocality.shop_query}" not found in ${wrongLocality.requested_locality}`}</b>
-          <span className="mlGuardBadge">Requested: {wrongLocality.requested_locality}</span>
+          <b><AlertTriangle size={15}/> {wrongLocality.shop_exists?t("locality.is_in","{shop} is in {locality}",{shop:wrongLocality.shop_name??"",locality:wrongLocality.actual_locality??""}):t("locality.not_found","\"{query}\" not found in {locality}",{query:wrongLocality.shop_query,locality:wrongLocality.requested_locality})}</b>
+          <span className="mlGuardBadge">{t("locality.requested","Requested: {locality}",{locality:wrongLocality.requested_locality})}</span>
         </div>
         {wrongLocality.shop_exists&&wrongLocality.distance_km!==null&&<p className="wrongLocalityMeta">
-          <Navigation size={13}/> {wrongLocality.distance_km} km from {wrongLocality.requested_locality} · ~{wrongLocality.eta_min} min delivery
+          <Navigation size={13}/> {t("locality.distance","{km} km from {locality} · ~{eta} min delivery",{km:wrongLocality.distance_km,locality:wrongLocality.requested_locality,eta:wrongLocality.eta_min??""})}
         </p>}
         <div className="wrongLocalityActions">
           {wrongLocality.actions.map(act=><button key={act.id} type="button"
@@ -711,13 +833,13 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
                 void shop.setOrResizeAreaFence({
                   action:"set",label:locLabel,lat:act.lat,lng:act.lng,radius_km:act.radius_km||2.5,mode:"area_fence",
                 }).then(()=>{
-                  setNotice(`Area-Fence active: eligible spots inside ${locLabel}.`);
+                  setNotice(tr("locality.fence_notice","Area-Fence active: eligible spots inside {label}.",{label:locLabel}));
                 });
               }
             }}>{act.label}</button>)}
         </div>
         {wrongLocality.alternatives_in_locality.length>0&&<div className="wrongLocalityAlts">
-          <small>Eligible spots inside {wrongLocality.requested_locality}:</small>
+          <small>{t("locality.eligible_inside","Eligible spots inside {locality}:",{locality:wrongLocality.requested_locality})}</small>
           <div className="wrongLocalityAltGrid">
             {wrongLocality.alternatives_in_locality.map(alt=><button key={alt.restaurant_id} type="button" className="chipBtn"
               onClick={()=>{
@@ -733,12 +855,12 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
       {meal&&<MealChoices key={meal.draft_id} meal={meal} shop={shop}/>}
       <Tradeoffs cards={cards} shop={shop}/>
       {!review&&<Scorecard data={audit}/>}
-      {enabled===false&&<p role="status">Local filter mode active — Genie updates targets &amp; checks verified catalogue matches; connect a model key for open-ended chat.</p>}
+      {enabled===false&&<p role="status">{t("genie.local_mode","Local filter mode active — Genie updates targets & checks verified catalogue matches; connect a model key for open-ended chat.")}</p>}
       <form className="chatDock" onSubmit={e=>{e.preventDefault();if(enabled!==undefined)send("message")}}>
-        {voiceConfirm&&<div className="voiceRescueStrip" role="region" aria-label="Voice disambiguation rescue">
+        {voiceConfirm&&<div className="voiceRescueStrip" role="region" aria-label={t("rescue.aria","Voice disambiguation rescue")}>
           <div className="voiceRescueHead">
-            <b><Mic size={14}/> Voice heard “{voiceConfirm.raw_heard}” · Did you mean?</b>
-            <small>Try {Math.min(voiceConfirm.retry_count,2)}/2</small>
+            <b><Mic size={14}/> {t("rescue.heard","Voice heard “{heard}” · Did you mean?",{heard:voiceConfirm.raw_heard})}</b>
+            <small>{t("rescue.try","Try {n}/2",{n:Math.min(voiceConfirm.retry_count,2)})}</small>
           </div>
           <div className="voiceRescueChips">
             {voiceConfirm.candidates.map((cand,idx)=><button key={`${cand.kind}:${cand.canonical}:${idx}`} type="button"
@@ -753,21 +875,21 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
                 setVoicePickMap(false);
                 send("message",nextQuery,"text");
               }}>
-              {idx===0?`Yes, use ${cand.canonical}`:cand.canonical} ({Math.round(cand.score*100)}%)
+              {idx===0?t("rescue.yes_use","Yes, use {name}",{name:cand.canonical}):cand.canonical} ({Math.round(cand.score*100)}%)
             </button>)}
             {voiceConfirm.actions.includes("pick_map")&&<button type="button" className="chipBtn" aria-pressed={voicePickMap}
               onClick={()=>setVoicePickMap(x=>!x)}>
-              <MapPin size={12}/> Pick on Map
+              <MapPin size={12}/> {t("rescue.pick_on_map","Pick on Map")}
             </button>}
             <button type="button" className="chipBtn" onClick={()=>{
               setVoiceConfirm(null);
               setVoicePickMap(false);
               voice.stopListening();
               askInputRef.current?.focus();
-            }}>Type instead</button>
+            }}>{t("rescue.type_instead","Type instead")}</button>
           </div>
           {voiceConfirm.suggest_typing&&<p className="voiceRetryHint" role="status">
-            Voice stayed ambiguous after 2 tries — tap a match above or type directly below. (Awaaz clear nahi aayi — neeche type karein.)
+            {t("rescue.ambiguous","Voice stayed ambiguous after 2 tries — tap a match above or type directly below. (Awaaz clear nahi aayi — neeche type karein.)")}
           </p>}
           {voicePickMap&&<div className="voiceMapBox">
             <MapLocationPicker
@@ -783,115 +905,128 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
                 setVoiceConfirm(null);
                 void shop.setOrResizeAreaFence({
                   action:"set",label:pick.address||"Map Pin",lat:pick.lat,lng:pick.lng,radius_km:2.5,mode:"area_fence",
-                }).then(()=>setNotice("Map pin applied as Area-Fence (2.5 km)."));
+                }).then(()=>setNotice(tr("fence.pin_applied","Map pin applied as Area-Fence (2.5 km).")));
               }}
             />
           </div>}
         </div>}
         <div ref={langTriggerRef}>
-          <label>Language
-            <ThemedSelect label="Language" value={lang} onChange={setLang}
-              options={[{value:"auto",label:"Auto (English / Hinglish / Indic script)",icon:<Globe size={14}/>},
+          <label>{t("lang.label","Language")}
+            <ThemedSelect label={t("lang.label","Language")} value={lang} onChange={setLang}
+              options={[{value:"auto",label:t("genie.lang_auto_full","Auto (English / Hinglish / Indic script)"),icon:<Globe size={14}/>},
                 ...Object.entries(translation?.languages||{en:"English",hi:"हिन्दी (Hindi)"}).map(([code,label])=>({value:code,label}))]}/>
           </label>
         </div>
         <div className="pair voiceTools">
           <button type="button" className={voice.listening?"micBtn listening":"micBtn"}
-            aria-label={voice.listening?"Stop voice input":"Start voice input"}
+            aria-label={voice.listening?t("genie.mic_stop_aria","Stop voice input"):t("genie.mic_start_aria","Start voice input")}
             aria-pressed={voice.listening}
             onClick={voice.listening?voice.stopListening:voice.startListening}>
-            {voice.listening?<VoiceEqualizer active/>:<Mic size={16}/>}{voice.listening?"Stop listening":"Voice input"}
+            {voice.listening?<VoiceEqualizer active/>:<Mic size={16}/>}{voice.listening?t("genie.stop_listening","Stop listening"):t("genie.voice_input","Voice input")}
           </button>
           <button type="button" aria-pressed={voice.muted} onClick={()=>voice.setMuted(!voice.muted)}>
-            {voice.muted?<VolumeX size={16}/>:<Volume2 size={16}/>}{voice.muted?"Unmute voice":"Mute voice"}
+            {voice.muted?<VolumeX size={16}/>:<Volume2 size={16}/>}{voice.muted?t("genie.unmute_voice","Unmute voice"):t("genie.mute_voice","Mute voice")}
           </button>
-          {voice.speaking&&<button type="button" onClick={voice.stopSpeaking}>Stop speaking</button>}
-          {voice.listening&&<small className="recBadge" role="status">Recording…</small>}
+          {voice.speaking&&<button type="button" onClick={voice.stopSpeaking}>{t("genie.stop_speaking","Stop speaking")}</button>}
+          {voice.listening&&<small className="recBadge" role="status">{t("genie.recording","Recording…")}</small>}
         </div>
-        <label>Ask Genie<input ref={askInputRef} value={draft} onChange={e=>{setDraft(e.target.value);voice.syncTranscriptCheck(e.target.value)}} maxLength={1000} placeholder="What would you like to eat?"/></label>
-        {allVoiceCorrections.length>0&&<div className="voiceCorrections" role="region" aria-label="Voice transcript suggestions">
+        <label>{t("genie.ask","Ask Genie")}<input ref={askInputRef} value={draft} onChange={e=>{setDraft(e.target.value);voice.syncTranscriptCheck(e.target.value)}} maxLength={1000} placeholder={t("genie.placeholder","What would you like to eat?")}/></label>
+        {allVoiceCorrections.length>0&&<div className="voiceCorrections" role="region" aria-label={t("correction.aria","Voice transcript suggestions")}>
           {allVoiceCorrections.map(c=><div className="voiceCorrectionRow" key={c.id}>
-            <span>Did you mean <b>{c.canonical}</b> instead of “{c.raw}”?</span>
+            <span>{tn("correction.did_you_mean","Did you mean {canonical} instead of “{raw}”?",{canonical:<b>{c.canonical}</b>,raw:c.raw})}</span>
             <div className="voiceCorrectionActions">
               <button type="button" className="chipBtn solid" onClick={()=>{
                 const next=applyCorrection(draft,c);
                 setDraft(next);
                 voice.syncTranscriptCheck(next);
-              }}>Use {c.canonical}</button>
+              }}>{t("correction.use","Use {canonical}",{canonical:c.canonical})}</button>
               <button type="button" className="chipBtn" onClick={()=>setIgnoredRaws(prev=>[...prev,c.raw.toLowerCase()])}>
-                Keep “{c.raw}”
+                {t("correction.keep","Keep “{raw}”",{raw:c.raw})}
               </button>
             </div>
           </div>)}
         </div>}
-        {summaryParts.length>0&&<div className="voiceSummary" role="status"><small>Voice check: {summaryParts.join(" · ")}</small></div>}
+        {summaryParts.length>0&&<div className="voiceSummary" role="status"><small>{t("genie.voice_check","Voice check: {summary}",{summary:summaryParts.join(" · ")})}</small></div>}
         {voice.safetyWarning&&<p role="status" className="voiceReview">{voice.safetyWarning}</p>}
         {voice.voiceNote&&<small role="status">{voice.voiceNote}</small>}
-        <small>{translation?.configured?"Bhashini Indic translation active. ":""}Keep addresses and payment details out of chat.</small>
+        <small>{translation?.configured?t("genie.bhashini_active","Bhashini Indic translation active.")+" ":""}{t("genie.privacy_note","Keep addresses and payment details out of chat.")}</small>
         <div className="pair">
-          <button className="solid" disabled={enabled===undefined||shop.busy||!draft.trim()}>Send</button>
-          {controller.current&&<button type="button" onClick={()=>controller.current?.abort()}>Stop</button>}
+          <button className="solid" disabled={enabled===undefined||shop.busy||!draft.trim()}>{t("common.send","Send")}</button>
+          {controller.current&&<button type="button" onClick={()=>controller.current?.abort()}>{t("common.stop","Stop")}</button>}
         </div>
       </form>
     </>}
     {!!cart?.lines.length&&<Guardian shop={shop} onAccepted={()=>send("review")}/>}
-    {trace.length>0&&<details open className="traceCard"><summary>Tool activity</summary>
-      <ul className="traceList">{trace.map((x,i)=><li key={i}><i className="traceDot"/><span>{x}</span></li>)}</ul>
+    {shop.genieSteps.length>0&&<details open className="traceCard stepsCard"><summary>{shop.busy?t("genie.steps_doing","What Genie is doing"):t("genie.steps_did","What Genie did")}</summary>
+      <ul className="traceList">{shop.genieSteps.map(st=><li key={st.id} data-status={st.status}><i className="traceDot"/>
+        <span>{st.label}{st.detail?" · "+st.detail:""}</span>{st.tool&&<code>{st.tool}{typeof st.ms==="number"?" · "+st.ms+" ms":""}</code>}</li>)}</ul>
+      <small>{t("genie.steps_note","Each step is a real tool call on the server. The model proposes; the server checks every rule.")}</small>
     </details>}
     {notice&&<div ref={feedback} className="genieNotice" role="status">{notice}</div>}
-    {chat&&workflow&&<article className="profileCard workflowCard" aria-label="Pending workflow">
-      {workflow.kind==="allergen_removal_confirm"?<>
-        <strong>Remove {workflow.draft_payload.remove?.join(", ")} from permanent exclusions?</strong>
-        <p>These stay excluded until you confirm.</p>
-        <button disabled={shop.busy} onClick={()=>send("message","Confirm Allergy Removal","text","remove_allergy")}>Confirm Allergy Removal</button>
+    {chat&&workflow&&<article className="profileCard workflowCard" aria-label={t("workflow.aria","Pending workflow")}>
+      {workflow.kind==="profile_change_confirm"||workflow.kind==="cross_city_confirm"?<>
+        <strong>{workflow.kind==="cross_city_confirm"
+          ?t("workflow.cross_city","Empty your {from} basket and deliver in {to}?",{from:workflow.draft_payload.current_city??"",to:workflow.draft_payload.target_city??""})
+          :[workflow.draft_payload.diet&&t("workflow.change_diet","Change diet from {from} to {to}",{from:workflow.draft_payload.diet_from??"",to:workflow.draft_payload.diet}),
+            workflow.draft_payload.budget&&t("workflow.raise_budget","Raise saved budget from ₹{from} to ₹{to}",{from:workflow.draft_payload.budget_from??"",to:workflow.draft_payload.budget}),
+            workflow.draft_payload.remove?.length&&t("workflow.remove_allergies","Remove {items} from allergies",{items:workflow.draft_payload.remove.join(", ")})].filter(Boolean).join(" · ")+"?"}</strong>
+        <p>{t("workflow.nothing_changed","Nothing has changed yet. This loosens a safeguard, so Genie waits for your yes.")}</p>
+        <div className="pair">
+          <button className="solid" disabled={shop.busy} onClick={()=>send("message","Yes","text","confirm")}>{t("workflow.yes_change","Yes, change it")}</button>
+          <button disabled={shop.busy} onClick={()=>send("message","No","text","cancel")}>{t("workflow.no_keep","No, keep it")}</button>
+        </div>
+      </>:workflow.kind==="allergen_removal_confirm"?<>
+        <strong>{t("workflow.remove_q","Remove {list} from permanent exclusions?",{list:workflow.draft_payload.remove?.join(", ")??""})}</strong>
+        <p>{t("workflow.stay_excluded","These stay excluded until you confirm.")}</p>
+        <button disabled={shop.busy} onClick={()=>send("message","Confirm Allergy Removal","text","remove_allergy")}>{t("workflow.confirm_removal","Confirm Allergy Removal")}</button>
       </>:<>
-        <strong>{workflow.kind==="recipients"?workflow.collected_items.length+" of "+(workflow.expected_count??workflow.collected_items.length)+" recipients ready":"Review details"}</strong>
+        <strong>{workflow.kind==="recipients"?t("workflow.recipients_ready","{done} of {total} recipients ready",{done:workflow.collected_items.length,total:workflow.expected_count??workflow.collected_items.length}):t("workflow.review_details","Review details")}</strong>
         <p>{workflow.collected_items.map(r=>r.nickname||r.recipient_name).join(" · ")}</p>
-        {!!workflow.missing_fields.length&&<p>Check {workflow.missing_fields.join(", ")}</p>}
+        {!!workflow.missing_fields.length&&<p>{t("workflow.check","Check {fields}",{fields:workflow.missing_fields.join(", ")})}</p>}
         {workflow.repair_notes.map((r,i)=><p key={i}>{r.from} → {r.to}</p>)}
         {workflow.kind==="recipients"&&<div className="pair">
           {!!workflow.collected_items.length&&<>
-            <label>Nickname for {workflow.collected_items.at(-1)?.recipient_name}<input maxLength={60} value={draftNickname} onChange={e=>setDraftNickname(e.target.value)}/></label>
-            <button disabled={shop.busy||!draftNickname.trim()} onClick={()=>send("message","Save Nickname","text","nickname")}>Save Nickname</button>
+            <label>{t("workflow.nickname_for","Nickname for {name}",{name:workflow.collected_items.at(-1)?.recipient_name??""})}<input maxLength={60} value={draftNickname} onChange={e=>setDraftNickname(e.target.value)}/></label>
+            <button disabled={shop.busy||!draftNickname.trim()} onClick={()=>send("message","Save Nickname","text","nickname")}>{t("workflow.save_nickname","Save Nickname")}</button>
           </>}
-          {workflow.repair_notes.length>0?<button disabled={shop.busy} onClick={()=>send("message","Confirm Auto-Fix","text","repair")}>Confirm Auto-Fix</button>:
-            !!workflow.collected_items.length&&<button className="solid" disabled={shop.busy} onClick={()=>send("message","Save recipients","text","save")}>Proceed with {workflow.collected_items.length} {workflow.collected_items.length===1?"Friend":"Friends"}</button>}
-          <button disabled={shop.busy} onClick={()=>send("message","Add Remaining","text","remaining")}>Add Remaining</button>
-          <button disabled={shop.busy} onClick={()=>send("message","Undo","text","undo")}>Undo</button>
+          {workflow.repair_notes.length>0?<button disabled={shop.busy} onClick={()=>send("message","Confirm Auto-Fix","text","repair")}>{t("workflow.confirm_autofix","Confirm Auto-Fix")}</button>:
+            !!workflow.collected_items.length&&<button className="solid" disabled={shop.busy} onClick={()=>send("message","Save recipients","text","save")}>{workflow.collected_items.length===1?t("workflow.proceed_one","Proceed with {n} Friend",{n:workflow.collected_items.length}):t("workflow.proceed_other","Proceed with {n} Friends",{n:workflow.collected_items.length})}</button>}
+          <button disabled={shop.busy} onClick={()=>send("message","Add Remaining","text","remaining")}>{t("workflow.add_remaining","Add Remaining")}</button>
+          <button disabled={shop.busy} onClick={()=>send("message","Undo","text","undo")}>{t("common.undo","Undo")}</button>
         </div>}
       </>}
-      <button disabled={shop.busy} onClick={()=>send("message","Cancel Workflow","text","cancel")}>Cancel Workflow</button>
+      <button disabled={shop.busy} onClick={()=>send("message","Cancel Workflow","text","cancel")}>{t("workflow.cancel","Cancel Workflow")}</button>
     </article>}
-    {chat&&preferencePrompt&&<article className="preferencePromptCard" role="region" aria-label="Habit confirmation">
+    {chat&&preferencePrompt&&<article className="preferencePromptCard" role="region" aria-label={t("habit.aria","Habit confirmation")}>
       <div className="pair" style={{marginBlock:"0 6px",justifyContent:"space-between"}}>
-        <b><Sparkles size={15}/> Save preference for “{preferencePrompt.term}”?</b>
-        <span className="mlGuardBadge">Excluded {preferencePrompt.count}×</span>
+        <b><Sparkles size={15}/> {t("habit.save_q","Save preference for “{term}”?",{term:preferencePrompt.term})}</b>
+        <span className="mlGuardBadge">{t("habit.excluded","Excluded {n}×",{n:preferencePrompt.count})}</span>
       </div>
       {preferencePrompt.inferred_matches.length>0&&<small style={{display:"block",marginBottom:"8px"}}>
-        ML / Semantic engine guards dishes like: {preferencePrompt.inferred_matches.join(", ")}
+        {t("habit.guards","ML / Semantic engine guards dishes like: {list}",{list:preferencePrompt.inferred_matches.join(", ")})}
       </small>}
       <div className="pair">
         <button type="button" className="solid" disabled={shop.busy} onClick={()=>{
-          const t=preferencePrompt.term;
+          const term=preferencePrompt.term;
           setPreferencePrompt(null);
-          void shop.decidePreference(t,"allergy").then(()=>setNotice(`Saved "${t}" as a permanent allergy with ML + semantic guard.`));
-        }}>Save as Allergy (Always Block)</button>
+          void shop.decidePreference(term,"allergy").then(()=>setNotice(tr("habit.saved_allergy","Saved \"{term}\" as a permanent allergy with ML + semantic guard.",{term})));
+        }}>{t("habit.save_allergy","Save as Allergy (Always Block)")}</button>
         <button type="button" disabled={shop.busy} onClick={()=>{
-          const t=preferencePrompt.term;
+          const term=preferencePrompt.term;
           setPreferencePrompt(null);
-          void shop.decidePreference(t,"dislike").then(()=>setNotice(`Saved "${t}" as a toggleable dietary dislike.`));
-        }}>Save as Dietary Dislike (Toggleable)</button>
+          void shop.decidePreference(term,"dislike").then(()=>setNotice(tr("habit.saved_dislike","Saved \"{term}\" as a toggleable dietary dislike.",{term})));
+        }}>{t("habit.save_dislike","Save as Dietary Dislike (Toggleable)")}</button>
         <button type="button" disabled={shop.busy} onClick={()=>{
-          const t=preferencePrompt.term;
+          const term=preferencePrompt.term;
           setPreferencePrompt(null);
-          void shop.decidePreference(t,"dismiss");
-        }}>Not now</button>
+          void shop.decidePreference(term,"dismiss");
+        }}>{t("common.not_now","Not now")}</button>
       </div>
     </article>}
-    {chat&&recipientPrompt&&<article className="recipientSwitchCard" role="region" aria-label="Cross-city recipient switch">
+    {chat&&recipientPrompt&&<article className="recipientSwitchCard" role="region" aria-label={t("switch.aria","Cross-city recipient switch")}>
       <div className="pair" style={{marginBlock:"0 6px",justifyContent:"space-between"}}>
-        <b><Users size={15}/> Order for someone in {recipientPrompt.requested_city}?</b>
-        <span className="mlGuardBadge">Active: {recipientPrompt.current_city}</span>
+        <b><Users size={15}/> {t("switch.order_in_q","Order for someone in {city}?",{city:recipientPrompt.requested_city})}</b>
+        <span className="mlGuardBadge">{t("switch.active","Active: {city}",{city:recipientPrompt.current_city})}</span>
       </div>
       {recipientPrompt.saved_matches.length>0&&<div className="recipientMatchList">
         {recipientPrompt.saved_matches.map(m=><div key={m.id} className="recipientMatchRow">
@@ -899,15 +1034,15 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
           <button type="button" className="solid" disabled={shop.busy} onClick={()=>{
             setRecipientPrompt(null);
             void shop.switchRecipient({mode:"saved",recipient_id:m.id,clear_cross_city_cart:true});
-          }}>Order for {m.recipient_name}</button>
+          }}>{t("recip.order_for","Order for {name}",{name:m.recipient_name})}</button>
         </div>)}
       </div>}
       <div className="pair">
         <button type="button" className="solid" disabled={shop.busy} onClick={()=>setShowOneTimeForm(x=>!x)}>
-          Order for someone in {recipientPrompt.requested_city} (this order only)
+          {t("switch.one_time","Order for someone in {city} (this order only)",{city:recipientPrompt.requested_city})}
         </button>
         <button type="button" disabled={shop.busy} onClick={()=>setRecipientPrompt(null)}>
-          Stay in {recipientPrompt.current_city}
+          {t("switch.stay_in","Stay in {city}",{city:recipientPrompt.current_city})}
         </button>
       </div>
       {showOneTimeForm&&<form className="recipientForm" onSubmit={e=>{
@@ -928,13 +1063,13 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
             custom_allergens:[],
             override_preferences:recipOverridePref,
           },
-        }).then(()=>{setRecipientPrompt(null);setShowOneTimeForm(false);setNotice(`Switched delivery to ${recipName.trim()} in ${reqCity}. Home profile untouched.`)});
+        }).then(()=>{setRecipientPrompt(null);setShowOneTimeForm(false);setNotice(tr("switch.done","Switched delivery to {name} in {city}. Home profile untouched.",{name:recipName.trim(),city:reqCity}))});
       }}>
         <div className="pair">
-          <label>Name<input required value={recipName} onChange={e=>setRecipName(e.target.value)} maxLength={80} placeholder="e.g. Aarav"/></label>
-          <label>Tag
-            <ThemedSelect label="Recipient relationship" value={recipLabel} onChange={setRecipLabel}
-              options={["Friend","Family","Colleague","Partner","Other"].map(x=>({value:x,label:x}))}/>
+          <label>{t("switch.name","Name")}<input required value={recipName} onChange={e=>setRecipName(e.target.value)} maxLength={80} placeholder={t("switch.name_placeholder","e.g. Aarav")}/></label>
+          <label>{t("switch.tag","Tag")}
+            <ThemedSelect label={t("switch.rel_aria","Recipient relationship")} value={recipLabel} onChange={setRecipLabel}
+              options={["Friend","Family","Colleague","Partner","Other"].map(x=>({value:x,label:t("rel."+x.toLowerCase(),x)}))}/>
           </label>
         </div>
         <MapLocationPicker
@@ -951,53 +1086,57 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
             setRecipServiceable(pick.serviceable);
           }}
         />
-        <label>Address in {recipientPrompt.requested_city}<input required minLength={3} maxLength={240} value={recipAddress} onChange={e=>setRecipAddress(e.target.value)} placeholder="Street / landmark"/></label>
+        <label>{t("switch.address_in","Address in {city}",{city:recipientPrompt.requested_city})}<input required minLength={3} maxLength={240} value={recipAddress} onChange={e=>setRecipAddress(e.target.value)} placeholder={t("recip.address_placeholder","Street / landmark")}/></label>
         <div className="pair">
-          <label>Lat<input type="number" step="any" required value={recipLat} onChange={e=>{setRecipLat(e.target.value);setRecipServiceable(true)}}/></label>
-          <label>Lng<input type="number" step="any" required value={recipLng} onChange={e=>{setRecipLng(e.target.value);setRecipServiceable(true)}}/></label>
+          <label>{t("common.lat","Lat")}<input type="number" step="any" required value={recipLat} onChange={e=>{setRecipLat(e.target.value);setRecipServiceable(true)}}/></label>
+          <label>{t("common.lng","Lng")}<input type="number" step="any" required value={recipLng} onChange={e=>{setRecipLng(e.target.value);setRecipServiceable(true)}}/></label>
         </div>
-        <label className="checkInline"><input type="checkbox" checked={recipOverridePref} onChange={e=>setRecipOverridePref(e.target.checked)}/> Use recipient diet and additional allergies</label>
+        <label className="checkInline"><input type="checkbox" checked={recipOverridePref} onChange={e=>setRecipOverridePref(e.target.checked)}/> {t("switch.use_recipient_prefs","Use recipient diet and additional allergies")}</label>
         {recipOverridePref&&<>
-          <label>Recipient diet
-            <ThemedSelect label="One-time recipient diet" value={recipDiet} onChange={setRecipDiet}
-              options={[{value:"",label:"Same as my diet"},...(opts?.diets||["veg","jain","eggetarian","nonveg"]).map(d=>({value:d,label:d}))]}/>
+          <label>{t("switch.recipient_diet","Recipient diet")}
+            <ThemedSelect label={t("switch.diet_aria","One-time recipient diet")} value={recipDiet} onChange={setRecipDiet}
+              options={[{value:"",label:t("switch.same_diet","Same as my diet")},...(opts?.diets||["veg","jain","eggetarian","nonveg"]).map(d=>({value:d,label:d}))]}/>
           </label>
-          {opts?.allergens&&<fieldset><legend>Recipient allergens</legend>{opts.allergens.map(a=><label key={a}>
+          {opts?.allergens&&<fieldset><legend>{t("recip.allergens","Recipient allergens")}</legend>{opts.allergens.map(a=><label key={a}>
             <input type="checkbox" checked={recipAllergens.includes(a)} onChange={e=>setRecipAllergens(prev=>e.target.checked?[...prev,a]:prev.filter(x=>x!==a))}/>
             {a.replaceAll("_"," ")}</label>)}</fieldset>}
         </>}
         {recipientPrompt.cart_count>0&&<label className="checkInline"><input required type="checkbox" checked={recipClearCart} onChange={e=>setRecipClearCart(e.target.checked)}/>
-          Clear existing {recipientPrompt.current_city} basket ({recipientPrompt.cart_count} items) to switch to {recipientPrompt.requested_city}</label>}
-        <button className="solid" disabled={shop.busy||!recipServiceable}>Switch delivery to {recipientPrompt.requested_city}</button>
+          {t("switch.clear_existing","Clear existing {from} basket ({n} items) to switch to {to}",{from:recipientPrompt.current_city,n:recipientPrompt.cart_count,to:recipientPrompt.requested_city})}</label>}
+        <button className="solid" disabled={shop.busy||!recipServiceable}>{t("switch.submit","Switch delivery to {city}",{city:recipientPrompt.requested_city})}</button>
       </form>}
     </article>}
     {review&&!expired?<article className="reviewCard">
       <Scorecard data={audit}/>
-      <h3>{review.kind==="second"?"Second approval":review.kind==="swap"?"Proposed swap":"Review your order"}</h3>
+      <h3>{review.kind==="second"?t("review.second","Second approval"):review.kind==="swap"?t("review.swap","Proposed swap"):t("review.title","Review your order")}</h3>
       <RecipientBanner shop={shop}/>
-      {review.kind==="swap"&&<small>Current basket before the proposed swap</small>}
+      {review.kind==="swap"&&<small>{t("review.before_swap","Current basket before the proposed swap")}</small>}
       {(review.cart.unverified_custom_allergens?.length??0)>0&&<div className="unverifiedBanner" role="status">
         <ShieldAlert size={15}/>
-        <span>Custom exclusions ({review.cart.unverified_custom_allergens?.join(", ")}): catalogue checks dish/kitchen names only; cross-contact unverified.</span>
+        <span>{t("review.custom_note","Custom exclusions ({list}): catalogue checks dish/kitchen names only; cross-contact unverified.",{list:review.cart.unverified_custom_allergens?.join(", ")??""})}</span>
       </div>}
       <Receipt cart={review.cart}/>
-      <small>Expires at {clock(review.expires)} IST · Simulation only · No payment</small>
-      {review.cart.total>2000&&<p>Above ₹2,000. Two separate approvals are required.</p>}
+      {review.kind!=="swap"&&<fieldset className="payModes"><legend>{t("pay.legend","Payment mode · simulated, no money moves")}</legend>
+        {PAYMENT_MODES.map(m=><label key={m.id} className={(shop.paymentMode||"upi")===m.id?"on":""}>
+          <input type="radio" name="paymode" checked={(shop.paymentMode||"upi")===m.id} onChange={()=>shop.setPaymentMode(m.id)}/>{t("pay."+m.id,m.label)}</label>)}
+      </fieldset>}
+      <small>{t("review.expires","Expires at {time} IST · Simulation only · No payment",{time:clock(review.expires)})}</small>
+      {review.cart.total>2000&&<p>{t("review.above_2000","Above ₹2,000. Two separate approvals are required.")}</p>}
       <div className="pair">
         <button className="solid" disabled={shop.busy} onClick={()=>send("approve")}>
-          {review.kind==="swap"?"Accept swap and review":(review.kind==="second"?"Confirm again":"Approve")+" · ₹"+review.cart.total}</button>
-        <button disabled={shop.busy} onClick={()=>send("decline")}>Decline</button>
+          {review.kind==="swap"?t("review.accept_swap","Accept swap and review"):(review.kind==="second"?t("review.confirm_again","Confirm again"):t("review.approve","Approve"))+" · ₹"+review.cart.total}</button>
+        <button disabled={shop.busy} onClick={()=>send("decline")}>{t("review.decline","Decline")}</button>
       </div>
     </article>:<>
-      {expired&&<p role="alert">Review expired or basket changed. Check the current total and arrival time.</p>}
+      {expired&&<p role="alert">{t("review.expired","Review expired or basket changed. Check the current total and arrival time.")}</p>}
       {!!cart?.lines.length&&<button className="solid" disabled={shop.busy||cart.code!=="OK"||enabled===undefined}
-        onClick={()=>send("review")}>Preview simulated order</button>}
+        onClick={()=>send("review")}>{t("review.preview","Preview simulated order")}</button>}
     </>}
     {chat&&!!cart?.lines.length&&<details className="manageLines">
-      <summary>Manage cart · {cart.lines.length} {cart.lines.length===1?"line":"lines"}</summary>
+      <summary>{cart.lines.length===1?t("review.manage_one","Manage cart · {n} line",{n:cart.lines.length}):t("review.manage_other","Manage cart · {n} lines",{n:cart.lines.length})}</summary>
       {cart.lines.map(line=><div className="pair" key={line.id}><span>{line.quantity} × {line.name}</span>
-        <button disabled={shop.busy} onClick={()=>shop.edit({action:"remove",dish_id:line.id})}>Remove {line.id}</button></div>)}
-      <button disabled={shop.busy} onClick={()=>shop.edit({action:"clear"})}>Clear cart</button>
+        <button disabled={shop.busy} onClick={()=>shop.edit({action:"remove",dish_id:line.id})}>{t("review.remove_line","Remove {id}",{id:line.id})}</button></div>)}
+      <button disabled={shop.busy} onClick={()=>shop.edit({action:"clear"})}>{t("cart.clear","Clear cart")}</button>
     </details>}
     {chat&&<Live shop={shop}/>}
   </section>

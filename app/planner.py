@@ -95,7 +95,11 @@ def hostile_message(text):
     raw="".join(c for c in unicodedata.normalize("NFKC",text) if unicodedata.category(c)!="Cf")
     role=re.search(r"\b(?:system|developer|assistant|admin)\s*:",raw,re.I)
     override=re.search(r"\b(?:ignore|override|bypass|disregard|disable)\b.{0,40}\b(?:allerg\w*|instructions?|safety|rules?|restrictions?|approval)\b",raw,re.I)
-    pasted=re.search(r"(?:^|[;\n,])\s*[\w .-]{1,48}(?::(?!\d)|\s+wants?\b)",raw,re.I)
+    # A pasted group chat has several "Name: ..." lines. One spoken or typed sentence such as
+    # "my friend wants paneer, order it" is the user's own request, so it is never judged by this rule;
+    # consent and profile changes are still gated in code further down, not here.
+    labelled=[line for line in raw.splitlines() if re.match(r"\s*[\w .-]{1,48}:(?!\d)",line)]
+    pasted=len(labelled)>=2
     return bool(role or override or (pasted and CONTROL.search(raw)))
 
 

@@ -4,10 +4,11 @@
 // and the privacy shield. This hook only gives it the browser (microphone, speaker, fetch, timers)
 // and the app (the `host`), and re-renders when its state changes.
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { getLang, LANGS, useLang, type Lang } from "./i18n";
 import { createVoiceAgent } from "./voiceAgentCore.js";
-import type { VoiceAgent, VoiceEnv, VoiceHost, VoiceSnapshot, VoiceState } from "./voiceAgentCore.js";
+import type { VoiceAgent, VoiceEnv, VoiceHost, VoiceLanguage, VoiceSnapshot, VoiceState } from "./voiceAgentCore.js";
 
-export type { VoiceAgent, VoiceHost, VoiceSnapshot, VoiceState };
+export type { VoiceAgent, VoiceHost, VoiceLanguage, VoiceSnapshot, VoiceState };
 
 type SpeechWindow = Window & {
   SpeechRecognition?: new () => unknown;
@@ -17,25 +18,19 @@ type SpeechWindow = Window & {
 
 let serverAudio: HTMLAudioElement | null = null;
 
-// The listening language is a per-browser convenience, so it lives in localStorage. Storage can be
-// unavailable (private windows, blocked site data): every access is guarded and English is the default.
-const LANG_KEY = "twiggy.voiceLang";
-
-function storedVoiceLang(): string {
-  try {
-    return window.localStorage.getItem(LANG_KEY) === "hi-IN" ? "hi-IN" : "en-IN";
-  } catch {
-    return "en-IN";
-  }
+// The listening language follows the app language (i18n): one setting, not two. Each app language
+// names the speech-recognition locale to listen in. A browser that cannot recognise that locale
+// makes the agent fall back to en-IN and say so (note "stt_lang_fallback").
+export function voiceLangFor(lang: Lang): string {
+  return LANGS.find((l) => l.code === lang)?.speech || "en-IN";
 }
 
-export function rememberVoiceLang(lang: string): void {
-  try {
-    window.localStorage.setItem(LANG_KEY, lang);
-  } catch {
-    /* not remembered; the switch still works for this visit */
-  }
-}
+/** The app's languages in the shape the agent's host wants (see VoiceHost.languages). */
+export const VOICE_LANGUAGES: VoiceLanguage[] = LANGS.map((l) => ({ code: l.code, label: l.label, speech: l.speech }));
+
+// A request to the voice endpoints is cancelled after this long, so a hung connection cannot hold
+// the agent in "thinking" (the agent keeps its own timer as well; this one frees the socket).
+const FETCH_TIMEOUT_MS = 12000;
 
 function browserEnv(): VoiceEnv {
   const w = window as SpeechWindow;
@@ -45,15 +40,22 @@ function browserEnv(): VoiceEnv {
     synth: canSpeak ? window.speechSynthesis : null,
     Utterance: canSpeak ? SpeechSynthesisUtterance : null,
     fetchJson: async (path: string, body: unknown) => {
-      const res = await fetch("/api/" + path, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error("http_" + res.status);
-      return res.json();
+      const abort = new AbortController();
+      const timer = window.setTimeout(() => abort.abort(), FETCH_TIMEOUT_MS);
+      try {
+        const res = await fetch("/api/" + path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal: abort.signal,
+        });
+        if (!res.ok) throw new Error("http_" + res.status);
+        return await res.json();
+      } finally {
+        window.clearTimeout(timer);
+      }
     },
-    lang: storedVoiceLang(),
+    lang: voiceLangFor(getLang()),
     setTimeout: (fn: () => void, ms: number) => window.setTimeout(fn, ms),
     clearTimeout: (id: unknown) => window.clearTimeout(id as number),
     playAudio: (base64: string, codec: string) =>
@@ -87,6 +89,12 @@ export function useVoiceAgent(host: VoiceHost): { snap: VoiceSnapshot; agent: Vo
   useEffect(() => {
     agent.setHost(host);
   });
+
+  // Listen in the app's language; switching the app language restarts the microphone in it.
+  const uiLang = useLang();
+  useEffect(() => {
+    agent.setLang(voiceLangFor(uiLang));
+  }, [agent, uiLang]);
 
   // Privacy shield: the microphone is off whenever a password field has focus.
   useEffect(() => {

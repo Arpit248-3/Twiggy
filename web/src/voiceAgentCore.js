@@ -4,14 +4,27 @@
 // unmodified in a browser or under `node --test`, with a fake microphone, fake speaker, fake clock
 // and fake server. React only adapts it (useVoiceAgent.ts).
 //
-// What it owns: wake-word detection, the 5-state machine, the recognizer lifecycle, anti-echo,
-// barge-in, timeouts and the privacy shield. What it never owns: understanding a request (the
-// server decides, POST /api/voice/intent) and doing a task (the host hands the text to the app's
-// real Genie pipeline). There is no command keyword list here.
+// What it owns: wake detection, end-of-turn detection (when has the user finished the sentence?),
+// the 5-state machine, the recognizer lifecycle, anti-echo, barge-in, timeouts and the privacy
+// shield. What it never owns: understanding a request (the server decides, POST /api/voice/intent,
+// including whether words are consent to an order) and doing a task (the host hands the text to
+// the app's real Genie pipeline). The only word lists here are the greetings that wake it, a few
+// function words used to pick a Hindi voice for Hinglish, and yes/no for its own question about
+// the app language.
 
 // ───────────────────────────── wake detection (pure) ─────────────────────────────
-// Any greeting works: we only look for the assistant's name, "Genie", and its speech-recognition
-// spellings inside the first few words, by sound (consonant skeleton) and edit distance.
+// Two ways to wake it:
+//  1. The assistant's name, "Genie", in any speech-recognition spelling, inside the first few
+//     words, matched by sound (consonant skeleton) and edit distance. Any greeting may precede it.
+//  2. A greeting on its own ("hello", "hi", "hey", "namaste"), when the WHOLE utterance is nothing
+//     but that greeting (at most three words).
+// Trade-off of (2), accepted on purpose: people do not remember a wake name, but they do say
+// hello, so a plain "hello" has to work. The cost is false wakes: a "hi" or "hello" said to
+// someone else in the room, or on a phone call, wakes it too. What limits the damage: the turn is
+// judged only after the speaker pauses, and anything longer than a bare greeting ("hello, how are
+// you") does not wake it; a false wake costs one greeting request and one spoken line, sends no
+// audio or other text anywhere, and the mic falls back to standby after 25 quiet seconds. "ok",
+// "yes" and other everyday one-word replies are deliberately NOT greetings.
 const WAKE_ROOT = "genie";
 const ADDRESS_WINDOW = 4; // "Genie" must be among the first N words (ignores room chatter)
 const GENIE_PREFIX = /^(ge|gi|je|ji)/;
@@ -65,6 +78,25 @@ const SCRIPT_LOCALES = [
   ["ta-IN", 0x0B80, 0x0BFF], ["te-IN", 0x0C00, 0x0C7F], ["kn-IN", 0x0C80, 0x0CFF], ["ml-IN", 0x0D00, 0x0D7F],
 ];
 
+// Hindi written in Latin letters ("Aapka cart khol raha hoon") sounds wrong in an English voice.
+// It is recognised by Hindi function words that are not also English words ("main", "do", "to",
+// "the", "par", "is" are left out on purpose). Two of them making up at least 15% of the words, or
+// one in a line of up to three words, is enough. This picks a voice; it decides nothing else.
+const HINGLISH_WORDS = new Set(("hai hain nahi nahin kya aap aapka aapke aapki mein hoon hun raha rahi rahe karo "
+  + "kijiye kariye bolo boliye bolna chahiye aur bhi yeh woh abhi theek thik haan mera meri mere apna apni liye wala "
+  + "wali gaya gayi diya dunga dungi kholo khol dikhao kitna kitne kaise kahan kyun lekin phir agar toh tum tumhara "
+  + "hamara bataiye batao khana chalo accha achha zaroor zaroorat bilkul namaste dhanyavaad shukriya kuch bahut "
+  + "thoda jaldi wapas band karna karni karne karenge karta karti hota hoti milega mila mili nahi chahte chahta "
+  + "pehle baad saath bhar dijiye lijiye dekh sakta sakti sakte gaye hue hui").split(" "));
+
+export function looksHinglish(text) {
+  const words = String(text || "").toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  if (!words.length) return false;
+  let hits = 0;
+  for (const w of words) if (HINGLISH_WORDS.has(w)) hits += 1;
+  return words.length <= 3 ? hits >= 1 : hits >= 2 && hits / words.length >= 0.15;
+}
+
 export function speechLocaleFor(text, fallback) {
   const s = String(text || "");
   for (let i = 0; i < s.length; i++) {
@@ -73,7 +105,17 @@ export function speechLocaleFor(text, fallback) {
       if (code >= lo && code <= hi) return locale;
     }
   }
+  if (looksHinglish(s)) return "hi-IN";
   return fallback || "en-IN";
+}
+
+// The installed voice for a locale: exact tag first ("hi-IN", also written "hi_IN"), then the same
+// language in another region. null when the browser has none (it then uses its default voice).
+export function pickVoice(voices, lang) {
+  const tag = (v) => String((v && v.lang) || "").toLowerCase().replace("_", "-");
+  const want = String(lang || "en-IN").toLowerCase();
+  const list = Array.from(voices || []);
+  return list.find((v) => tag(v) === want) || list.find((v) => tag(v).slice(0, 2) === want.slice(0, 2)) || null;
 }
 
 function tokenize(s) {
@@ -128,7 +170,30 @@ export function isWakeToken(token) {
     && damerauLevenshtein(norm, WAKE_ROOT) <= 3;
 }
 
+// Greetings that wake the assistant when nothing else is said, and words that may trail them.
+const GREETINGS = new Set(["hello", "helo", "hullo", "hallo", "hi", "hii", "hiya", "hey", "heya", "namaste", "namaskar",
+  "namaskara", "namaskaram", "vanakkam", "suno", "suniye",
+  "नमस्ते", "नमस्कार", "हेलो", "हैलो", "हेल्लो", "हाय", "हाई", "हे", "सुनो", "सुनिए"]);
+const GREETING_TAIL = new Set(["there", "ji", "जी"]);
+const GREETING_MAX_WORDS = 3;
+
+export function isGreetingOnly(utterance) {
+  const words = tokenize(utterance).map((t) => stripPunct(t).toLowerCase()).filter(Boolean);
+  if (!words.length || words.length > GREETING_MAX_WORDS) return false;
+  if (new Set(words).size !== words.length) return false;          // "hello hello hello": someone testing a mic
+  return words.some((w) => GREETINGS.has(w)) && words.every((w) => GREETINGS.has(w) || GREETING_TAIL.has(w));
+}
+
+// Standby: is this addressed to the assistant? Its name, or a greeting on its own.
 export function detectWake(utterance) {
+  const named = detectName(utterance);
+  if (named.matched) return named;
+  if (isGreetingOnly(utterance)) return { matched: true, wakeOnly: true, command: "", index: -1 };
+  return named;
+}
+
+// The name only. Used while already awake, where "hello" is just something the user said.
+export function detectName(utterance) {
   const tokens = tokenize(utterance);
   const window = Math.min(ADDRESS_WINDOW, tokens.length);
   for (let i = 0; i < window; i++) {
@@ -147,17 +212,76 @@ export function detectWake(utterance) {
 export const VOICE_STATES = ["dormant", "listening_wake", "awake", "thinking", "speaking"];
 
 const AWAKE_IDLE_MS = 25000;   // silence before an awake mic returns to wake-word standby
-const SETTLE_MS = 700;         // quiet time after Genie finishes before the mic reopens
+const SETTLE_MS = 700;         // quiet time after Genie finishes speaking before the mic reopens
+const NO_SPEECH_GRACE_MS = 1500; // Genie finished working but its voice has not started yet: keep the mic closed this long
 const TASK_START_MS = 8000;    // if Genie never starts on a handed-over task, stop waiting
 const POST_SPEECH_MS = 350;    // let the speaker's tail die before the mic reopens (anti-echo)
 const AFTER_ABORT_MS = 150;    // a recognizer needs a beat after abort() before a new one starts
 const GENIE_SPEECH_MAX_MS = 60000; // some voices never report the end of a long reply: stop waiting
 const BACKOFF_MS = [250, 1000, 2000];
+// End of turn: the user has finished speaking when nothing new (not even an interim word) arrived for
+// EOT_MS. The browser's own "final" results end at every short pause, so they are only pieces.
+const EOT_MS = 1200;
+const EOT_SHORT_MS = 700;      // a bare wake word, or up to SHORT_ANSWER_WORDS words answering Genie's question
+const SHORT_ANSWER_WORDS = 3;
+const TURN_MAX_MS = 25000;     // one turn never runs longer than this ...
+const TURN_MAX_CHARS = 900;    // ... or than this (/api/chat and /api/voice/intent reject more than 1000)
+const SERVER_TIMEOUT_MS = 12000; // /api/voice/intent and /api/voice/wake: give up and fall back
+const THINKING_MAX_MS = 60000; // "thinking" can never last longer than this, whatever the app does
+const SERVER_VOICE_MAX_CHARS = 240; // /api/voice/say accepts no more
+const REPEAT_MAX_CHARS = 800;
+const LAST_REPLY_MAX = 300;    // context sent with a request (the server's limit)
+const LANG_MIN_WORDS = 3;      // fewer words say too little about which language someone speaks
+const AWAITING = ["review", "second", "payment", "question", "confirm"];
 
 const NO_HOST = {
   signedIn: false, panel: "", busy: false, genieSpeaking: false, genieMic: false, review: null,
-  runTask() {}, interrupt() {}, decide() {}, openAuth() {}, applyActions() {},
+  awaiting: null, lastReply: "", uiLang: "en", languages: [],
+  runTask() {}, interrupt() {}, decide() {}, openAuth() {}, applyActions() {}, uiCommand() {},
 };
+
+function joinText(a, b) {
+  return (String(a || "") + " " + String(b || "")).replace(/\s+/g, " ").trim();
+}
+
+function wordCount(text) {
+  return tokenize(text).length;
+}
+
+function trimToWords(text, limit) {
+  if (text.length <= limit) return text;
+  const cut = text.slice(0, limit + 1);
+  const at = cut.lastIndexOf(" ");
+  return (at > limit / 2 ? cut.slice(0, at) : text.slice(0, limit)).trim();
+}
+
+// Genie's reply as it should be read aloud again: no markdown, links or stray symbols.
+function readable(text) {
+  return String(text || "").replace(/https?:\/\/\S+|\bwww\.\S+/g, " ").replace(/\[(.*?)\]\(.*?\)/g, "$1")
+    .replace(/[*_`#>~]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+// Answers to the agent's OWN question ("Switch the app to Hindi?"). Never used for orders: consent
+// to an order is decided by the server from its own vocabulary.
+const YES = new Set(["yes", "yeah", "yep", "ok", "okay", "sure", "do it", "switch", "yes switch", "switch it",
+  "haan", "han", "haan ji", "ji haan", "kar do", "haan kar do", "theek hai", "badal do",
+  "हाँ", "हां", "जी", "जी हाँ", "जी हां", "कर दो", "हाँ कर दो", "हां कर दो", "ठीक है", "बदल दो"]);
+const NO = new Set(["no", "nope", "no thanks", "not now", "nahi", "nahin", "mat karo", "rehne do",
+  "नहीं", "मत करो", "रहने दो"]);
+
+function yesOrNo(text) {
+  const said = tokenize(text).map((t) => stripPunct(t).toLowerCase())
+    .filter((w) => w && w !== "please" && w !== "genie").join(" ");
+  return YES.has(said) ? "yes" : NO.has(said) ? "no" : null;
+}
+
+// "hi-IN" / "hinglish" (what the server reports) -> app language code; and the family used to
+// decide whether two codes are "the same language" for the purpose of offering a switch.
+function appLangOf(detected) {
+  const d = String(detected || "");
+  return d === "hinglish" ? "hinglish" : d.slice(0, 2).toLowerCase();
+}
+const langFamily = (code) => (code === "hinglish" ? "hi" : code);
 
 export function createVoiceAgent(env) {
   const supported = !!(env && env.Recognition);
@@ -177,6 +301,10 @@ export function createVoiceAgent(env) {
   let rec = null, recStartedAt = 0, restartTimer = null, backoff = 0, lastAbortAt = -1e9;
   let ownSpeaking = false, speechToken = null, speechGuard = null, afterSpeechTimer = null;
   let task = null, settleTimer = null, taskStartTimer = null, idleTimer = null, genieSpeechTimer = null;
+  let buf = null, eotTimer = null;        // the turn being heard: { text, interim, since }
+  let thinkTimer = null;
+  // Listening-language offer: asked at most once per page load.
+  let langSeen = { code: null, count: 0 }, langOffer = null, langAsked = false, question = null;
 
   function set(patch) {
     let changed = false;
@@ -209,16 +337,32 @@ export function createVoiceAgent(env) {
 
   function startRec() {
     let r;
-    try { r = new env.Recognition(); } catch (e) { set({ note: "stt_unavailable" }); return; }
+    // No speech service at all: switch off cleanly (a note explains why) instead of looking alive.
+    try { r = new env.Recognition(); } catch (e) { deactivate("stt_unavailable"); return; }
+    let finalsSeen = 0;           // results of THIS session already taken as final (never taken twice)
     r.lang = snap.lang;
     r.continuous = true;
-    r.interimResults = false;
+    r.interimResults = true;      // interim words tell us the user is still talking (end-of-turn detection)
     r.maxAlternatives = 1;
-    r.onresult = (e) => { if (rec === r) onResult(e); };
+    r.onresult = (e) => {
+      if (rec !== r) return;
+      const results = (e && e.results) || [];
+      let finals = "", interim = "";
+      for (let i = Math.max(0, (e && e.resultIndex) || 0); i < results.length; i++) {
+        const res = results[i];
+        const words = res && res[0] && res[0].transcript;
+        if (!words) continue;
+        if (!res.isFinal) interim += words + " ";
+        else if (i >= finalsSeen) { finals += words + " "; finalsSeen = i + 1; }
+      }
+      onHeard(finals.trim(), interim.trim());
+    };
     r.onerror = (e) => { if (rec === r) onRecError(e && e.error); };
     r.onend = () => {
       if (rec !== r) return;
       rec = null;
+      // The session closed with words it never finalised: keep them, the sentence may continue.
+      if (buf && buf.interim) { buf.text = joinText(buf.text, buf.interim); buf.interim = ""; }
       if (clock() - recStartedAt > 4000) backoff = 0;   // it ran fine; this is a routine timeout
       if (micWanted()) scheduleRec(nextBackoff());
     };
@@ -241,7 +385,13 @@ export function createVoiceAgent(env) {
   }
 
   function syncMic() {
-    if (!micWanted()) { stopRec(); return; }
+    if (!micWanted()) {
+      // The mic is being closed under the user (Genie started speaking, its own mic button, the
+      // privacy shield ...): whatever was half heard is dropped, never sent later.
+      dropTurn();
+      stopRec();
+      return;
+    }
     if (rec || restartTimer !== null) return;
     scheduleRec(Math.max(0, AFTER_ABORT_MS - (clock() - lastAbortAt)));
   }
@@ -250,22 +400,19 @@ export function createVoiceAgent(env) {
     if (code === "not-allowed" || code === "service-not-allowed") deactivate("mic_denied");
     else if (code === "audio-capture") deactivate("no_mic");
     else if (code === "network") { backoff = BACKOFF_MS.length - 1; set({ note: "stt_network" }); }
-    else if (code === "language-not-supported" && snap.lang !== "en-IN") set({ lang: "en-IN" });
+    // The browser cannot recognise this language: listen in English instead, and say so.
+    else if (code === "language-not-supported" && snap.lang !== "en-IN") set({ lang: "en-IN", note: "stt_lang_fallback" });
     // "no-speech" and "aborted" are routine: onend restarts the recognizer.
   }
 
-  function onResult(e) {
-    const results = (e && e.results) || [];
-    let text = "";
-    for (let i = (e && e.resultIndex) || 0; i < results.length; i++) {
-      const r = results[i];
-      if (r && r.isFinal && r[0] && r[0].transcript) text += r[0].transcript + " ";
-    }
-    text = text.trim();
-    if (!text) return;
+  function onHeard(finals, interim) {
+    if (!finals && !interim) return;
+    // Voice focus: the host may supply a loudness gate. Words that arrive while nobody has been
+    // close to the microphone (another person across the room, a TV) are not taken as a request.
+    if (typeof host.near === "function" && host.near() === false) return;
     backoff = 0;
     if (snap.note) set({ note: "" });
-    hear(text);
+    take(finals, interim);
   }
 
   // ── state ──
@@ -280,7 +427,22 @@ export function createVoiceAgent(env) {
   }
 
   function go(state) {
+    if (state !== snap.state) dropTurn();
     if (state === "awake") armIdle(); else clearIdle();
+    // "thinking" is always bounded: a request that is never answered, or an app that stays busy
+    // for ever, must not leave the orb spinning with the microphone closed.
+    if (state !== "thinking") { cancel(thinkTimer); thinkTimer = null; }
+    else if (thinkTimer === null) {
+      thinkTimer = later(() => {
+        thinkTimer = null;
+        if (snap.state !== "thinking") return;
+        turn += 1;
+        stopTask();
+        set({ note: "thinking_timeout" });
+        go(snap.active ? "awake" : "dormant");
+      }, THINKING_MAX_MS);
+    }
+    if (state === "listening_wake" || state === "dormant") question = null;
     set({ state });
     syncMic();
   }
@@ -290,35 +452,107 @@ export function createVoiceAgent(env) {
     cancelSpeech();
     stopTask();
     clearIdle();
+    dropTurn();
+    question = null;
+    cancel(thinkTimer); thinkTimer = null;
     cancel(genieSpeechTimer); genieSpeechTimer = null;
     set({ active: false, state: "dormant", note: note || "" });
     syncMic();
   }
 
-  // ── hearing ──
-  function hear(text) {
+  // ── hearing: collect the pieces of one turn, act when the user has stopped talking ──
+  function dropTurn() {
+    buf = null;
+    cancel(eotTimer); eotTimer = null;
+  }
+
+  function armEot(ms) {
+    cancel(eotTimer);
+    eotTimer = later(() => { eotTimer = null; endTurn(false); }, ms);
+  }
+
+  // A known short-answer moment: Genie asked something (or a review is on screen) and the reply
+  // so far is a few words ("the second one", "UPI", "yes"). No need to wait the full window.
+  function shortAnswer(text) {
+    return wordCount(text) <= SHORT_ANSWER_WORDS && !!(host.awaiting || host.review || question);
+  }
+
+  function take(finals, interim) {
     if (!snap.active || snap.shield) return;
+    const standby = snap.state === "listening_wake";
+    if (!standby && snap.state !== "awake") return;    // thinking / speaking: nothing is heard
+    if (!buf) buf = { text: "", interim: "", since: null };
+    if (finals) buf.text = joinText(buf.text, finals);
+    buf.interim = interim || "";
+    const heard = joinText(buf.text, buf.interim);
+    if (standby) {
+      const w = detectWake(heard);
+      if (!w.matched) {
+        // Not (or no longer) addressed to Genie. A finished sentence is forgotten at once, so
+        // room chatter never accumulates and never reaches the server.
+        cancel(eotTimer); eotTimer = null;
+        buf.since = null;
+        if (finals) dropTurn();
+        return;
+      }
+      if (buf.since === null) buf.since = clock();
+      set({ heard, reply: "" });
+      armEot(w.wakeOnly ? EOT_SHORT_MS : EOT_MS);
+    } else {
+      if (buf.since === null) buf.since = clock();
+      clearIdle();                                     // mid-sentence is not "quiet"
+      set({ heard });
+      armEot(shortAnswer(heard) ? EOT_SHORT_MS : EOT_MS);
+    }
+    if (heard.length >= TURN_MAX_CHARS || clock() - buf.since >= TURN_MAX_MS) endTurn(true);
+  }
+
+  function endTurn(capped) {
+    const b = buf;
+    dropTurn();
+    if (!b || !snap.active || snap.shield) return;
+    const whole = joinText(b.text, b.interim);
+    const text = trimToWords(whole, TURN_MAX_CHARS);
+    const note = capped || text.length < whole.length ? "heard_trimmed" : snap.note;
     if (snap.state === "listening_wake") {
       const w = detectWake(text);
       if (!w.matched) return;                       // not addressed to Genie: ignore completely
-      set({ heard: text, reply: "" });
+      set({ heard: text, reply: "", note });
       if (w.wakeOnly) greet(text); else command(w.command);
       return;
     }
-    if (snap.state !== "awake") return;             // thinking / speaking: nothing is heard
+    if (snap.state !== "awake") return;
     // Already awake: only a leading "Genie, ..." / "Hey Genie ..." is an address to strip. The name
     // later in the sentence ("open the Genie chat") is part of the request.
-    const w = detectWake(text);
+    const w = detectName(text);
     const cmd = w.matched && w.index <= 1 ? w.command : text;
-    set({ heard: text });
+    set({ heard: text, note });
     if (!cmd) { armIdle(); return; }
+    if (answerQuestion(cmd)) return;
     command(cmd);
+  }
+
+  // Console / test aid: feed text as if the microphone had heard it as one finished piece.
+  function hear(text) {
+    take(String(text || "").trim(), "");
+  }
+
+  // ── the server (always bounded in time) ──
+  function callServer(path, body) {
+    return new Promise((resolve, reject) => {
+      let open = true;
+      const timer = later(() => { if (open) { open = false; reject(new Error("timeout")); } }, SERVER_TIMEOUT_MS);
+      const done = (fn) => (value) => { if (!open) return; open = false; cancel(timer); fn(value); };
+      let pending;
+      try { pending = Promise.resolve(env.fetchJson(path, body)); } catch (e) { pending = Promise.reject(e); }
+      pending.then(done(resolve), done(reject));
+    });
   }
 
   function greet(utterance) {
     const my = ++turn;
     go("thinking");
-    env.fetchJson("voice/wake", { greeting_utterance: String(utterance).slice(0, 160) })
+    callServer("voice/wake", { greeting_utterance: String(utterance).slice(0, 160) })
       .then((res) => {
         if (my !== turn) return;
         const vm = (res && res.voice_meta) || {};
@@ -332,13 +566,30 @@ export function createVoiceAgent(env) {
     stopTask();
     set({ reply: "" });
     go("thinking");
-    env.fetchJson("voice/intent", { text: String(text).slice(0, 1000), panel: host.panel || "", review: host.review || null })
+    // Context so a short answer to Genie's own question is understood. Values the server's request
+    // model would reject are never sent (it forbids unknown fields and values).
+    const body = {
+      text: String(text).slice(0, 1000),
+      panel: host.panel || "",
+      review: host.review || null,
+      awaiting: AWAITING.indexOf(host.awaiting) >= 0 ? host.awaiting : null,
+      last_reply: String(host.lastReply || "").replace(/\s+/g, " ").trim().slice(0, LAST_REPLY_MAX),
+      ui_lang: String(host.uiLang || "en").slice(0, 12),
+    };
+    callServer("voice/intent", body)
       .then((res) => { if (my === turn) act(res, text, my); })
       .catch(() => { if (my === turn) withoutServer(text); });
   }
 
   // The intent endpoint could not be reached: the safest useful thing is to let Genie try.
   function withoutServer(text) {
+    if (host.signedIn && host.review) {
+      // ... except with a review on screen. Whether these words approve it is the server's call
+      // alone, and handing them to the chat as a request would discard the preview.
+      set({ note: "intent_unreachable" });
+      go("awake");
+      return;
+    }
     if (host.signedIn) { startTask(() => host.runTask(text)); return; }
     try { host.openAuth("sign_in", null, text); } catch (e) { /* host problem: stay usable */ }
     go("awake");
@@ -347,13 +598,107 @@ export function createVoiceAgent(env) {
   function act(res, text, my) {
     if (!res || res.ok === false) { withoutServer(text); return; }
     const vm = res.voice_meta || {};
-    if (res.route === "task") { startTask(() => host.runTask(res.task_text || text)); return; }
+    const actions = Array.isArray(vm.ui_actions) ? vm.ui_actions : [];
+    noteLanguage(res, text);
+    if (res.route === "task") {
+      // runTask opens the Genie chat itself. Any other navigation the server added (the cart, for
+      // "place my order") is applied first, so the app decides what ends up in front.
+      const extra = actions.filter((a) => !(a && a.action === "OPEN_PANEL" && a.panel === "genie"));
+      startTask(() => {
+        if (extra.length) host.applyActions(extra);
+        host.runTask(res.task_text || text);
+      });
+      return;
+    }
     if (res.route === "approve" || res.route === "decline") { startTask(() => host.decide(res.route)); return; }
-    try { host.applyActions(Array.isArray(vm.ui_actions) ? vm.ui_actions : []); } catch (e) { /* keep talking */ }
+    if (res.route === "command" && res.command && res.command.cmd) { runCommand(res, vm, my); return; }
+    if (res.route === "payment" && res.payment_mode) {
+      try { host.uiCommand("payment", res.payment_mode); } catch (e) { /* keep talking */ }
+      say(vm.spoken_reply || "", vm, my, "awake", res);
+      return;
+    }
+    try { host.applyActions(actions); } catch (e) { /* keep talking */ }
     if (res.auth_mode) {
       try { host.openAuth(res.auth_mode, res.prefill || null, res.task_text || null); } catch (e) { /* keep talking */ }
     }
     say(vm.spoken_reply || "", vm, my, res.route === "sleep" ? "listening_wake" : "awake", res);
+  }
+
+  function runCommand(res, vm, my) {
+    const cmd = res.command.cmd;
+    const arg = res.command.arg || undefined;
+    if (cmd === "repeat") {
+      // Re-read Genie's last reply ourselves: no round trip, and the chat is not asked anything.
+      const last = trimToWords(readable(host.lastReply), REPEAT_MAX_CHARS);
+      if (last) say(last, null, my, "awake", res); else say(vm.spoken_reply || "", vm, my, "awake", res);
+      return;
+    }
+    if (cmd === "set_language" && !offered(arg)) {
+      say("That language is not available in this app yet.", null, my, "awake", res);
+      return;
+    }
+    try { host.uiCommand(cmd, arg); } catch (e) { /* keep talking */ }
+    say(vm.spoken_reply || "", vm, my, "awake", res);
+  }
+
+  // ── listening language: offer, once, to switch the app to the language the user keeps speaking ──
+  function offered(code) {
+    const list = Array.isArray(host.languages) ? host.languages : [];
+    return !list.length || list.some((l) => l && l.code === code);
+  }
+
+  function noteLanguage(res, text) {
+    const detected = res && res.voice_meta && res.voice_meta.detected_language;
+    if (langAsked || !detected || wordCount(text) < LANG_MIN_WORDS) return;
+    const code = appLangOf(detected);
+    const ui = host.uiLang || "en";
+    // Without a model the server only sees the script, so Latin text says "English" even when it
+    // is Hinglish: that is no evidence against a Hinglish app.
+    const same = langFamily(code) === langFamily(ui) || (code === "en" && ui === "hinglish" && res.engine !== "llm");
+    const known = Array.isArray(host.languages) && host.languages.some((l) => l && l.code === code);
+    if (same || !known) { langSeen = { code: null, count: 0 }; return; }
+    langSeen = { code, count: langSeen.code === code ? langSeen.count + 1 : 1 };
+    if (langSeen.count >= 2) langOffer = code;
+  }
+
+  // A turn has completely finished. The pending offer is made here, never in the middle of a turn,
+  // and never while "yes" could also be an answer to Genie or consent to an order.
+  function turnDone(my) {
+    if (!snap.active) { go("dormant"); return; }
+    if (langOffer && !langAsked && !host.review && !host.awaiting && !host.busy) {
+      const code = langOffer;
+      const entry = (host.languages || []).find((l) => l && l.code === code);
+      langOffer = null;
+      langAsked = true;
+      if (entry) {
+        const label = entry.label || code;
+        const hindi = langFamily(code) === "hi";
+        const ask = hindi ? "App ko " + label + " mein badal doon?" : "Switch the app to " + label + "?";
+        const asking = my === undefined ? ++turn : my;
+        say(ask, { tts_lang: hindi ? "hi-IN" : "en-IN" }, asking, "awake", null, () => { question = { code, label }; });
+        return;
+      }
+    }
+    go("awake");
+  }
+
+  function answerQuestion(text) {
+    const q = question;
+    question = null;
+    if (!q || host.review || host.awaiting) return false;
+    const answer = yesOrNo(text);
+    if (!answer) return false;                      // not an answer: an ordinary request
+    const my = ++turn;
+    set({ reply: "" });
+    const hindi = langFamily(q.code) === "hi";
+    if (answer === "yes") {
+      try { host.uiCommand("set_language", q.code); } catch (e) { /* keep talking */ }
+      say(hindi ? "Theek hai, app ab " + q.label + " mein hai." : "Done. The app is now in " + q.label + ".",
+        { tts_lang: hindi ? "hi-IN" : "en-IN" }, my, "awake", null);
+    } else {
+      say("Okay, I'll leave the language as it is.", { tts_lang: "en-IN" }, my, "awake", null);
+    }
+    return true;
   }
 
   // ── a task handed to Genie: follow its progress through the host's busy / speaking flags ──
@@ -365,7 +710,8 @@ export function createVoiceAgent(env) {
 
   function startTask(run) {
     stopTask();
-    task = { sawBusy: false };
+    task = { sawBusy: false, sawSpeech: false };
+    cancel(thinkTimer); thinkTimer = null;          // Genie's own work gets a full allowance
     go("thinking");
     try { run(); } catch (e) { stopTask(); go("awake"); return; }
     taskStartTimer = later(() => {
@@ -378,34 +724,31 @@ export function createVoiceAgent(env) {
   function watchTask() {
     if (!task) return;
     if (host.busy || host.genieSpeaking) task.sawBusy = true;
-    if (host.genieSpeaking) { cancel(settleTimer); settleTimer = null; go("speaking"); return; }
+    if (host.genieSpeaking) { task.sawSpeech = true; cancel(settleTimer); settleTimer = null; go("speaking"); return; }
     if (host.busy) { cancel(settleTimer); settleTimer = null; go("thinking"); return; }
     if (!task.sawBusy || settleTimer !== null) return;
+    // Genie has stopped working. If it has already spoken, wait for a quiet moment. If it has not,
+    // its voice may still be starting (the browser reports the start of speech late, after the app
+    // is no longer busy): the mic stays closed for a grace period, so it cannot hear Genie's first
+    // words. A muted Genie will not speak at all, so there is nothing to wait for.
+    const wait = task.sawSpeech || snap.muted ? SETTLE_MS : NO_SPEECH_GRACE_MS;
     settleTimer = later(() => {
       settleTimer = null;
       if (!task) return;
       if (host.busy || host.genieSpeaking) { watchTask(); return; }
       stopTask();
-      if (snap.active) go("awake");                 // follow-up without the wake word
-    }, SETTLE_MS);
+      turnDone();                                   // follow-up without the wake word
+    }, wait);
   }
 
   // ── speaking (the mic is off for the whole utterance plus a short tail) ──
-  function pickVoice(lang) {
-    try {
-      const voices = env.synth.getVoices ? env.synth.getVoices() : [];
-      const want = String(lang || "en-IN").toLowerCase();
-      return voices.find((v) => String(v.lang).toLowerCase() === want)
-        || voices.find((v) => String(v.lang).toLowerCase().slice(0, 2) === want.slice(0, 2)) || null;
-    } catch (e) { return null; }
-  }
-
   function browserSpeak(text, lang, finish) {
     if (!env.synth || !env.Utterance) { finish(); return; }
     try {
       const u = new env.Utterance(text);
       u.lang = lang || "en-IN";
-      const voice = pickVoice(u.lang);
+      let voice = null;
+      try { voice = pickVoice(env.synth.getVoices ? env.synth.getVoices() : [], u.lang); } catch (e) { voice = null; }
       if (voice) u.voice = voice;
       u.onend = finish;
       u.onerror = finish;
@@ -414,18 +757,26 @@ export function createVoiceAgent(env) {
     } catch (e) { finish(); }
   }
 
+  function silence() {
+    try { if (env.synth) env.synth.cancel(); } catch (e) { /* nothing was playing */ }
+    try { if (env.stopAudio) env.stopAudio(); } catch (e) { /* nothing was playing */ }
+  }
+
   function cancelSpeech() {
     speechToken = null;
     cancel(speechGuard); speechGuard = null;
     cancel(afterSpeechTimer); afterSpeechTimer = null;
     if (!ownSpeaking) return;
     ownSpeaking = false;
-    try { if (env.synth) env.synth.cancel(); } catch (e) { /* nothing was playing */ }
-    try { if (env.stopAudio) env.stopAudio(); } catch (e) { /* nothing was playing */ }
+    silence();
   }
 
-  function say(text, vm, my, nextState, res) {
-    const proceed = () => { if (my === turn) go(snap.active ? nextState : "dormant"); };
+  function say(text, vm, my, nextState, res, afterwards) {
+    const proceed = () => {
+      if (my !== turn) return;
+      if (afterwards) afterwards();
+      if (nextState === "awake" && !afterwards) turnDone(my); else go(snap.active ? nextState : "dormant");
+    };
     set({ reply: text || "" });
     if (!text || snap.muted) { proceed(); return; }
     const token = {};
@@ -443,10 +794,16 @@ export function createVoiceAgent(env) {
         syncMic();
       }, POST_SPEECH_MS);
     };
-    // Some browsers never fire `onend` for long text: never let that strand the agent.
-    speechGuard = later(finish, Math.min(30000, 5000 + text.length * 90));
-    const lang = (vm && vm.tts_lang) || "en-IN";
-    if (res && res.server_tts && host.signedIn && env.playAudio) {
+    // Some browsers never fire `onend` for long text, and a server audio clip can stall: never let
+    // that strand the agent. Whatever is still playing is stopped first, or the reopened mic hears it.
+    speechGuard = later(() => {
+      if (speechToken !== token) return;
+      silence();
+      finish();
+    }, Math.min(30000, 5000 + text.length * 90));
+    // The voice follows the text: its script, or Hindi for Hinglish; otherwise what the server said.
+    const lang = speechLocaleFor(text, (vm && vm.tts_lang) || "en-IN");
+    if (res && res.server_tts && host.signedIn && env.playAudio && text.length <= SERVER_VOICE_MAX_CHARS) {
       env.fetchJson("voice/say", { text, language: (vm && vm.detected_language) || "en-IN" })
         .then((out) => {
           if (speechToken !== token) return undefined;
@@ -505,6 +862,7 @@ export function createVoiceAgent(env) {
   function setShield(on) {
     const s = !!on;
     if (snap.shield === s) return;
+    if (s) dropTurn();                              // nothing heard so far survives the shield
     set({ shield: s });
     if (!s && snap.active && snap.state === "awake") go("listening_wake"); // back to standby, not a hot mic
     else syncMic();
@@ -513,6 +871,7 @@ export function createVoiceAgent(env) {
   function setLang(lang) {
     if (!lang || snap.lang === lang) return;
     set({ lang });
+    dropTurn();
     stopRec();
     syncMic();
   }
@@ -531,7 +890,15 @@ export function createVoiceAgent(env) {
 
   function setHost(next) {
     const wasSpeaking = host.genieSpeaking;
+    const before = host;
     host = Object.assign({}, NO_HOST, next);
+    if (before !== NO_HOST && before.uiLang !== host.uiLang) {
+      // The app language was just chosen (the language button, a spoken command, the profile):
+      // that choice stands, so the agent does not second-guess it with an offer of its own.
+      langAsked = true;
+      langOffer = null;
+      langSeen = { code: null, count: 0 };
+    }
     watchGenieSpeech(wasSpeaking);
     watchTask();
     syncMic();
@@ -543,6 +910,8 @@ export function createVoiceAgent(env) {
     cancelSpeech();
     stopTask();
     clearIdle();
+    dropTurn();
+    cancel(thinkTimer); thinkTimer = null;
     cancel(genieSpeechTimer); genieSpeechTimer = null;
     stopRec();
     subs.clear();

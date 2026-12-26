@@ -1,0 +1,1295 @@
+/* "How it works" explainer (HowItWorks.tsx). Theme colours come only from the shared variables.
+   Motion is switched off by the app-wide rules for html[data-motion="off"] and
+   prefers-reduced-motion; the packet is invisible unless its animation runs. */
+.hiwDialog {
+  width: min(1120px, 96vw);
+  max-height: 92svh;
+  scrollbar-color: color-mix(in srgb, var(--muted) 65%, transparent) transparent;
+  scrollbar-width: thin;
+}
+.hiwDialog .dialogBody {
+  padding: 22px 28px 30px;
+}
+
+.hiw.hiw {
+  --hiwHot: var(--hot, var(--gold));
+  --hiwOk: color-mix(in srgb, #1fa862 72%, var(--ink));
+  --hiwNo: color-mix(in srgb, #e5393f 76%, var(--ink));
+  --hiwShadow: var(--cardShadow, #0c07182b);
+  /* Keep the diagram's layers below the dialog's sticky header. */
+  isolation: isolate;
+  display: grid;
+  gap: clamp(24px, 2.6vw, 34px);
+  min-width: 0;
+  color: var(--ink);
+  font-family: DM, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+
+  & p {
+    margin: 0;
+  }
+  & h3,
+  & h4 {
+    margin: 0;
+    font-family: var(--fontTitle), DM, sans-serif;
+    color: var(--ink);
+  }
+  & ul,
+  & ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  & fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  & em {
+    font-family: var(--fontAccent), Fraunces, Georgia, serif;
+  }
+  & code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.86em;
+    overflow-wrap: anywhere;
+  }
+  .hiwSr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Buttons (the app only styles buttons inside .shop) */
+  .hiwBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 42px;
+    padding: 9px 17px;
+    border: 1px solid var(--line);
+    border-radius: var(--radiusPill, 999px);
+    background: var(--quiet);
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .hiwBtn:hover:not(:disabled) {
+    border-color: var(--brand);
+    transform: translateY(-1px);
+  }
+  .hiwBtn.primary {
+    border-color: transparent;
+    background: var(--brand);
+    color: var(--accentInk);
+    box-shadow: 0 8px 22px var(--hiwShadow);
+  }
+  .hiwBtn.icon {
+    width: 42px;
+    padding: 0;
+  }
+  .hiwBtn:disabled {
+    opacity: 0.38;
+    cursor: default;
+  }
+
+  /* 1. Hero strip */
+  .hiwHero {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(210px, 1fr);
+    align-items: center;
+    gap: 18px;
+    overflow: hidden;
+    padding: clamp(16px, 1.8vw, 22px) clamp(18px, 2.4vw, 28px);
+    border: 1px solid var(--line);
+    border-radius: var(--radiusUi, 18px);
+    background:
+      radial-gradient(120% 150% at 100% 0%, color-mix(in srgb, var(--brand) 24%, transparent), transparent 62%),
+      linear-gradient(135deg, var(--quiet), var(--soft));
+  }
+  .hiwKicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--hiwHot);
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .hiwLead {
+    max-width: 62ch;
+    margin-top: 8px;
+    color: var(--ink);
+    font-size: clamp(15.5px, 1.35vw, 17.5px);
+    line-height: 1.48;
+  }
+  .hiwLead em {
+    color: var(--brand);
+    font-family: inherit;
+    font-style: normal;
+    font-weight: 800;
+  }
+  .hiwStats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .hiwStats li {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
+    padding: 5px 13px;
+    border: 1px solid var(--line);
+    border-radius: var(--radiusPill, 999px);
+    background: color-mix(in srgb, var(--panel) 72%, transparent);
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .hiwStats b {
+    color: var(--brand);
+    font-family: var(--fontTitle), DM, sans-serif;
+    font-size: 18px;
+  }
+  .hiwHeroArt {
+    position: relative;
+    min-width: 0;
+    height: 158px;
+  }
+  .hiwHalo {
+    position: absolute;
+    inset: 4% 16% 14%;
+    border-radius: 50%;
+    background: radial-gradient(circle, color-mix(in srgb, var(--gold) 46%, transparent), transparent 68%);
+    animation: hiwBreathe 4.6s ease-in-out infinite;
+  }
+  .hiwDish {
+    position: absolute;
+    top: 43%;
+    left: 50%;
+    width: 150px;
+    height: 150px;
+    object-fit: contain;
+    translate: -50% -50%;
+    filter: drop-shadow(0 14px 18px var(--hiwShadow));
+    animation: hiwFloat 6s ease-in-out infinite;
+  }
+  .hiwOrbit {
+    position: absolute;
+    width: 52px;
+    height: 52px;
+    border: 2px solid var(--panel);
+    border-radius: 50%;
+    object-fit: cover;
+    box-shadow: 0 8px 18px var(--hiwShadow);
+    animation: hiwFloat 5s ease-in-out infinite;
+  }
+  .hiwOrbit.o1 {
+    top: 6%;
+    left: 4%;
+    animation-delay: -1.3s;
+  }
+  .hiwOrbit.o2 {
+    top: 14%;
+    right: 2%;
+    animation-delay: -2.7s;
+  }
+  .hiwOrbit.o3 {
+    right: 12%;
+    bottom: 22%;
+    width: 44px;
+    height: 44px;
+    animation-delay: -3.9s;
+  }
+  .hiwRide {
+    position: absolute;
+    bottom: 0;
+    left: 6%;
+    display: flex;
+    animation: hiwRide 9s linear infinite;
+  }
+
+  /* Section headings */
+  .hiwSection {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+  }
+  .hiwHead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px 18px;
+  }
+  .hiwHead:has(.hiwControls) {
+    align-items: center;
+  }
+  .hiwHead h3 {
+    font-size: clamp(21px, 2.3vw, 27px);
+    letter-spacing: -0.04em;
+    line-height: 1.12;
+  }
+  .hiwHead p {
+    font-size: 13.5px;
+  }
+  .hiwHead .hiwFlag {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    border: 1px dashed color-mix(in srgb, var(--hiwHot) 62%, var(--line));
+    border-radius: var(--radiusPill, 999px);
+    background: var(--faint);
+    color: var(--ink);
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .hiwFlag svg {
+    color: var(--hiwHot);
+  }
+
+  /* 2. The flow diagram */
+  .hiwFlow {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto 1fr;
+    grid-template-areas: "deck panel" "nodes panel" "trace panel" "hint panel";
+    align-items: start;
+    gap: 18px 26px;
+  }
+  .hiwWires {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 0;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .hiwWire line,
+  .hiwWire path {
+    fill: none;
+    stroke: color-mix(in srgb, var(--muted) 62%, transparent);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: stroke 0.3s;
+  }
+  .hiwWire line {
+    stroke-dasharray: 2 7;
+  }
+  .hiwWire.done line,
+  .hiwWire.done path {
+    stroke: var(--brand);
+  }
+  .hiwWire.done line {
+    stroke-width: 2.6;
+    stroke-dasharray: none;
+  }
+  .hiwWire.live line {
+    stroke-dasharray: 6 6;
+    animation: hiwDash 0.5s linear infinite;
+  }
+  .hiwPacket {
+    opacity: 0;
+    animation: hiwPacket 1.05s cubic-bezier(0.5, 0, 0.3, 1) both;
+  }
+  .hiwPacket circle:first-child {
+    fill: var(--brand);
+    opacity: 0.32;
+  }
+  .hiwPacket circle:last-child {
+    fill: var(--gold);
+    stroke: var(--brand);
+    stroke-width: 2;
+  }
+
+  .hiwDeck {
+    position: relative;
+    z-index: 1;
+    grid-area: deck;
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+  .hiwAsk {
+    padding: 9px 14px 10px 15px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--brand);
+    border-radius: 14px;
+    background: var(--quiet);
+    color: var(--ink);
+    font-size: 14.5px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .hiwAsk span,
+  .hiwTrace > span,
+  .hiwPanelHead small {
+    display: block;
+    color: var(--hiwHot);
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .hiwAsk span {
+    margin-bottom: 3px;
+  }
+  .hiwControls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .hiwHint {
+    position: relative;
+    z-index: 1;
+    grid-area: hint;
+    font-size: 13px;
+  }
+  .hiwCount {
+    color: var(--muted);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hiwStillNote {
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .hiwNodes {
+    grid-area: nodes;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 40px 40px;
+    min-width: 0;
+  }
+  .hiwNode {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    align-content: start;
+    justify-items: start;
+    gap: 8px;
+    min-width: 0;
+    padding: 12px 13px;
+    border: 1px solid var(--line);
+    border-radius: var(--radiusUi, 18px);
+    background: var(--panel);
+    color: var(--ink);
+    text-align: left;
+    transition:
+      border-color 0.25s,
+      box-shadow 0.25s,
+      background 0.25s,
+      scale 0.25s;
+  }
+  /* Second row runs right to left, so the path reads as one continuous line. */
+  .hiwNode:nth-child(4) {
+    grid-area: 2 / 3;
+  }
+  .hiwNode:nth-child(5) {
+    grid-area: 2 / 2;
+  }
+  .hiwNode:nth-child(6) {
+    grid-area: 2 / 1;
+  }
+  .hiwNode:hover {
+    border-color: color-mix(in srgb, var(--brand) 55%, var(--line));
+  }
+  .hiwNode.on {
+    border-color: var(--brand);
+    background: linear-gradient(160deg, color-mix(in srgb, var(--brand) 17%, var(--panel)), var(--panel) 72%);
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent),
+      0 14px 30px var(--hiwShadow);
+    scale: 1.03;
+  }
+  .hiwNodeIcon,
+  .hiwPanelIcon,
+  .hiwWayIcon {
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: var(--quiet);
+    color: var(--hiwHot);
+    transition:
+      background 0.25s,
+      color 0.25s;
+  }
+  .hiwNode.done .hiwNodeIcon {
+    border-color: color-mix(in srgb, var(--brand) 55%, var(--line));
+    color: var(--brand);
+  }
+  .hiwNode.on .hiwNodeIcon,
+  .hiwPanelIcon {
+    border-color: transparent;
+    background: linear-gradient(135deg, var(--brand), var(--gold));
+    color: var(--accentInk);
+  }
+  .hiwNode.on .hiwNodeIcon::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border: 2px solid var(--brand);
+    border-radius: 50%;
+    opacity: 0;
+    animation: hiwPing 1.8s ease-out infinite;
+  }
+  .hiwNodeIcon i {
+    position: absolute;
+    top: -7px;
+    right: -7px;
+    display: grid;
+    place-items: center;
+    min-width: 21px;
+    height: 21px;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 11px;
+    font-style: normal;
+    font-weight: 800;
+    line-height: 1;
+  }
+  .hiwNode.on .hiwNodeIcon i,
+  .hiwNode.done .hiwNodeIcon i {
+    border-color: var(--brand);
+    color: var(--ink);
+  }
+  .hiwNodeText {
+    display: block;
+    min-width: 0;
+  }
+  .hiwNodeText b {
+    display: block;
+    font-family: var(--fontTitle), DM, sans-serif;
+    font-size: 15.5px;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+  .hiwNodeText small {
+    display: block;
+    margin-top: 3px;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.35;
+  }
+
+  .hiwPanel {
+    position: relative;
+    z-index: 1;
+    grid-area: panel;
+    align-self: stretch;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    padding: 20px;
+    border: 1px solid color-mix(in srgb, var(--brand) 42%, var(--line));
+    border-radius: var(--radiusUi, 18px);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--brand) 8%, var(--panel)), var(--panel) 42%);
+    box-shadow: 0 18px 44px var(--hiwShadow);
+  }
+  .hiwPanel:focus-visible {
+    outline-offset: 2px;
+  }
+  .hiwProgress {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 3px;
+    background: linear-gradient(90deg, var(--brand), var(--gold));
+    transform-origin: left;
+    animation: hiwProgress linear both;
+  }
+  .hiwPanelBody {
+    display: grid;
+    gap: 12px;
+    animation: hiwIn 0.35s ease both;
+  }
+  .hiwPanelHead {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .hiwPanelHead h4 {
+    font-size: 21px;
+    letter-spacing: -0.035em;
+    line-height: 1.15;
+  }
+  .hiwPanelBody > p {
+    color: var(--ink);
+    font-size: 14.5px;
+  }
+  .hiwPoints {
+    display: grid;
+    gap: 7px;
+  }
+  .hiwPoints li {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+  .hiwPoints svg {
+    margin-top: 3px;
+    color: var(--hiwOk);
+  }
+  .hiwTrace {
+    position: relative;
+    z-index: 1;
+    grid-area: trace;
+    display: grid;
+    align-content: start;
+    gap: 5px;
+    min-height: 92px;
+    padding: 10px 14px;
+    border: 1px dashed color-mix(in srgb, var(--hiwHot) 50%, var(--line));
+    border-radius: 14px;
+    background: var(--panel);
+    color: var(--ink);
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+  .hiwTrace > div {
+    animation: hiwIn 0.35s ease both;
+  }
+  .hiwTags,
+  .hiwChain {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .hiwChain {
+    gap: 3px;
+    margin-bottom: 4px;
+    color: var(--muted);
+  }
+  .hiwTags code,
+  .hiwChain code,
+  .hiwSeq code,
+  .hiwStages code {
+    padding: 3px 8px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--quiet);
+    color: var(--ink);
+  }
+  .hiwTools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .hiwTools li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: start;
+    align-items: center;
+    gap: 1px 7px;
+    padding: 7px 9px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--faint);
+  }
+  .hiwTools svg {
+    color: var(--hiwHot);
+  }
+  .hiwTools [data-who="you"] {
+    border-color: color-mix(in srgb, var(--brand) 60%, var(--line));
+    background: color-mix(in srgb, var(--brand) 9%, transparent);
+  }
+  .hiwTools [data-who="you"] svg,
+  .hiwLegend [data-who="you"] svg {
+    color: var(--brand);
+  }
+  .hiwTools [data-who="client"] svg,
+  .hiwLegend [data-who="client"] svg {
+    color: var(--muted);
+  }
+  .hiwTools code {
+    color: var(--ink);
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  .hiwTools span {
+    grid-column: 2;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.3;
+  }
+  .hiwLegend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 14px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .hiwLegend li {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .hiwLegend svg {
+    color: var(--hiwHot);
+  }
+  .hiwRules {
+    display: grid;
+    gap: 6px;
+  }
+  .hiwRules li {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 7px 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--faint);
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.4;
+  }
+  .hiwRules svg {
+    margin-top: 2px;
+    color: var(--hiwOk);
+  }
+  .hiwRules b {
+    display: block;
+    color: var(--ink);
+    font-size: 13.5px;
+  }
+  .hiwSeq {
+    display: grid;
+    gap: 10px;
+    counter-reset: hiwSeq;
+  }
+  .hiwSeq li {
+    position: relative;
+    display: grid;
+    justify-items: start;
+    gap: 4px;
+    padding-left: 38px;
+    counter-increment: hiwSeq;
+    color: var(--muted);
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+  .hiwSeq li::before {
+    content: counter(hiwSeq);
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: var(--brand);
+    color: var(--accentInk);
+    font-size: 13px;
+    font-weight: 800;
+  }
+  .hiwSeq li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: 30px;
+    bottom: -8px;
+    left: 12px;
+    width: 2px;
+    background: color-mix(in srgb, var(--brand) 45%, transparent);
+  }
+  .hiwSeq b {
+    color: var(--ink);
+    font-size: 14px;
+  }
+  .hiwStages {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 4px;
+  }
+  .hiwStages li {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .hiwStages li:not(:last-child)::after {
+    content: "›";
+    color: var(--muted);
+    font-weight: 800;
+  }
+  .hiwStages li:last-child code {
+    border-color: color-mix(in srgb, var(--hiwOk) 60%, var(--line));
+  }
+  .hiwPanelBody > .hiwSim {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border: 1px dashed color-mix(in srgb, var(--hiwHot) 55%, var(--line));
+    border-radius: 12px;
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  /* 3. Safety demo */
+  .hiwSafe {
+    display: grid;
+    grid-template-columns: minmax(230px, 0.78fr) minmax(0, 2fr);
+    gap: 22px;
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--radiusUi, 18px);
+    background: var(--faint);
+  }
+  .hiwSafeControls {
+    display: grid;
+    align-content: start;
+    gap: 16px;
+    min-width: 0;
+  }
+  .hiwSafeControls legend,
+  .hiwFieldHead label,
+  .hiwOrder > span {
+    display: block;
+    margin-bottom: 8px;
+    padding: 0;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+  }
+  .hiwFieldHead {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .hiwFieldHead output {
+    color: var(--brand);
+    font-family: var(--fontTitle), DM, sans-serif;
+    font-size: 17px;
+    font-weight: 800;
+  }
+  .hiwPills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .hiwPills label {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 6px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radiusPill, 999px);
+    background: var(--panel);
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background 0.2s,
+      color 0.2s,
+      border-color 0.2s;
+  }
+  .hiwPills label:hover {
+    border-color: var(--brand);
+  }
+  .hiwPills label.on {
+    border-color: transparent;
+    background: var(--brand);
+    color: var(--accentInk);
+  }
+  .hiwPills input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .hiwPills label:has(:focus-visible) {
+    outline: 3px solid var(--gold);
+    outline-offset: 3px;
+  }
+  .hiwRange {
+    display: block;
+    width: 100%;
+    height: 28px;
+    accent-color: var(--brand);
+    cursor: pointer;
+  }
+  .hiwOrder ol {
+    display: grid;
+    gap: 5px;
+    counter-reset: hiwRule;
+  }
+  .hiwOrder li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--panel);
+    counter-increment: hiwRule;
+    color: var(--muted);
+    font-size: 13px;
+    transition:
+      border-color 0.25s,
+      color 0.25s;
+  }
+  .hiwOrder li::before {
+    content: counter(hiwRule);
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 19px;
+    height: 19px;
+    border-radius: 50%;
+    background: var(--quiet);
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .hiwOrder li b {
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+  }
+  .hiwOrder li.hit {
+    border-color: color-mix(in srgb, var(--hiwNo) 50%, var(--line));
+    color: var(--ink);
+  }
+  .hiwOrder li.hit b {
+    color: var(--hiwNo);
+  }
+  .hiwSafeResult {
+    display: grid;
+    align-content: start;
+    gap: 12px;
+    min-width: 0;
+  }
+  .hiwTally {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 14px;
+    font-size: 12.5px;
+  }
+  .hiwTally b {
+    color: var(--ink);
+    font-family: var(--fontTitle), DM, sans-serif;
+    font-size: 16px;
+  }
+  .hiwDishes {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+    gap: 10px;
+  }
+  .hiwDishes li {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+    padding: 9px;
+    border: 1px solid color-mix(in srgb, var(--hiwOk) 42%, var(--line));
+    border-radius: 14px;
+    background: var(--panel);
+    transition:
+      border-color 0.3s,
+      background 0.3s;
+  }
+  .hiwDishes img {
+    flex: none;
+    width: 54px;
+    height: 54px;
+    border-radius: 12px;
+    object-fit: cover;
+    transition:
+      filter 0.3s,
+      scale 0.3s;
+  }
+  .hiwDishes li > div {
+    min-width: 0;
+  }
+  .hiwDishes b {
+    display: block;
+    font-size: 14px;
+    line-height: 1.25;
+  }
+  .hiwDishes small {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .hiwDishes li.blocked {
+    border-color: color-mix(in srgb, var(--hiwNo) 48%, var(--line));
+    background: color-mix(in srgb, var(--hiwNo) 8%, var(--panel));
+  }
+  .hiwDishes li.blocked img {
+    filter: grayscale(1) opacity(0.5);
+    scale: 0.92;
+  }
+  .hiwDishes li.blocked b {
+    text-decoration: line-through;
+    text-decoration-color: color-mix(in srgb, var(--hiwNo) 75%, transparent);
+  }
+  .hiwDot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 5px;
+    border-radius: 2px;
+    background: #1fa862;
+    outline: 1px solid var(--line);
+    outline-offset: 1px;
+  }
+  .hiwDot.egg {
+    background: #e8a317;
+  }
+  .hiwDot.nonveg {
+    background: #d9363e;
+  }
+  .hiwVerdict {
+    display: flex;
+    align-items: flex-start;
+    gap: 5px;
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+  .hiwVerdict svg {
+    margin-top: 1px;
+  }
+  .hiwVerdict.yes {
+    color: var(--hiwOk);
+  }
+  .hiwVerdict.no {
+    color: var(--hiwNo);
+  }
+
+  /* 4. Three ways */
+  .hiwWays {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .hiwWays > li {
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+    align-content: start;
+    justify-items: start;
+    gap: 9px;
+    min-width: 0;
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--radiusUi, 18px);
+    background: var(--panel);
+    transition:
+      border-color 0.25s,
+      translate 0.25s,
+      box-shadow 0.25s;
+  }
+  .hiwWays > li:hover {
+    border-color: color-mix(in srgb, var(--brand) 60%, var(--line));
+    box-shadow: 0 14px 30px var(--hiwShadow);
+    translate: 0 -3px;
+  }
+  .hiwWays b {
+    font-family: var(--fontTitle), DM, sans-serif;
+    font-size: 18px;
+    letter-spacing: -0.03em;
+  }
+  .hiwWays p {
+    font-size: 13.5px;
+    line-height: 1.5;
+  }
+  .hiwWays small {
+    color: var(--muted);
+    font-size: 12.5px;
+    font-style: italic;
+  }
+  .hiwEndpoint {
+    max-width: 100%;
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--quiet);
+    color: var(--ink);
+    user-select: all;
+  }
+
+  /* 5. Try these */
+  .hiwTry {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+  }
+  .hiwTry button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 42px;
+    max-width: 100%;
+    padding: 8px 15px;
+    border: 1px solid var(--line);
+    border-radius: var(--radiusPill, 999px);
+    background: var(--quiet);
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .hiwTry button:hover {
+    border-color: var(--brand);
+    background: color-mix(in srgb, var(--brand) 14%, var(--quiet));
+    transform: translateY(-2px);
+  }
+  .hiwTry svg {
+    color: var(--hiwHot);
+  }
+  .hiwTry i {
+    padding: 1px 7px;
+    border: 1px solid var(--line);
+    border-radius: var(--radiusPill, 999px);
+    color: var(--muted);
+    font-size: 11px;
+    font-style: normal;
+    white-space: nowrap;
+  }
+
+  /* 6. Honest notes */
+  .hiwNotes {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 16px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .hiwNotes > svg {
+    align-self: flex-start;
+    margin-top: 2px;
+    color: var(--hiwHot);
+  }
+  .hiwNotes ul {
+    flex: 1 1 230px;
+    display: grid;
+    gap: 2px;
+  }
+
+  /* Tablet: diagram above, explanation below */
+  @media (max-width: 980px) {
+    .hiwFlow {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto;
+      grid-template-areas: "deck" "nodes" "trace" "panel" "hint";
+    }
+    .hiwPanel {
+      min-height: 0;
+    }
+    .hiwSafe {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .hiwWays {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .hiwWays > li {
+      grid-template-columns: auto minmax(0, 1fr);
+      grid-template-rows: auto;
+      column-gap: 14px;
+    }
+    .hiwWays > li > :not(.hiwWayIcon) {
+      grid-column: 2;
+    }
+    .hiwWays .hiwWayIcon {
+      grid-row: 1 / span 3;
+    }
+  }
+  /* Phone: one column of steps, the explanation opens under the active step */
+  @media (max-width: 640px) {
+    font-size: 14.5px;
+    .hiwHero {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .hiwHeroArt {
+      order: -1;
+      height: 150px;
+    }
+    .hiwDish {
+      width: 128px;
+      height: 128px;
+    }
+    .hiwFlow {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .hiwDeck {
+      order: -1;
+    }
+    .hiwNodes {
+      display: contents;
+    }
+    .hiwNode,
+    .hiwNode:nth-child(n) {
+      order: calc(var(--i) * 3);
+      grid-area: auto;
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      width: 100%;
+      padding: 11px 13px;
+    }
+    .hiwNode.on {
+      scale: 1;
+    }
+    .hiwPanel {
+      order: calc(var(--hiwActive) * 3 + 1);
+      padding: 16px;
+    }
+    .hiwTrace {
+      order: calc(var(--hiwActive) * 3 + 2);
+      min-height: 0;
+    }
+    .hiwHint {
+      display: none;
+    }
+    .hiwTools {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .hiwControls {
+      width: 100%;
+    }
+    .hiwCount {
+      display: none;
+    }
+    .hiwStats {
+      gap: 6px;
+    }
+    .hiwStats li {
+      padding: 4px 10px;
+      font-size: 12px;
+    }
+    .hiwStats b {
+      font-size: 15px;
+    }
+    .hiwControls .primary {
+      flex: 1;
+    }
+    .hiwDishes {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .hiwWays > li {
+      padding: 14px;
+    }
+    .hiwTry button {
+      text-align: left;
+    }
+  }
+}
+@media (max-width: 700px) {
+  .hiwDialog {
+    width: min(98vw, 560px);
+    max-height: 94svh;
+  }
+  .hiwDialog .dialogBody {
+    padding: 14px 14px 22px;
+  }
+}
+
+@keyframes hiwFloat {
+  50% {
+    transform: translateY(-7px) rotate(2deg);
+  }
+}
+@keyframes hiwBreathe {
+  50% {
+    opacity: 0.6;
+    scale: 1.08;
+  }
+}
+@keyframes hiwRide {
+  from {
+    left: -64px;
+  }
+  to {
+    left: 100%;
+  }
+}
+@keyframes hiwPing {
+  0% {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.55);
+  }
+}
+@keyframes hiwDash {
+  to {
+    stroke-dashoffset: -12;
+  }
+}
+@keyframes hiwPacket {
+  0% {
+    opacity: 0;
+    transform: translate(var(--x1), var(--y1));
+  }
+  14%,
+  86% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--x2), var(--y2));
+  }
+}
+@keyframes hiwProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes hiwIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}

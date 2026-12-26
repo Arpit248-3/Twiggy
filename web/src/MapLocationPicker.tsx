@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import L from "leaflet";
 import {StreetLayer} from "./StreetLayer";
+import { tr, useT } from "./i18n";
 import "leaflet/dist/leaflet.css";
 import { BookmarkPlus, Crosshair, Link2, MapPin, Search, ShieldAlert, X } from "lucide-react";
 
@@ -103,6 +104,7 @@ export function MapLocationPicker({
   const listboxId = useId();
   const mapHostRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const t = useT();
   const [loaded,setLoaded]=useState<L.Map|null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const fenceLayerRef = useRef<L.Circle | null>(null);
@@ -154,9 +156,9 @@ export function MapLocationPicker({
     const addrText = (data.address || data.short_address || data.display_name || "").trim();
     if (!data.serviceable) {
       const distPart = data.distance_km != null && data.nearest_city
-        ? ` (${data.distance_km} km from ${data.nearest_city})`
+        ? " " + tr("map.outside_dist", "({km} km from {city})", { km: data.distance_km, city: data.nearest_city })
         : "";
-      const msg = `Outside our 6 serviceable cities${distPart} — choose a pin in Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, or Pune, or use a city demo pin.`;
+      const msg = tr("map.outside", "Outside our 6 serviceable cities{dist} — choose a pin in Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, or Pune, or use a city demo pin.", { dist: distPart });
       setOutOfBoundsMsg(msg);
       onSvcRef.current?.(false);
     } else {
@@ -174,7 +176,7 @@ export function MapLocationPicker({
       distanceKm: data.distance_km,
     });
     if (data.degraded && !addrText) {
-      setStatusNote("Map geocoder temporarily offline — coordinates updated locally.");
+      setStatusNote(tr("map.geocoder_offline", "Map geocoder temporarily offline — coordinates updated locally."));
     } else {
       setStatusNote("");
     }
@@ -182,17 +184,17 @@ export function MapLocationPicker({
 
   async function reverseCoordinate(nextLat: number, nextLng: number) {
     setLocating(true);
-    setStatusNote("Looking up address for dropped pin…");
+    setStatusNote(tr("map.looking_up", "Looking up address for dropped pin…"));
     try {
       const resp = await fetch(`/api/location/reverse?lat=${encodeURIComponent(nextLat)}&lng=${encodeURIComponent(nextLng)}`);
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        setStatusNote(typeof body?.detail === "string" ? body.detail : "Could not resolve dropped pin.");
+        setStatusNote(typeof body?.detail === "string" ? body.detail : tr("map.resolve_failed", "Could not resolve dropped pin."));
         return;
       }
       applyGeoPayload(body);
     } catch {
-      setStatusNote("Offline — coordinates updated locally.");
+      setStatusNote(tr("map.offline", "Offline — coordinates updated locally."));
     } finally {
       setLocating(false);
     }
@@ -329,7 +331,7 @@ export function MapLocationPicker({
       fillOpacity: 1,
       weight: 2,
     })
-      .bindTooltip(`Start: ${corridor.start.label}`)
+      .bindTooltip(tr("map.start", "Start: {label}", { label: corridor.start.label }))
       .addTo(group);
 
     L.circleMarker([corridor.end.lat, corridor.end.lng], {
@@ -339,7 +341,7 @@ export function MapLocationPicker({
       fillOpacity: 1,
       weight: 3,
     })
-      .bindTooltip(`Destination: ${corridor.end.label}`)
+      .bindTooltip(tr("map.destination", "Destination: {label}", { label: corridor.end.label }))
       .addTo(group);
 
     for (const stop of corridor.restaurants) {
@@ -350,7 +352,7 @@ export function MapLocationPicker({
         fillOpacity: 0.95,
         weight: 2,
       }).addTo(group);
-      m.bindTooltip(`${stop.name} · ${stop.detour_km} km detour · ${stop.route_progress_pct}% · ${stop.eta_min} min`);
+      m.bindTooltip(tr("map.stop_tooltip", "{name} · {km} km detour · {pct}% · {eta} min", { name: stop.name, km: stop.detour_km, pct: stop.route_progress_pct, eta: stop.eta_min }));
       m.on("click", () => onStopRef.current?.(stop.restaurant_id));
     }
 
@@ -408,11 +410,11 @@ export function MapLocationPicker({
 
   function handleGPS() {
     if (!("geolocation" in navigator)) {
-      setStatusNote("Browser GPS unavailable here — search an address or drop a pin on the map.");
+      setStatusNote(tr("map.gps_unavailable", "Browser GPS unavailable here — search an address or drop a pin on the map."));
       return;
     }
     setLocating(true);
-    setStatusNote("Requesting browser GPS fix…");
+    setStatusNote(tr("map.gps_requesting", "Requesting browser GPS fix…"));
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         void reverseCoordinate(pos.coords.latitude, pos.coords.longitude);
@@ -422,8 +424,8 @@ export function MapLocationPicker({
         const denied = err.code === 1;
         setStatusNote(
           denied
-            ? "Location permission denied — search an area or click directly on the map."
-            : "GPS signal unavailable — search a landmark or drag the pin manually.",
+            ? tr("map.gps_denied", "Location permission denied — search an area or click directly on the map.")
+            : tr("map.gps_no_signal", "GPS signal unavailable — search a landmark or drag the pin manually."),
         );
       },
       { enableHighAccuracy: false, timeout: 7000, maximumAge: 60000 },
@@ -434,7 +436,7 @@ export function MapLocationPicker({
     const val = linkInput.trim();
     if (!val) return;
     setLocating(true);
-    setStatusNote("Parsing link or coordinates…");
+    setStatusNote(tr("map.parsing", "Parsing link or coordinates…"));
     try {
       const resp = await fetch("/api/location/parse-link", {
         method: "POST",
@@ -443,14 +445,14 @@ export function MapLocationPicker({
       });
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        setStatusNote(typeof body?.detail === "string" ? body.detail : "Invalid map link or coordinates.");
+        setStatusNote(typeof body?.detail === "string" ? body.detail : tr("map.invalid_link", "Invalid map link or coordinates."));
         return;
       }
       applyGeoPayload(body);
       setShowLinkBox(false);
       setLinkInput("");
     } catch {
-      setStatusNote("Could not parse map link right now.");
+      setStatusNote(tr("map.parse_failed", "Could not parse map link right now."));
     } finally {
       setLocating(false);
     }
@@ -463,9 +465,9 @@ export function MapLocationPicker({
     try {
       await onSaveSpot(nick);
       setSpotNickname("");
-      setStatusNote(`Saved spot "${nick}" for quick chat & map selection.`);
+      setStatusNote(tr("map.spot_saved", "Saved spot \"{name}\" for quick chat & map selection.", { name: nick }));
     } catch (e) {
-      setStatusNote(e instanceof Error ? e.message : "Could not save spot.");
+      setStatusNote(e instanceof Error ? e.message : tr("map.spot_save_failed", "Could not save spot."));
     } finally {
       setSavingSpot(false);
     }
@@ -476,7 +478,7 @@ export function MapLocationPicker({
       {!hideSearch && (
         <div className="mapSearchBox">
           <label className="mapSearchLabel">
-            Search area, street, or landmark
+            {t("map.search_label", "Search area, street, or landmark")}
             <div className="mapSearchRow">
               <Search size={15} aria-hidden="true" className="mapSearchIcon" />
               <input
@@ -486,7 +488,7 @@ export function MapLocationPicker({
                 aria-expanded={openResults && results.length > 0}
                 aria-controls={listboxId}
                 aria-activedescendant={activeIdx >= 0 ? `${listboxId}-${activeIdx}` : undefined}
-                placeholder={address ? `Search near ${address.slice(0, 38)}…` : "e.g. Indiranagar, Koramangala, Bandra"}
+                placeholder={address ? t("map.search_near", "Search near {address}…", { address: address.slice(0, 38) }) : t("map.search_placeholder", "e.g. Indiranagar, Koramangala, Bandra")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onFocus={() => {
@@ -513,7 +515,7 @@ export function MapLocationPicker({
             </div>
           </label>
           {openResults && results.length > 0 && (
-            <ul id={listboxId} role="listbox" aria-label="Matching delivery locations" className="mapSuggestList">
+            <ul id={listboxId} role="listbox" aria-label={t("map.suggest_aria", "Matching delivery locations")} className="mapSuggestList">
               {results.map((item, idx) => (
                 <li
                   key={`${item.lat}-${item.lng}-${idx}`}
@@ -531,8 +533,8 @@ export function MapLocationPicker({
                     <b>{item.short_address || item.display_name}</b>
                     <small style={{ margin: 0 }}>
                       {item.serviceable && item.resolved_city
-                        ? `${item.resolved_city} · serviceable`
-                        : `Outside 6 cities${item.nearest_city ? ` (nearest: ${item.nearest_city})` : ""}`}
+                        ? t("map.serviceable", "{city} · serviceable", { city: item.resolved_city })
+                        : t("map.outside_short", "Outside 6 cities") + (item.nearest_city ? " " + t("map.nearest", "(nearest: {city})", { city: item.nearest_city }) : "")}
                     </small>
                   </div>
                 </li>
@@ -546,28 +548,28 @@ export function MapLocationPicker({
         ref={mapHostRef}
         className={"mapPickerCanvas" + (compact ? " compact" : "")}
         role="region"
-        aria-label={corridor ? "Corridor route map" : areaFence ? "Area fence map" : "Interactive delivery pin map"}
-        title={GOOGLE_MAPS_API_KEY ? "Interactive map (Google Maps key detected)" : "Interactive pin picker"}
+        aria-label={corridor ? t("map.corridor_aria", "Corridor route map") : areaFence ? t("map.fence_aria", "Area fence map") : t("map.pin_aria", "Interactive delivery pin map")}
+        title={GOOGLE_MAPS_API_KEY ? t("map.title_google", "Interactive map (Google Maps key detected)") : t("map.title", "Interactive pin picker")}
       />
       <StreetLayer map={loaded}/>
 
       {!corridor && (
         <div className="pair" style={{ marginBlock: "8px 4px" }}>
           <button type="button" onClick={handleGPS} disabled={locating}>
-            <Crosshair size={14} /> Use my current location
+            <Crosshair size={14} /> {t("map.use_location", "Use my current location")}
           </button>
           <button type="button" onClick={() => setShowLinkBox((x) => !x)}>
-            <Link2 size={14} /> Paste Maps link / coords
+            <Link2 size={14} /> {t("map.paste_link", "Paste Maps link / coords")}
           </button>
-          {(searching || locating) && <small style={{ margin: 0 }}>Searching…</small>}
+          {(searching || locating) && <small style={{ margin: 0 }}>{t("common.searching", "Searching…")}</small>}
         </div>
       )}
 
       {showLinkBox && (
         <div className="customTagRow" style={{ marginTop: "6px" }}>
           <input
-            aria-label="Google Maps link or coordinates"
-            placeholder="Paste Maps URL or 12.9716, 77.5946"
+            aria-label={t("map.link_aria", "Google Maps link or coordinates")}
+            placeholder={t("map.link_placeholder", "Paste Maps URL or 12.9716, 77.5946")}
             value={linkInput}
             onChange={(e) => setLinkInput(e.target.value)}
             onKeyDown={(e) => {
@@ -582,18 +584,18 @@ export function MapLocationPicker({
             }}
           />
           <button type="button" onClick={() => void handleParseLink()} disabled={locating}>
-            Apply pin
+            {t("map.apply_pin", "Apply pin")}
           </button>
         </div>
       )}
 
       {(onSaveSpot || (spots && spots.length > 0)) && (
-        <div className="savedSpotsStrip" aria-label="Saved informal spot nicknames">
+        <div className="savedSpotsStrip" aria-label={t("map.spots_aria", "Saved informal spot nicknames")}>
           {onSaveSpot && (
             <div className="customTagRow">
               <input
-                aria-label="Save current pin as nickname"
-                placeholder="Nickname current pin (e.g. College Gate, Hostel)"
+                aria-label={t("map.save_spot_aria", "Save current pin as nickname")}
+                placeholder={t("map.spot_placeholder", "Nickname current pin (e.g. College Gate, Hostel)")}
                 maxLength={60}
                 value={spotNickname}
                 onChange={(e) => setSpotNickname(e.target.value)}
@@ -609,7 +611,7 @@ export function MapLocationPicker({
                 disabled={savingSpot || !spotNickname.trim()}
                 onClick={() => void submitSpot()}
               >
-                <BookmarkPlus size={14} /> Save spot
+                <BookmarkPlus size={14} /> {t("map.save_spot", "Save spot")}
               </button>
             </div>
           )}
@@ -633,7 +635,7 @@ export function MapLocationPicker({
                     <button
                       type="button"
                       className="customTagRemove"
-                      aria-label={`Delete spot ${sp.nickname}`}
+                      aria-label={t("map.delete_spot_aria", "Delete spot {name}", { name: sp.nickname })}
                       onClick={() => void onDeleteSpot(sp.id)}
                     >
                       <X size={13} />

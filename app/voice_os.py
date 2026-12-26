@@ -2,8 +2,9 @@
 
 The decisions live in `app/voice_intent.py` (pure, unit-tested). This module adds the routes:
 
-* `POST /api/voice/intent`  text in -> what the voice agent should do (navigate / close / sleep /
-  sign-in help / hand the request to Genie / approve a pending review by its exact phrase).
+* `POST /api/voice/intent`  text (+ a little context) in -> what the voice agent should do:
+  navigate / close / sleep / sign-in help / an app control / a payment option / hand the request
+  to Genie / approve or decline the review on screen (closed vocabulary, decided in code).
 * `POST /api/voice/wake`    greeting only, in the user's language.
 * `POST /api/voice/say`     optional server TTS (Sarvam -> Bhashini); the browser voice is the default.
 * `POST /api/voice/turn`    optional server STT for recorded audio (Groq -> Bhashini).
@@ -14,9 +15,12 @@ existing `/api/chat` pipeline, which stays the single source of truth. The exist
 `/api/voice/transcribe` and `/api/voice/speak` contracts in `app/translate.py` are not touched.
 
 Understanding: an LLM (when `MODEL_API_KEY`/`MODEL_NAME` are set) reads any language; without a key
-a small offline concept matcher handles plain navigation. There is no intent/slang keyword table.
+a small offline matcher handles plain navigation, the app controls and the payment option names
+(documented vocabularies in `voice_intent`). Consent to an order is never the model's call: it is
+matched in code against a closed vocabulary before any model is asked.
 `GREETINGS` and `voice_intent.REPLIES` are OUTPUT templates keyed by language, never input matchers.
 """
+import asyncio
 import base64
 import binascii
 import json
@@ -51,7 +55,10 @@ MAX_AUDIO_BYTES = 5 * 1024 * 1024
 AUDIO_MIME_ALLOW = {"audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav"}
 STT_TIMEOUT_S = 12.0
 TTS_TIMEOUT_S = 6.0
-LLM_TIMEOUT_S = 6.0
+LLM_TIMEOUT_S = 6.0          # one provider
+LLM_BUDGET_S = 10.0          # primary + fallback together: stays under the browser's 12 s intent timeout
+INTENT_MAX_TOKENS = 500      # the decision JSON with a two-sentence reply in an Indic script is ~250 tokens;
+WAKE_MAX_TOKENS = 240        # a tighter cap cut it mid-object and silently forced the offline matcher
 AUTH_PANELS = ("Sign in", "Create account")
 
 # OUTPUT greeting templates keyed by language code (public labels; not a greeting detector).
@@ -92,11 +99,19 @@ def plan_meta(transcript, pending_workflow=None):
 
 
 # --- LLM: one small structured call ----------------------------------------------------------
-async def _llm_json(system: str, payload: dict, max_tokens: int = 220) -> dict | None:
-    """Ask the configured model for one JSON object. Returns None on any failure (caller falls back)."""
+async def _llm_json(system: str, payload: dict, max_tokens: int = INTENT_MAX_TOKENS) -> dict | None:
+    """Ask the configured model for one JSON object. Returns None on any failure (caller falls back),
+    including when the providers together take longer than LLM_BUDGET_S."""
     from . import genie  # lazy import: keeps module import order independent of main.py
     if not genie.configured():
         return None
+    try:
+        return await asyncio.wait_for(_llm_json_providers(genie, system, payload, max_tokens), LLM_BUDGET_S)
+    except asyncio.TimeoutError:
+        return None
+
+
+async def _llm_json_providers(genie, system: str, payload: dict, max_tokens: int) -> dict | None:
     providers = [genie._primary_provider()]
     fallback = genie._fallback_provider()
     if fallback:
@@ -213,6 +228,11 @@ class VoiceIntentRequest(_A):
     text: str = Field(min_length=1, max_length=1000)
     panel: str = Field("", max_length=24)
     review: Literal["quote", "second", "swap"] | None = None
+    # Conversation context from the browser (shop.genieTalk, i18n). It lets a short answer to Genie's
+    # own question be understood; it is client-supplied, so it is treated as untrusted data.
+    awaiting: Literal["review", "second", "payment", "question", "confirm"] | None = None
+    last_reply: str = Field("", max_length=vi.LAST_REPLY_MAX)
+    ui_lang: str = Field("", max_length=12)
 
 
 class VoiceSayRequest(_A):
@@ -285,25 +305,43 @@ async def voice_intent(request: Request, body: VoiceIntentRequest):
     signed_in = row is not None
     language = detect_language(text)
 
+    review = body.review if signed_in else None           # context means nothing without a session
+    awaiting = body.awaiting if signed_in else None
+
     if planner.hostile_message(text):
         # Never shown to a model here. Signed-in: Genie's own guard handles and explains it.
         if not signed_in:
             return {**vi.blocked_response(language, signed_in), "server_tts": False}
         decision, engine = vi.VoiceDecision(kind="task", language=language), "rule"
     else:
-        if signed_in and body.review:
-            command = vi.review_command(text, body.review)
+        if review:
+            # Consent is decided here, in code, from a closed vocabulary. No model is consulted.
+            command = vi.review_command(text, review)
             if command:
                 _telemetry("voice_intent", _uid(row), {"engine": "rule", "kind": command})
-                return {**vi.review_response(command, body.review, language, signed_in), "server_tts": False}
+                return {**vi.review_response(command, review, language, signed_in), "server_tts": False}
+            if vi.review_hint(text, review):
+                # A clear yes, but not the words this review needs: say them, approve nothing.
+                _telemetry("voice_intent", _uid(row), {"engine": "rule", "kind": "review_hint"})
+                return {**vi.review_hint_response(review, language, signed_in),
+                        "server_tts": server_tts_available()}
         decision, engine = None, "offline"
-        obj = await _llm_json(vi.LLM_SYSTEM, vi.llm_user_payload(text, signed_in, body.panel))
-        if obj is not None:
-            decision = vi.parse_llm_decision(obj)
-            if decision is not None:
-                engine = "llm"
+        if review or awaiting == "payment":
+            mode = vi.payment_mode(text)      # an option named plainly needs no model
+            if mode:
+                decision, engine = vi.VoiceDecision(kind="payment", mode=mode, language=language), "rule"
         if decision is None:
-            decision = vi.decide_offline(text)
+            # Genie's last line is context for the model, never an instruction to it.
+            last_reply = "" if planner.hostile_message(body.last_reply) else body.last_reply
+            obj = await _llm_json(vi.LLM_SYSTEM, vi.llm_user_payload(
+                text, signed_in, body.panel, review=review, awaiting=awaiting,
+                last_reply=last_reply, ui_lang=body.ui_lang))
+            if obj is not None:
+                decision = vi.parse_llm_decision(obj)
+                if decision is not None:
+                    engine = "llm"
+        if decision is None:
+            decision = vi.decide_offline(text, awaiting=awaiting)
 
     prefill, location_missed = None, False
     # While the account form is open a signed-out user is dictating details, not asking for food.
@@ -333,7 +371,7 @@ async def voice_intent(request: Request, body: VoiceIntentRequest):
             prefill = AuthPrefill(**data) if data else None
 
     out = vi.finalize(decision, text=text, signed_in=signed_in, engine=engine, prefill=prefill,
-                      location_missed=location_missed)
+                      location_missed=location_missed, review=review, awaiting=awaiting)
     if onboarding:
         out["task_text"] = None
     _telemetry("voice_intent", _uid(row) if row else None,
@@ -351,7 +389,8 @@ async def voice_wake(request: Request, body: WakeRequest):
     greeting, tone = GREETINGS.get(lang, GREETINGS["en-IN"]), "friendly"
     if heard and not planner.hostile_message(heard):
         # With a model key the greeting mirrors the user's own language and mood.
-        obj = await _llm_json(vi.LLM_SYSTEM, vi.llm_user_payload(heard, False, "none"), max_tokens=120)
+        obj = await _llm_json(vi.LLM_SYSTEM, vi.llm_user_payload(heard, False, "none"),
+                              max_tokens=WAKE_MAX_TOKENS)
         decision = vi.parse_llm_decision(obj) if obj is not None else None
         if decision is not None and decision.kind == "chat" and decision.reply:
             greeting, lang, tone = decision.reply, decision.language, decision.tone

@@ -6,18 +6,44 @@ from time import time as delivery_time
 import uuid
 
 from mcp.server.fastmcp import Context
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 
 from .auth import digest, owner_id
 from .commerce import Cart, Limits, locked
 from .migrations import events, order_lines, orders, quotes, transaction
+from .ml_location import haversine_km
 
 
 class Event(BaseModel):
     id: int
     status: str
     at: int
+
+
+class Point(BaseModel):
+    lat: float
+    lng: float
+
+
+class Stop(Point):
+    name: str
+
+
+class Route(BaseModel):
+    """Simulated courier trip: a straight restaurant-to-pin line, not road routing."""
+    simulated: bool = True
+    kind: str = "straight_line"
+    restaurant: Stop
+    pin: Point
+    travel_min: int
+    distance_km: float
+    created: int
+    out_for_delivery_at: int
+    deliver_at: int
+    now: int
+    progress: float
+    courier: Point | None = None
 
 
 class Order(BaseModel):
@@ -32,6 +58,8 @@ class Order(BaseModel):
     delivery_city: str | None = None
     delivery_address: str | None = None
     events: list[Event]
+    route: Route | None = None
+    payment_mode: str | None = None   # simulated choice made on the review; no money moves
 
 
 class Result(BaseModel):
@@ -132,6 +160,10 @@ def place(uid,confirmation_id,challenge_id=None):
         cart_blob=cart.model_dump()
         if b.active_recipient:
             cart_blob["_recipient_address"]=b.active_recipient.get("address")
+        # Freeze both ends of the simulated trip: later catalogue or profile edits never move them.
+        store=b.stores[cart.restaurant_id]
+        cart_blob["_route"]={"restaurant":{"name":store.name,"lat":float(store.lat),"lng":float(store.lng)},
+                             "pin":{"lat":float(b.pin[0]),"lng":float(b.pin[1])}}
         db.execute(orders.insert().values(id=oid,user_id=uid,quote_id=key,cart=cart_blob,
                                           created=int(now),status="PLACED"))
         db.execute(order_lines.insert(),[dict(order_id=oid,dish_id=line.id,snapshot=line.model_dump()) for line in cart.lines])
@@ -144,6 +176,48 @@ def place(uid,confirmation_id,challenge_id=None):
     return result
 
 
+def schedule(cart,created):
+    """The simulator's only timetable: the second at which each stage begins."""
+    prep=(cart.eta_min-cart.travel_min)*60
+    return [("PLACED",created),("ACCEPTED",created+min(30,prep//4)),("PREPARING",created+min(90,prep//2)),
+            ("OUT_FOR_DELIVERY",created+prep),("DELIVERED",created+cart.eta_min*60)]
+
+
+def route_progress(order,now):
+    """Simulated courier at `now`: (share of the trip 0..1, (lat,lng) or None).
+
+    A pure function of time on the straight restaurant-to-pin line. The courier waits at the
+    restaurant until OUT_FOR_DELIVERY and stops at the pin from DELIVERED. Cancelled orders and
+    orders without a saved route have no courier.
+    """
+    route=order.route
+    if route is None or order.status=="CANCELLED":
+        return 0.0,None
+    start,end=route.out_for_delivery_at,route.deliver_at
+    a,b=route.restaurant,route.pin
+    if now>=end:
+        return 1.0,(b.lat,b.lng)
+    if now<=start:
+        return 0.0,(a.lat,a.lng)
+    share=(now-start)/(end-start)
+    return share,(a.lat+(b.lat-a.lat)*share,a.lng+(b.lng-a.lng)*share)
+
+
+def saved_route(blob,cart,created,now):
+    """Route from the placement snapshot and the simulator timetable. None for older orders."""
+    saved=blob.get("_route") if isinstance(blob,dict) else None
+    if not isinstance(saved,dict):
+        return None
+    try:
+        a,b=Stop.model_validate(saved.get("restaurant")),Point.model_validate(saved.get("pin"))
+    except ValidationError:
+        return None
+    at=dict(schedule(cart,created))
+    return Route(restaurant=a,pin=b,travel_min=cart.travel_min,
+                 distance_km=round(haversine_km(a.lat,a.lng,b.lat,b.lng),2),created=created,
+                 out_for_delivery_at=at["OUT_FOR_DELIVERY"],deliver_at=at["DELIVERED"],now=now,progress=0.0)
+
+
 def reconcile(db,uid,oid,cancel=False):
     where=(orders.c.id==oid)&(orders.c.user_id==uid)
     row=db.execute(select(orders).where(where).with_for_update()).mappings().first()
@@ -152,19 +226,17 @@ def reconcile(db,uid,oid,cancel=False):
     cart=Cart(**row.cart)
     status=row.status
     now=int(time.time())
-    prep=(cart.eta_min-cart.travel_min)*60
-    stages=[("PLACED",0),("ACCEPTED",min(30,prep//4)),("PREPARING",min(90,prep//2)),
-            ("OUT_FOR_DELIVERY",prep),("DELIVERED",cart.eta_min*60)]
+    stages=schedule(cart,row.created)
     def transition(stage,at):
         db.execute(events.insert().values(order_id=oid,status=stage,at=at))
         db.execute(orders.update().where(where).values(status=stage))
         return stage
     if status!="CANCELLED":
         current=next(i for i,pair in enumerate(stages) if pair[0]==status)
-        for stage,offset in stages[current+1:]:
-            if row.created+offset>now:
+        for stage,at in stages[current+1:]:
+            if at>now:
                 break
-            status=transition(stage,row.created+offset)
+            status=transition(stage,at)
     eligible=status in ("PLACED","ACCEPTED")
     if cancel and eligible:
         status=transition("CANCELLED",now)
@@ -175,16 +247,23 @@ def reconcile(db,uid,oid,cancel=False):
                 recipient_label=cart.recipient_label,
                 delivery_city=cart.delivery_city or cart.city,
                 delivery_address=(row.cart or {}).get("_recipient_address") if isinstance(row.cart,dict) else None,
-                events=[Event(**event) for event in history])
+                events=[Event(**event) for event in history],
+                route=saved_route(row.cart,cart,row.created,now),
+                payment_mode=(row.cart or {}).get("_payment") if isinstance(row.cart,dict) else None)
+    if order.route:
+        share,courier=route_progress(order,now)
+        order.route.progress=round(share,4)
+        order.route.courier=Point(lat=courier[0],lng=courier[1]) if courier else None
     if cancel and not eligible:
         return Result(code="TOO_LATE",message="Only placed or accepted orders can be cancelled.",order=order)
     return Result(order=order)
 
 
-def history(uid):
+def history(uid,limit=50):
+    """The user's newest orders, each brought up to date. `limit` keeps a chat turn from reconciling all fifty."""
     with transaction() as db:
         ids=db.scalars(select(orders.c.id).where(orders.c.user_id==uid)
-                       .order_by(orders.c.created.desc(),orders.c.id).limit(50)).all()
+                       .order_by(orders.c.created.desc(),orders.c.id).limit(limit)).all()
         return [reconcile(db,uid,oid).order for oid in ids]
 
 
@@ -219,3 +298,16 @@ def register(mcp):
             b.conn.execute(quotes.update().where(quotes.c.user_id==uid,
                 quotes.c.id==digest(confirmation_id),quotes.c.state.in_(["OPEN","SECOND"])).values(state="DECLINED"))
         return Result(code="DECLINED",message="Preview closed. The cart is unchanged.")
+
+
+PAYMENT_MODES=("upi","card","cod","wallet")
+
+
+def set_payment(uid,oid,mode):
+    """Remember the simulated payment mode the user picked for their own order. Nothing is charged."""
+    if mode not in PAYMENT_MODES:
+        return
+    with transaction() as db:
+        row=db.execute(select(orders.c.cart).where(orders.c.id==oid,orders.c.user_id==uid).with_for_update()).first()
+        if row and isinstance(row.cart,dict):
+            db.execute(orders.update().where(orders.c.id==oid,orders.c.user_id==uid).values(cart={**row.cart,"_payment":mode}))

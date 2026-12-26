@@ -1,5 +1,6 @@
 import L from "leaflet";
 import {useEffect,useState} from "react";
+import {useT} from "./i18n";
 
 // A projection of the Leaflet grid, with no third-party requests or invented streets.
 class CoordinateGrid extends L.GridLayer {
@@ -13,6 +14,7 @@ class CoordinateGrid extends L.GridLayer {
 }
 
 export function StreetLayer({map}:{map:L.Map|null}){
+  const t=useT();
   const [streets,setStreets]=useState(false);
   const [failed,setFailed]=useState(false);
   useEffect(()=>{
@@ -27,8 +29,8 @@ export function StreetLayer({map}:{map:L.Map|null}){
   },[map,streets]);
   return <div className="shop streetLayer">
     <button type="button" disabled={!map} aria-pressed={streets} onClick={()=>{setStreets(!streets);setFailed(false)}}>
-      {streets?"Use coordinate grid":"Load street map"}
+      {streets?t("street.use_grid","Use coordinate grid"):t("street.load","Load street map")}
     </button>
-    <small>{failed?"Street map unavailable. Pins still work.":"Street maps share the visible area with OpenStreetMap."}</small>
+    <small>{failed?t("street.unavailable","Street map unavailable. Pins still work."):t("street.note","Street maps share the visible area with OpenStreetMap.")}</small>
   </div>
 }

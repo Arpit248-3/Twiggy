@@ -1,0 +1,547 @@
+"""Genie brain v2: the model proposes tool calls, the server decides and phrases only verified facts.
+
+Plans are scripted here exactly as the planner would return them, so every assertion is about
+what the server did with a proposal, never about what a model happened to say.
+"""
+import json
+import os
+import uuid
+from unittest.mock import patch
+
+import httpx
+
+from tests.support import RealService
+
+
+def plan(*actions, domain="search", language="en-IN"):
+    return dict(intent_domain=domain, detected_language=language, detected_tone="friendly",
+                preserve_pending_workflow=False, actions=list(actions))
+
+
+class BrainV2(RealService):
+    def setUp(self):
+        self.a, _ = self.account()
+
+    def ask(self, text, proposal=None, **kwargs):
+        from app.genie import Session
+        body = dict(request_id=str(uuid.uuid4()), text=text, **kwargs)
+        if proposal is None:
+            r = self.a.post("/api/chat", json=body)
+        else:
+            with patch.dict(os.environ, MODEL_API_KEY="unused", MODEL_NAME="offline", GENIE_NARRATE="0"), \
+                    patch.object(Session, "structured_plan", return_value=json.dumps(proposal)):
+                r = self.a.post("/api/chat", json=body)
+        self.assertEqual(r.status_code, 200)
+        rows = [json.loads(line) for line in r.text.splitlines()]
+        self.assertFalse([e for e in rows if e["type"] == "error"])
+        return rows
+
+    def said(self, rows):
+        return " ".join(e["delta"] for e in rows if e["type"] == "text")
+
+    def profile(self):
+        return self.a.get("/api/profile").json()["profile"]
+
+    def limits(self):
+        return self.tool(self.a, "view_cart")["limits"]
+
+    # ---- checkout -----------------------------------------------------------------------
+    def test_place_my_order_opens_the_cart_with_a_review(self):
+        self.tool(self.a, "add_to_cart", dish_id="D0001")
+        rows = self.ask("place my order", plan(dict(kind="cart_action", operation="confirm"), domain="cart_checkout"))
+        kinds = [e["type"] for e in rows]
+        self.assertIn("review", kinds)
+        self.assertIn(dict(type="ui_command", command="open_cart", value=""), rows)
+        self.assertFalse(self.a.get("/api/orders").json())
+
+    def test_without_a_model_checkout_words_still_open_the_review(self):
+        self.tool(self.a, "add_to_cart", dish_id="D0001")
+        for text in ("place my order", "checkout", "order kar do"):
+            with self.subTest(text=text):
+                rows = self.ask(text)   # no model configured: the offline brain plans the turn
+                self.assertIn("review", [e["type"] for e in rows])
+                self.assertIn(dict(type="ui_command", command="open_cart", value=""), rows)
+                self.assertNotIn("search_restaurants", [e.get("name") for e in rows])
+        self.assertFalse(self.a.get("/api/orders").json())
+
+    def test_without_a_model_app_requests_are_not_dish_searches(self):
+        expected = {"open my profile": "open_profile", "show my cart": "open_cart", "make it full screen": "maximize",
+                    "open my orders": "open_orders"}
+        for text, command in expected.items():
+            with self.subTest(text=text):
+                rows = self.ask(text)
+                self.assertIn(command, [e.get("command") for e in rows if e["type"] == "ui_command"])
+                self.assertNotIn("search_restaurants", [e.get("name") for e in rows])
+        for text in ("hello", "repeat that"):
+            with self.subTest(text=text):
+                self.assertTrue(self.said(self.ask(text)))   # an answer, not "Genie is offline"
+
+    def test_no_translation_notice_when_the_model_reads_the_language_itself(self):
+        rows = self.ask("पनीर दिखाओ", plan(dict(kind="search_recommend", queries=["paneer"]), language="hi-IN"))
+        self.assertFalse([e for e in rows if e["type"] == "notice" and "Bhashini" in e.get("message", "")])
+
+    def test_checkout_with_empty_cart_explains_instead_of_reviewing(self):
+        rows = self.ask("place my order", plan(dict(kind="cart_action", operation="confirm"), domain="cart_checkout"))
+        self.assertNotIn("review", [e["type"] for e in rows])
+        self.assertIn("empty", self.said(rows).casefold())
+
+    def test_payment_mode_is_remembered_for_the_review(self):
+        self.tool(self.a, "add_to_cart", dish_id="D0001")
+        rows = self.ask("pay by upi", plan(dict(kind="cart_action", operation="confirm", payment_mode="upi"),
+                                           domain="cart_checkout"))
+        self.assertIn(dict(type="ui_command", command="payment", value="upi"), rows)
+
+    def test_choosing_payment_on_an_open_review_keeps_that_review(self):
+        self.tool(self.a, "add_to_cart", dish_id="D0001")
+        first = next(e for e in self.ask("place my order", plan(dict(kind="cart_action", operation="confirm"),
+                                                               domain="cart_checkout")) if e["type"] == "review")
+        rows = self.ask("pay by card", plan(dict(kind="cart_action", operation="confirm", payment_mode="card"),
+                                            domain="cart_checkout"))
+        self.assertNotIn("decline_order", [e.get("name") for e in rows])
+        self.assertEqual(next(e for e in rows if e["type"] == "review")["id"], first["id"])
+        self.assertIn(dict(type="ui_command", command="payment", value="card"), rows)
+        self.assertEqual(self.a.get("/api/genie").json()["review"]["id"], first["id"])
+
+    def test_a_status_question_keeps_the_open_review(self):
+        self.tool(self.a, "add_to_cart", dish_id="D0001")
+        self.ask("place my order", plan(dict(kind="cart_action", operation="confirm"), domain="cart_checkout"))
+        self.assertTrue(self.a.get("/api/genie").json()["review"])
+        self.ask("what is in my cart?", plan(dict(kind="cart_action", operation="view"), domain="cart_checkout"))
+        self.assertTrue(self.a.get("/api/genie").json()["review"])
+        self.ask("actually show me dosa", plan(dict(kind="search_recommend", query="dosa")))
+        self.assertFalse(self.a.get("/api/genie").json()["review"])
+
+    # ---- profile ------------------------------------------------------------------------
+    def test_loosening_diet_waits_for_a_yes(self):
+        rows = self.ask("change my diet to non veg",
+                        plan(dict(kind="update_profile_or_targets", diet="nonveg"), domain="profile_edit"))
+        self.assertEqual(self.profile()["diet"], "veg")
+        self.assertIn("?", self.said(rows))
+        self.assertEqual(rows[-1]["pending_workflow"]["kind"], "profile_change_confirm")
+        self.ask("yes")
+        self.assertEqual(self.profile()["diet"], "nonveg")
+
+    def test_a_no_cancels_the_pending_profile_change(self):
+        self.ask("non veg", plan(dict(kind="update_profile_or_targets", diet="nonveg"), domain="profile_edit"))
+        rows = self.ask("no")
+        self.assertEqual(self.profile()["diet"], "veg")
+        self.assertIsNone(rows[-1]["pending_workflow"])
+
+    def test_the_model_can_answer_a_pending_profile_question(self):
+        self.ask("non veg", plan(dict(kind="update_profile_or_targets", diet="nonveg"), domain="profile_edit"))
+        self.ask("haan bilkul kar do", plan(dict(kind="answer_pending", decision="yes"), domain="workflow_control"))
+        self.assertEqual(self.profile()["diet"], "nonveg")
+
+    def test_an_answer_without_a_question_changes_nothing(self):
+        self.tool(self.a, "add_to_cart", dish_id="D0001")
+        rows = self.ask("yes do it", plan(dict(kind="answer_pending", decision="yes"), domain="workflow_control"))
+        self.assertFalse(self.a.get("/api/orders").json())
+        self.assertNotIn("place_order", [e.get("name") for e in rows])
+
+    def test_tightening_applies_at_once_and_says_what_changed(self):
+        b, _ = self.account(diet="nonveg", allergens=[])
+        self.a = b
+        rows = self.ask("make me vegetarian and add a milk allergy",
+                        plan(dict(kind="update_profile_or_targets", diet="veg", add_allergens=["milk"]),
+                             domain="profile_edit"))
+        self.assertEqual(self.profile()["diet"], "veg")
+        self.assertIn("dairy", self.profile()["allergens"])
+        self.assertIn("dairy", self.said(rows))
+
+    def test_no_change_is_reported_honestly(self):
+        rows = self.ask("make me veg", plan(dict(kind="update_profile_or_targets", diet="veg"), domain="profile_edit"))
+        self.assertIn("already", self.said(rows).casefold())
+        self.assertNotIn("Updated", self.said(rows))
+
+    def test_allergy_removal_accepts_everyday_words_and_needs_a_yes(self):
+        self.ask("I am not allergic to peanuts anymore",
+                 plan(dict(kind="update_profile_or_targets", request_remove_allergens=["peanuts"]), domain="profile_edit"))
+        self.assertIn("peanut", self.profile()["allergens"])
+        self.ask("yes")
+        self.assertNotIn("peanut", self.profile()["allergens"])
+
+    def test_profile_budget_lowers_at_once_and_raises_after_a_yes(self):
+        self.ask("budget 300", plan(dict(kind="update_profile_or_targets", profile_budget=300), domain="profile_edit"))
+        self.assertEqual(self.profile()["budget"], 300)
+        self.ask("budget 900", plan(dict(kind="update_profile_or_targets", profile_budget=900), domain="profile_edit"))
+        self.assertEqual(self.profile()["budget"], 300)
+        self.ask("yes")
+        self.assertEqual(self.profile()["budget"], 900)
+
+    # ---- limits and search ----------------------------------------------------------------
+    def test_a_new_price_replaces_the_previous_one(self):
+        self.ask("under 300", plan(dict(kind="search_recommend", max_budget=300)))
+        self.assertEqual(self.limits()["budget"], 300)
+        rows = self.ask("ok under 450", plan(dict(kind="search_recommend", max_budget=450)))
+        self.assertEqual(self.limits()["budget"], 450)
+        picks = rows[-1]["working_memory_summary"]["last_suggestions"]
+        self.assertTrue(picks)
+        self.assertTrue(all(d["price"] <= 450 for d in picks))
+
+    def test_a_price_above_the_profile_budget_is_capped_and_explained(self):
+        rows = self.ask("under 800", plan(dict(kind="search_recommend", max_budget=800)))
+        self.assertEqual(self.limits()["budget"], 500)
+        self.assertIn("500", self.said(rows))
+        self.assertTrue(all(d["price"] <= 500 for d in rows[-1]["working_memory_summary"]["last_suggestions"]))
+
+    def test_arrival_time_can_be_set_and_cleared(self):
+        self.ask("within 30 minutes", plan(dict(kind="update_profile_or_targets", session_max_eta=30), domain="profile_edit"))
+        self.assertEqual(self.limits()["max_eta_min"], 30)
+        self.ask("no time limit", plan(dict(kind="update_profile_or_targets", clear=["max_eta", "budget"]),
+                                       domain="profile_edit"))
+        self.assertIsNone(self.limits()["max_eta_min"])
+        self.assertIsNone(self.limits()["budget"])
+
+    def test_excluded_words_never_appear_in_the_picks(self):
+        rows = self.ask("paneer but not tikka", plan(dict(kind="search_recommend", queries=["paneer"],
+                                                          exclude_terms=["tikka"])))
+        picks = rows[-1]["working_memory_summary"]["last_suggestions"]
+        self.assertTrue(picks)
+        for d in picks:
+            self.assertIn("paneer", d["name"].casefold())
+            self.assertNotIn("tikka", d["name"].casefold())
+
+    def test_several_dishes_are_searched_together(self):
+        rows = self.ask("dosa ya idli", plan(dict(kind="search_recommend", queries=["dosa", "idli"])))
+        names = " ".join(d["name"].casefold() for d in rows[-1]["working_memory_summary"]["last_suggestions"])
+        self.assertIn("dosa", names)
+        self.assertIn("idli", names)
+
+    def cheapest_named(self, word):
+        """Cheapest dish the user may order whose own name contains the word (read from the menu API)."""
+        menus = self.a.get("/api/browse", params=dict(query=word)).json()["restaurants"]
+        prices = [d["price"] for m in menus for d in m["dishes"] if word in d["name"].casefold() and not d["restrictions"]]
+        self.assertTrue(prices, "fixture city has no such dish")
+        return min(prices)
+
+    def test_nothing_under_the_cap_names_the_cheapest_real_price(self):
+        cheapest = self.cheapest_named("paneer")
+        rows = self.ask("paneer under 20", plan(dict(kind="search_recommend", queries=["paneer"], max_budget=20)))
+        text = self.said(rows)
+        self.assertFalse(rows[-1]["working_memory_summary"]["last_suggestions"])
+        self.assertIn(f"₹{cheapest}", text)
+        self.assertIn("₹20", text)
+        self.assertNotIn("could not find", text.casefold())
+
+    def test_a_dish_word_never_lists_other_dishes_from_a_similarly_named_kitchen(self):
+        cheapest = self.cheapest_named("dosa")
+        rows = self.ask("dosa", plan(dict(kind="search_recommend", queries=["dosa"], max_budget=cheapest - 1)))
+        self.assertFalse(rows[-1]["working_memory_summary"]["last_suggestions"])   # not desserts from "Dosa Junction"
+        self.assertIn(f"₹{cheapest}", self.said(rows))
+        rows = self.ask("dosa", plan(dict(kind="search_recommend", queries=["dosa"], max_budget=cheapest)))
+        picks = rows[-1]["working_memory_summary"]["last_suggestions"]
+        self.assertTrue(picks)
+        self.assertTrue(all("dosa" in d["name"].casefold() for d in picks))
+
+    def test_add_by_name_searches_when_nothing_was_suggested(self):
+        rows = self.ask("add a masala dosa", plan(dict(kind="cart_action", operation="add", dish_ref="masala dosa"),
+                                                 domain="cart_checkout"))
+        cart = self.tool(self.a, "view_cart")
+        if cart["lines"]:
+            self.assertIn("dosa", cart["lines"][0]["name"].casefold())
+        else:  # several different dishes match: Genie must ask which, never guess
+            self.assertIn("?", self.said(rows))
+            self.assertTrue(rows[-1]["working_memory_summary"]["last_suggestions"])
+
+    def test_clear_cart(self):
+        self.tool(self.a, "add_to_cart", dish_id="D0001")
+        self.ask("empty my cart", plan(dict(kind="cart_action", operation="clear"), domain="cart_checkout"))
+        self.assertFalse(self.tool(self.a, "view_cart")["lines"])
+
+    # ---- meals ---------------------------------------------------------------------------
+    def test_a_combo_request_without_a_size_asks_how_many(self):
+        rows = self.ask("mujhe combo order karna hai", plan(dict(kind="plan_meal"), language="hinglish"))
+        self.assertIn("meal_clarifier", [e["type"] for e in rows])
+        self.assertIn("?", self.said(rows))
+
+    def test_a_combo_request_with_a_size_returns_verified_options(self):
+        rows = self.ask("2 dish combo", plan(dict(kind="plan_meal", count=2)))
+        combos = next(e for e in rows if e["type"] == "combo_proposals")
+        self.assertTrue(combos["proposals"])
+        self.assertTrue(all(p["total_price"] <= 500 for p in combos["proposals"]))
+
+    def test_an_impossible_combo_offers_single_dishes(self):
+        rows = self.ask("4 dish combo under 150", plan(dict(kind="plan_meal", count=4, max_budget=150)))
+        self.assertTrue(rows[-1]["working_memory_summary"]["last_suggestions"])
+        self.assertIn("single", self.said(rows).casefold())
+
+    # ---- conversation --------------------------------------------------------------------
+    def test_repeat_says_the_last_reply_again(self):
+        first = self.said(self.ask("dosa", plan(dict(kind="search_recommend", query="dosa"))))
+        again = self.said(self.ask("repeat that", plan(dict(kind="say", topic="repeat"), domain="compare_explain")))
+        self.assertEqual(first, again)
+
+    def test_explain_uses_the_saved_suggestions(self):
+        rows = self.ask("dosa", plan(dict(kind="search_recommend", query="dosa")))
+        pick = rows[-1]["working_memory_summary"]["last_suggestions"][0]
+        text = self.said(self.ask("explain more", plan(dict(kind="say", topic="explain"), domain="compare_explain")))
+        self.assertIn(pick["name"], text)
+        self.assertIn(pick["restaurant_name"], text)
+
+    def test_the_planner_sees_what_was_said_before(self):
+        from app.genie import Session
+        self.ask("dosa", plan(dict(kind="search_recommend", query="dosa")))
+        seen = {}
+        async def capture(session, prompt, snapshot, raw):
+            seen.update(snapshot)
+            return json.dumps(plan(dict(kind="say", topic="other", text="ok")))
+        with patch.dict(os.environ, MODEL_API_KEY="unused", MODEL_NAME="offline", GENIE_NARRATE="0"), \
+                patch.object(Session, "structured_plan", capture):
+            self.a.post("/api/chat", json=dict(request_id=str(uuid.uuid4()), text="and the second one?"))
+        self.assertEqual(seen["dialogue"][-2]["text"], "dosa")
+        self.assertEqual(seen["dialogue"][-1]["role"], "assistant")
+        self.assertIn("dosa", " ".join(seen["vocabulary"]["dishes"]).casefold())
+        self.assertNotIn("Test pin", json.dumps(seen))
+
+    def test_changing_a_limit_while_browsing_shows_the_search_again(self):
+        self.ask("dosa under 200", plan(dict(kind="search_recommend", queries=["dosa"], max_budget=200)))
+        rows = self.ask("ok 400 tak", plan(dict(kind="update_profile_or_targets", session_budget=400), domain="profile_edit"))
+        picks = rows[-1]["working_memory_summary"]["last_suggestions"]
+        self.assertTrue(picks)
+        self.assertTrue(all("dosa" in d["name"].casefold() and d["price"] <= 400 for d in picks))
+        self.assertIn(picks[0]["name"], self.said(rows))
+
+    def test_ui_commands_reach_the_page(self):
+        rows = self.ask("make yourself bigger", plan(dict(kind="ui_command", command="maximize"), domain="workflow_control"))
+        self.assertIn(dict(type="ui_command", command="maximize", value=""), rows)
+
+    def test_language_switch_is_offered_as_a_command(self):
+        rows = self.ask("hindi mein baat karo", plan(dict(kind="ui_command", command="set_language", value="hi"),
+                                                    domain="workflow_control"))
+        self.assertIn(dict(type="ui_command", command="set_language", value="hi"), rows)
+
+    # ---- recipients ----------------------------------------------------------------------
+    def recipient(self, **edits):
+        body = dict(label="Friend", recipient_name="Rahul Verma", city="Mumbai", address="Linking Road",
+                    lat=19.076, lng=72.8777)
+        body.update(edits)
+        r = self.a.post("/api/recipients", json=body)
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def test_an_unknown_friend_gets_the_saved_names(self):
+        self.recipient()
+        rows = self.ask("order for my friend", plan(dict(kind="manage_recipients", operation="select_for_order",
+                                                         ref_query="Zoya"), domain="recipient_mgmt"))
+        self.assertIn("Rahul Verma", self.said(rows))
+
+    def test_ordering_for_a_friend_in_another_city_switches_everything(self):
+        self.recipient()
+        rows = self.ask("order for rahul", plan(dict(kind="manage_recipients", operation="select_for_order",
+                                                     ref_query="Rahul"), dict(kind="search_recommend"),
+                                                domain="recipient_mgmt"))
+        self.assertEqual(self.tool(self.a, "view_cart")["city"], "Mumbai")
+        picks = rows[-1]["working_memory_summary"]["last_suggestions"]
+        self.assertTrue(picks)
+        mumbai = {m["restaurant_id"] for m in self.a.get("/api/browse").json()["restaurants"]}
+        self.assertTrue({d["restaurant_id"] for d in picks} <= mumbai)
+        self.ask("back to me", plan(dict(kind="manage_recipients", operation="select_self"), domain="recipient_mgmt"))
+        self.assertEqual(self.tool(self.a, "view_cart")["city"], "Bengaluru")
+
+    def test_a_new_city_without_a_saved_person_asks_for_the_place(self):
+        rows = self.ask("deliver to my sister in Pune",
+                        plan(dict(kind="manage_recipients", operation="one_time",
+                                  items=[dict(recipient_name="my sister", city="Pune")]), domain="recipient_mgmt"))
+        prompt = next(e for e in rows if e["type"] == "recipient_prompt")
+        self.assertEqual(prompt["city"], "Pune")
+        self.assertIn("map", self.said(rows).casefold())
+        self.assertEqual(self.tool(self.a, "view_cart")["city"], "Bengaluru")
+
+
+class PlannerTransport(RealService):
+    """What goes over the wire to the model, and what comes back, without a real model."""
+
+    def setUp(self):
+        self.a, _ = self.account(diet="nonveg", allergens=[])
+
+    def run_turn(self, text, replies):
+        seen = []
+        def respond(request):
+            payload = json.loads(request.content)
+            seen.append(payload)
+            reply = replies[min(len(seen), len(replies)) - 1]
+            return httpx.Response(200, json={"choices": [{"message": reply(payload) if callable(reply) else reply}]})
+        native = httpx.AsyncClient
+        def transport(**kwargs):
+            return native(**kwargs) if "transport" in kwargs else native(transport=httpx.MockTransport(respond))
+        with patch.dict(os.environ, MODEL_API_KEY="offline", MODEL_NAME="primary", MODEL_API_FORMAT="chat_completions",
+                        MODEL_BASE_URL="https://primary.invalid", LLM_RETRY_BACKOFF_S="0"), \
+                patch("app.genie.httpx.AsyncClient", side_effect=transport):
+            r = self.a.post("/api/chat", json=dict(request_id=str(uuid.uuid4()), text=text))
+        rows = [json.loads(line) for line in r.text.splitlines()]
+        self.assertFalse([e for e in rows if e["type"] == "error"])
+        return rows, seen
+
+    @staticmethod
+    def call(name, **args):
+        return dict(id=uuid.uuid4().hex, type="function", function=dict(name=name, arguments=json.dumps(args)))
+
+    def test_tool_calls_drive_the_turn_and_the_reply_is_narrated_from_facts(self):
+        calls = dict(content=None, tool_calls=[self.call("find_food", dishes=["dosa"], max_price=400, lang="hinglish")])
+        def translate(payload):   # a faithful stand-in translator: same facts, different words around them
+            original = payload["messages"][-1]["content"].split("Assistant message:\n", 1)[1]
+            return dict(content="Yeh lijiye. " + original.replace("Found", "Mile").replace("options", "vikalp"))
+        rows, seen = self.run_turn("dosa dikhao 400 tak", [calls, translate])
+        plan_call, narrate_call = seen[0], seen[1]
+        self.assertEqual(plan_call["tool_choice"], "required")
+        self.assertEqual(plan_call["messages"][-1], dict(role="user", content="dosa dikhao 400 tak"))
+        self.assertIn("find_food", [t["function"]["name"] for t in plan_call["tools"]])
+        self.assertNotIn("place_order", [t["function"]["name"] for t in plan_call["tools"]])
+        self.assertNotIn("tools", narrate_call)
+        picks = rows[-1]["working_memory_summary"]["last_suggestions"]
+        self.assertTrue(picks and all("dosa" in d["name"].casefold() and d["price"] <= 400 for d in picks))
+        self.assertIn("Hinglish", narrate_call["messages"][-1]["content"])
+        self.assertNotIn("dosa dikhao", json.dumps(narrate_call))
+        text = [e["delta"] for e in rows if e["type"] == "text"]
+        self.assertEqual(len(text), 1)
+        self.assertTrue(text[0].startswith("Yeh lijiye. Mile"))
+        self.assertIn(f'₹{picks[0]["price"]}', text[0])
+
+    def test_a_narration_with_an_unverified_number_is_dropped(self):
+        calls = dict(content=None, tool_calls=[self.call("find_food", dishes=["dosa"], lang="hinglish")])
+        rows, _ = self.run_turn("dosa", [calls, dict(content="Best dosa is only ₹7 and arrives in 3 minutes!")])
+        text = " ".join(e["delta"] for e in rows if e["type"] == "text")
+        self.assertNotIn("₹7 ", text + " ")
+        self.assertIn(rows[-1]["working_memory_summary"]["last_suggestions"][0]["name"], text)
+
+    def test_a_narration_cannot_announce_an_order(self):
+        calls = dict(content=None, tool_calls=[self.call("find_food", dishes=["dosa"], lang="hinglish")])
+        rows, _ = self.run_turn("dosa", [calls, dict(content="Your order has been placed successfully.")])
+        self.assertNotIn("placed", " ".join(e["delta"] for e in rows if e["type"] == "text"))
+
+    def test_english_replies_are_not_sent_for_rewriting(self):
+        calls = dict(content=None, tool_calls=[self.call("find_food", dishes=["dosa"], lang="en")])
+        rows, seen = self.run_turn("show me dosa", [calls, dict(content="should never be used")])
+        self.assertEqual(len(seen), 1)
+        self.assertIn("Found", " ".join(e["delta"] for e in rows if e["type"] == "text"))
+
+    def test_a_translation_cannot_add_a_question(self):
+        calls = dict(content=None, tool_calls=[self.call("find_food", dishes=["dosa"], lang="hinglish")])
+        rows, _ = self.run_turn("dosa", [calls, dict(content="Kaunsa cuisine chahiye aapko?")])
+        self.assertNotIn("Kaunsa", " ".join(e["delta"] for e in rows if e["type"] == "text"))
+
+    def test_a_translation_cannot_shrink_to_a_one_word_answer_or_lose_a_price(self):
+        calls = dict(content=None, tool_calls=[self.call("find_food", dishes=["dosa"], lang="hinglish")])
+        for bad in ("Haan.", "Dosa ke kai vikalp mil gaye hain, sab aapke budget ke andar hain aur jaldi aa jayenge, dekh lijiye."):
+            rows, _ = self.run_turn("dosa", [calls, dict(content=bad)])
+            self.assertIn("Found", " ".join(e["delta"] for e in rows if e["type"] == "text"))
+
+    def test_unknown_or_broken_tool_calls_never_execute(self):
+        calls = dict(content=None, tool_calls=[self.call("place_order", confirmation_id="x"),
+                                               dict(id="1", type="function", function=dict(name="find_food", arguments="{not json"))])
+        rows, _ = self.run_turn("order now", [calls, dict(content="ok")])
+        self.assertNotIn("place_order", [e.get("name") for e in rows])
+        self.assertFalse(self.a.get("/api/orders").json())
+
+
+class ToolCallMapping(RealService):
+    def convert(self, *calls):
+        from app.brain_tools import calls_to_plan
+        return calls_to_plan([dict(name=n, arguments=json.dumps(a)) for n, a in calls], "hello")
+
+    def test_a_pending_delivery_change_never_shows_the_planner_an_address(self):
+        from app.brain_tools import planner_view
+        one = dict(label="Asha", recipient_name="Asha", city="Pune", address="14 Secret Lane, Baner", lat=18.5591, lng=73.7868)
+        pending = dict(kind="cross_city_confirm", draft_payload=dict(
+            request=dict(mode="one_time", recipient=one), target_city="Pune", current_city="Bengaluru", label="Asha"))
+        seen = planner_view(dict(pending_workflow=pending), {})
+        text = json.dumps(seen)
+        for private in ("Secret Lane", "18.5591", "73.7868"):
+            self.assertNotIn(private, text)
+        self.assertEqual(seen["pending_change"], dict(kind="cross_city_confirm", details=dict(
+            target_city="Pune", current_city="Bengaluru", label="Asha")))
+        other = planner_view(dict(pending_workflow=dict(kind="profile", draft_payload=dict(landmark_hint="near my office"))), {})
+        self.assertEqual(other["pending_change"], dict(kind="profile", details=None))
+        staged = planner_view(dict(pending_workflow=dict(kind="profile_change_confirm", draft_payload=dict(diet="nonveg"))), {})
+        self.assertEqual(staged["pending_change"]["details"], dict(diet="nonveg"))
+
+    def test_the_first_indic_letter_decides_the_language_not_shared_punctuation(self):
+        got = self.convert(("reply", dict(topic="greeting")))
+        from app.brain_tools import calls_to_plan
+        bengali = calls_to_plan([dict(name="reply", arguments=json.dumps(dict(topic="greeting")))], "আমাকে ভাত দাও।")
+        self.assertEqual(bengali.detected_language, "bn-IN")   # the danda "।" sits in the Devanagari block
+        self.assertEqual(got.detected_language, "en-IN")
+
+    def test_hindi_typed_in_latin_letters_is_answered_in_latin_letters(self):
+        from app.brain_tools import calls_to_plan
+        call = lambda lang: [dict(name="reply", arguments=json.dumps(dict(topic="greeting", lang=lang)))]
+        self.assertEqual(calls_to_plan(call("hi"), "meri diet non veg kar do").detected_language, "hinglish")
+        self.assertEqual(calls_to_plan(call("hinglish"), "meri diet non veg kar do").detected_language, "hinglish")
+        self.assertEqual(calls_to_plan(call("hinglish"), "मेरी डाइट बदल दो").detected_language, "hi-IN")
+        self.assertEqual(calls_to_plan(call("ta"), "enakku dosa venum").detected_language, "ta-IN")
+
+    def test_every_tool_maps_to_a_server_action(self):
+        from app.brain_tools import TOOLS
+        from app.semantic_brain import SemanticTurnPlan
+        self.assertNotIn("place_order", {t["name"] for t in TOOLS})
+        got = self.convert(("update_profile", dict(diet="vegetarian", add_allergens=["nuts"], budget="₹400")),
+                           ("set_order_limits", dict(max_price=250, max_eta_minutes=30)),
+                           ("find_food", dict(dishes=["dosa", "idli"], avoid=["butter"], sort="cheapest")),
+                           ("plan_meal", dict(different_dishes=2)),
+                           ("cart", dict(operation="add", item_number=2, quantity=3)),
+                           ("checkout", dict(payment_mode="UPI")),
+                           ("recipient", dict(operation="select", name="Rahul")),
+                           ("app_control", dict(command="maximize")))
+        self.assertIsInstance(got, SemanticTurnPlan)
+        kinds = [a.kind for a in got.actions]
+        self.assertEqual(kinds, ["update_profile_or_targets", "update_profile_or_targets", "search_recommend", "plan_meal",
+                                 "cart_action", "cart_action", "manage_recipients", "ui_command"])
+        self.assertEqual(got.actions[0].diet, "veg")
+        self.assertEqual(got.actions[0].profile_budget, 400)
+        self.assertEqual(got.actions[1].session_budget, 250)
+        self.assertEqual(got.actions[2].queries, ["dosa", "idli"])
+        self.assertEqual(got.actions[5].payment_mode, "upi")
+
+    def test_bad_arguments_are_dropped_not_guessed(self):
+        got = self.convert(("cart", dict(operation="teleport")), ("find_food", dict(max_price="cheap")))
+        self.assertEqual([a.kind for a in got.actions], ["search_recommend"])
+        self.assertIsNone(got.actions[0].max_budget)
+
+    def test_nothing_usable_becomes_a_question(self):
+        self.assertEqual(self.convert(("launch_rocket", {})).actions[0].kind, "clarify_user")
+
+
+class ChatsAndPayment(RealService):
+    """Conversations can be listed, reopened and deleted; the simulated payment choice is kept on the order."""
+
+    def setUp(self):
+        self.a, _ = self.account()
+
+    def say(self, text="", conversation="main", **kwargs):
+        r = self.a.post("/api/chat", json=dict(request_id=str(uuid.uuid4()), text=text, conversation=conversation, **kwargs))
+        self.assertEqual(r.status_code, 200)
+        return [json.loads(line) for line in r.text.splitlines()]
+
+    def test_conversations_are_listed_kept_apart_and_deleted(self):
+        self.say("show me dosa", "main")
+        self.say("show me idli", "second")
+        listed = {c["id"]: c for c in self.a.get("/api/genie/conversations").json()["conversations"]}
+        self.assertEqual(listed["main"]["title"], "show me dosa")
+        self.assertEqual(listed["second"]["messages"], 1)
+        history = self.a.get("/api/genie", params=dict(conversation="main")).json()["history"]
+        self.assertEqual(history[0]["content"], "show me dosa")
+        self.assertTrue(history[1]["steps"])
+        self.assertEqual(self.a.delete("/api/genie/conversations/main").status_code, 200)
+        self.assertNotIn("main", {c["id"] for c in self.a.get("/api/genie/conversations").json()["conversations"]})
+        self.assertFalse(self.a.get("/api/genie", params=dict(conversation="main")).json()["history"])
+        self.assertTrue(self.a.get("/api/genie", params=dict(conversation="second")).json()["history"])
+
+    def test_one_user_cannot_see_or_delete_another_users_chats(self):
+        self.say("show me dosa", "main")
+        b, _ = self.account()
+        self.assertFalse(b.get("/api/genie/conversations").json()["conversations"])
+        b.delete("/api/genie/conversations/main")
+        self.assertTrue(self.a.get("/api/genie").json()["history"])
+
+    def test_the_payment_choice_is_saved_on_the_order_and_labelled_simulated(self):
+        self.tool(self.a, "add_to_cart", dish_id="D0001")
+        review = next(e for e in self.say(action="review") if e["type"] == "review")
+        self.say(action="approve", review_id=review["id"], payment_mode="upi")
+        order = self.a.get("/api/orders").json()[0]
+        self.assertEqual(order["payment_mode"], "upi")
+        self.assertTrue(order["simulated"])
+
+    def test_an_order_without_a_payment_choice_has_none(self):
+        self.tool(self.a, "add_to_cart", dish_id="D0001")
+        review = next(e for e in self.say(action="review") if e["type"] == "review")
+        self.say(action="approve", review_id=review["id"])
+        self.assertIsNone(self.a.get("/api/orders").json()[0]["payment_mode"])

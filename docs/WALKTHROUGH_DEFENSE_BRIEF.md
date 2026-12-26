@@ -74,3 +74,21 @@ visible** — it's the guaranteed path.
 - [ ] Both maps render without external tiles; themes switch; no console errors.
 - [ ] Rehearse the 2-minute demo (PHASES.md p72) and the independent backup (p71).
 - [ ] Have `app/genie.py:33`, `app/commerce.py Limits.profile`, and the `entity_repair` diff open in tabs.
+
+## 8. What changed on 26 December (be ready to open the file)
+
+| If asked | Answer | Open |
+|---|---|---|
+| "Can the model place an order?" | No. It has 17 functions and none places an order. Only `Session.process` does, with the sealed review id from my screen plus Approve or an exact yes word. | `app/brain_tools.py` `TOOLS`; `app/genie.py` `approval()` |
+| "What if the model lies in the reply?" | It does not write the reply. The server does, from tool results. The model only translates it, and code rejects a translation with a new number, a missing price, an added question or an order claim. | `brain_tools.narration_problem` |
+| "Can a prompt make Genie drop my allergy?" | Removing an allergy, loosening diet, raising the saved budget are staged and need my yes within 10 minutes. A yes with nothing staged does nothing. | `semantic_brain.apply_update`, `confirm_workflow` |
+| "Why did ₹300 show nothing but ₹500 showed cheaper dishes?" | Old bug: the smaller of old and new cap was kept, and nothing explained an empty result. Now a new price replaces the old one, the saved budget is the ceiling, and an empty result names the cheapest real price. | `execute` (Search), `why_empty` |
+| "What breaks first?" | The model provider's rate limit. Then the turn falls to the offline brain: dumber, still safe. Then one worker with synchronous DB calls on the free instance. | `plan_turn`, `docs/GENIE_BRAIN_V2.md` |
+| "Is the voice recognising me among other people?" | No, and I do not claim it. Voice focus is a loudness gate plus the browser's echo cancellation and noise suppression. | `web/src/voiceFocus.js` |
+| "What is simulated?" | Payment mode, delivery, courier route. All labelled on screen and in the API. | `Order.simulated`, `payment_mode`, `route.simulated` |
+
+Two owner tests were changed on purpose on 26 Dec; say so if asked:
+`tests/test_change.py::test_unsupported_allergen` (an unknown allergy word is now kept as a custom
+exclusion and the token is issued, instead of 422) and
+`tests/test_production_brain.py::test_strict_planning_transport…` (planning now makes two primary
+calls before the fallback).

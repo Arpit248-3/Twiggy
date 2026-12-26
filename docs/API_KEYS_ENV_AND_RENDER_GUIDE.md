@@ -59,6 +59,13 @@ requests to the offline Genie brain and speaks English replies.
 | `TWIGGY_SKIP_DOTENV=1` | skip `.env` load; used for isolated/offline tests (forces offline brain). |
 | `TWIGGY_SEED_URL` | override catalogue seed source. |
 | `PORT` | server port (default 8000, Render sets it). |
+| `GENIE_NARRATE` | `0` turns off the translate-the-reply step of Genie brain v2 (replies stay in English). Default on when a model key is set. |
+| `MODEL_REASONING_EFFORT` | Optional, primary provider only. `none` with a Gemini model makes planning faster. Leave unset for OpenAI/Groq. |
+
+**Languages without Bhashini (26 Dec 2026).** `BHASHINI_*` is not needed any more for Hindi, Hinglish
+or the other Indian languages in chat and voice: the planner model reads them directly and the
+server-written reply is translated by the same model, then checked in code. See
+`docs/GENIE_BRAIN_V2.md` and `docs/GITHUB_AND_RENDER.md` section 4.
 
 ---
 

@@ -115,6 +115,29 @@ Implemented in [app/genie.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Star
 - **Monotonic Constraint Narrowing**: `restrict()` ensures Genie's `edit_cart(action="limits")` can only tighten constraints (minimum budget/ETA/deadline, maximum spice_min, union of allergens, strictest diet); `Basket.calculate()` independently re-enforces the saved profile.
 - **Encrypted Human-in-the-Loop Consent**: `place_order` is excluded from LLM-callable `ALLOWED` tools (`view_cart`, `search_restaurants`, `get_menu`, `add_to_cart`, `edit_cart`, `preview_order`, `deadline_plan`, `accept_swap`). `preview_order`, `edit_cart(action="swap")`, and `accept_swap` pause the loop and return a Fernet-sealed `review` token to the client (`confirmation_id` and `challenge_id` never enter chat text or SSE). Only an explicit UI button or explicit confirmation turn (`yes`/`confirm`/`approve`/`haan`/`ha`) with the matching `review_id` unlocks the next step.
 
+## Genie brain v2 (26 Dec 2026): propose, validate, execute, phrase
+
+Supersedes the single strict-JSON planner described above for chat turns; the eight MCP tools, the
+review seal and the order transaction are unchanged. Full description with the test that pins each
+rule: `docs/GENIE_BRAIN_V2.md`.
+
+1. **Propose.** `genie.Session.structured_plan` sends the model the 17 Genie functions
+   (`brain_tools.TOOLS`) with `tool_choice: required` and an address-free view of the session
+   (`brain_tools.planner_view`). There is no order-placing function.
+2. **Validate.** `brain_tools.calls_to_plan` turns the calls into a typed `SemanticTurnPlan`.
+   Unknown functions and bad arguments are dropped.
+3. **Execute.** `semantic_brain.execute` runs each action through the real MCP tools. Changes that
+   loosen a safeguard are staged as a pending question with a 10-minute life and applied only on a
+   yes; a new price replaces the old one and is capped by the saved budget.
+4. **Phrase.** The server writes the reply from tool results. For a non-English user one more model
+   call translates that text; `brain_tools.narration_problem` rejects a translation that adds a
+   number, loses a price, adds a question or claims an order, and the English text is shown.
+
+Fallbacks: backup provider, then the offline brain (`offline_plan`), logged as `planner_failed`.
+Simulated payment mode is stored with the order (`orders.set_payment`) only after `place_order`
+succeeded. The courier route is derived from the two real pins and the server clock
+(`orders.route_progress`) and is marked `simulated`.
+
 ## Multilingual NLP & Bhashini Pipeline
 
 Implemented in [app/translate.py](file:///c:/Users/arpit/Downloads/Twiggy-Genie-Starter/twiggy/app/translate.py):

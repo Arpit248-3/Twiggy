@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import {StreetLayer} from "./StreetLayer";
 import type { Menu } from "./main";
+import { tr, useT } from "./i18n";
 
 type Location = {lat:number,lng:number};
 type City = {reference:Location,restaurants:(Menu & Location & {is_open:boolean})[]};
@@ -12,7 +13,9 @@ export function CityKitchensMap({token,refKey,focus,openMenu}:{
   const host=useRef<HTMLDivElement>(null);
   const open=useRef(openMenu);
   open.current=openMenu;
+  const t=useT();
   const [status,setStatus]=useState("");
+  const [failed,setFailed]=useState(false);
   const [loaded,setLoaded]=useState<L.Map|null>(null);
   const [attempt,retry]=useState(0);
   useEffect(()=>{
@@ -21,7 +24,8 @@ export function CityKitchensMap({token,refKey,focus,openMenu}:{
     const abort=new AbortController();
     let map:L.Map|undefined;
     const resize=new ResizeObserver(()=>map?.invalidateSize({animate:false}));
-    setStatus("Finding city kitchens…");
+    setFailed(false);
+    setStatus(tr("citymap.finding","Finding city kitchens…"));
     async function load(){
       const [ref_type,ref_id]=refKey.split(":");
       const params=new URLSearchParams(ref_id?{ref_type,ref_id}:{ref_type});
@@ -36,7 +40,7 @@ export function CityKitchensMap({token,refKey,focus,openMenu}:{
       L.control.scale({imperial:false}).addTo(view);
       const bounds=L.latLngBounds([city.reference]);
       const ref=L.divIcon({className:"cityReference",iconSize:[24,24]});
-      L.marker(city.reference,{icon:ref,title:"Active reference pin",zIndexOffset:1000}).addTo(view).bindPopup("Active reference pin");
+      L.marker(city.reference,{icon:ref,title:tr("citymap.reference","Active reference pin"),zIndexOffset:1000}).addTo(view).bindPopup(tr("citymap.reference","Active reference pin"));
       let selected:L.Marker|undefined;
       for(const kitchen of city.restaurants){
         bounds.extend(kitchen);
@@ -45,13 +49,13 @@ export function CityKitchensMap({token,refKey,focus,openMenu}:{
         const content=document.createElement("div");
         content.className="shop cityPopup";
         const title=document.createElement("strong");
-        title.textContent=kitchen.name+(kitchen.is_open?"":" · Closed");
+        title.textContent=kitchen.name+(kitchen.is_open?"":" · "+tr("citymap.closed","Closed"));
         const facts=document.createElement("span");
         const band=kitchen.eta_band;
-        facts.textContent=kitchen.locality_label+" · "+kitchen.distance_km?.toFixed(2)+" km"+
-          (band?" · "+band.eta_low+"–"+band.eta_high+" min":"");
+        facts.textContent=kitchen.locality_label+" · "+tr("unit.km","{n} km",{n:kitchen.distance_km?.toFixed(2)??""})+
+          (band?" · "+tr("unit.min","{n} min",{n:band.eta_low+"–"+band.eta_high}):"");
         const button=document.createElement("button");
-        button.textContent="Open Menu";
+        button.textContent=tr("citymap.open_menu","Open Menu");
         button.onclick=()=>open.current(kitchen);
         content.append(title,facts,button);
         marker.bindPopup(content,{autoPan:false});
@@ -64,13 +68,13 @@ export function CityKitchensMap({token,refKey,focus,openMenu}:{
         view.panBy([0,-80],{animate:false});
         selected.openPopup();
       }
-      setStatus(city.restaurants.length+" kitchens · Ring marks your reference. Grey pins are closed. Times use the shortest prep at each kitchen.");
+      setStatus(tr("citymap.status","{n} kitchens · Ring marks your reference. Grey pins are closed. Times use the shortest prep at each kitchen.",{n:city.restaurants.length}));
     }
-    load().catch(()=>{if(!abort.signal.aborted)setStatus("Map unavailable.")});
+    load().catch(()=>{if(!abort.signal.aborted){setFailed(true);setStatus(tr("citymap.unavailable","Map unavailable."))}});
     return ()=>{abort.abort();resize.disconnect();map?.remove();map=undefined;setLoaded(null)};
   },[token,refKey,focus,attempt]);
-  return <section className="cityAtlas" aria-label="City kitchens">
-    <p role="status">{status} {status==="Map unavailable."&&<button onClick={()=>retry(v=>v+1)}>Retry</button>}</p>
+  return <section className="cityAtlas" aria-label={t("citymap.aria","City kitchens")}>
+    <p role="status">{status} {failed&&<button onClick={()=>retry(v=>v+1)}>{t("citymap.retry","Retry")}</button>}</p>
     <StreetLayer key={refKey} map={loaded}/>
     <div className="cityMap" ref={host}/>
   </section>

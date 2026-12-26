@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronDown } from "lucide-react";
+import { useT } from "./i18n";
 
 export interface SelectOption {
   value: string;
@@ -18,7 +19,7 @@ export function ThemedSelect({
   onChange,
   icon,
   disabled = false,
-  placeholder = "Choose…",
+  placeholder,
   className = "",
   align = "left",
 }: {
@@ -33,6 +34,7 @@ export function ThemedSelect({
   className?: string;
   align?: "left" | "right";
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [flipRight, setFlipRight] = useState(align === "right");
   const [activeIdx, setActiveIdx] = useState(-1);
@@ -164,7 +166,7 @@ export function ThemedSelect({
         onKeyDown={onTriggerKeyDown}
       >
         {(selected?.icon || icon) && <span className="tSelectIcon" aria-hidden="true">{selected?.icon || icon}</span>}
-        <span className="tSelectText">{selected?.label ?? placeholder}</span>
+        <span className="tSelectText">{selected?.label ?? placeholder ?? t("select.placeholder", "Choose…")}</span>
         <ChevronDown size={15} className="tSelectCaret" aria-hidden="true" />
       </button>
       <AnimatePresence>

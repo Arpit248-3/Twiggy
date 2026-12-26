@@ -21,6 +21,12 @@ class Tracking(RealService):
         self.assertEqual(len(history),5)
         self.assertEqual(updates(uid(b),0),[])
         self.assertEqual(updates(uid(a),history[2]["id"]),history[3:])
+        # The event feed stays a list of status events; the route rides on the order payload.
+        self.assertEqual(set(history[0]),{"id","order_id","status","at"})
+        route=a.get("/api/orders").json()[0]["route"]
+        at={e["status"]:e["at"] for e in history}
+        self.assertEqual((route["out_for_delivery_at"],route["deliver_at"]),(at["OUT_FOR_DELIVERY"],at["DELIVERED"]))
+        self.assertEqual((route["progress"],route["courier"]),(1.0,route["pin"]))
         self.assertFalse(a.get("/api/usual").json()["enabled"])
         old=a.post("/api/memory",json={"enabled":True}).json()
         self.assertEqual(old["cart"]["total"],343)

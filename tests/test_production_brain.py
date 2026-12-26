@@ -126,7 +126,8 @@ class ProductionBrain(RealService):
         def respond(request):
             payload=json.loads(request.content)
             seen.append(request.url.host)
-            self.assertEqual(payload["messages"][-1]["content"],raw)
+            if len(seen)<=3:   # the planning calls end with the user's exact words; the 4th call translates the reply
+                self.assertEqual(payload["messages"][-1]["content"],raw)
             self.assertNotIn("Test pin",str(payload))
             if request.url.host=="primary.invalid":
                 return httpx.Response(429,json={})
@@ -139,7 +140,10 @@ class ProductionBrain(RealService):
                         FALLBACK_MODEL_BASE_URL="https://secondary.invalid",LLM_RETRY_BACKOFF_S="0"),patch(
                         "app.genie.httpx.AsyncClient",side_effect=transport):
             events=self.ask(raw,"voice")
-        self.assertEqual(seen,["primary.invalid","primary.invalid","secondary.invalid"])
+        # Planning: primary, one retry, then the fallback. The reply narrator (added 2026-12-26) then makes
+        # one more call on the provider that worked; it must never go back to the failing primary.
+        self.assertEqual(seen[:3],["primary.invalid","primary.invalid","secondary.invalid"])
+        self.assertEqual(seen[3:],["secondary.invalid"])
         self.assertEqual(self.a.get("/api/profile").json()["profile"]["diet"],"veg")
         picks=events[-1]["working_memory_summary"]["last_suggestions"]
         self.assertTrue(picks)

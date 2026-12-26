@@ -1789,3 +1789,44 @@ html[data-motion="off"] :is(.beatLastCard,.splitBillCard,.agentOpsDialog,.etaBan
     animation:none !important;
   }
 }
+
+
+/* ── Genie: maximised panel, chats, live steps, payment choice (2026-12) ── */
+.shop .drawer[data-size="max"] {
+  width:min(1180px,100%);
+  inset:0;
+  margin:0 auto;
+  border-radius:0;
+  border-inline:var(--borderEffect,1px solid var(--line));
+}
+.shop .drawer[data-size="max"] .chatLog {max-height:none}
+.shop .drawerHead .drawerSizeBtn {margin-left:auto}
+@media(max-width:600px){
+  .shop .drawer[data-size="max"] {inset:0;width:100vw;height:100dvh;max-height:100dvh;border-radius:0}
+}
+.shop .chatsBar {display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 6px}
+.shop .chatsBar button {display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:6px 11px;border-radius:999px}
+.shop .chatsList {list-style:none;margin:0 0 10px;padding:6px;display:flex;flex-direction:column;gap:4px;
+  border:1px solid var(--line);border-radius:14px;max-height:240px;overflow:auto}
+.shop .chatsList li {display:flex;align-items:center;gap:6px}
+.shop .chatsList li.active .chatOpen {outline:2px solid var(--brand);outline-offset:-2px}
+.shop .chatsList .chatOpen {flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;
+  padding:8px 10px;border-radius:10px;border:0;background:transparent;color:inherit}
+.shop .chatsList .chatOpen:hover {background:color-mix(in srgb,var(--brand) 12%,transparent)}
+.shop .chatsList .chatOpen b {font-size:13.5px;font-weight:650}
+.shop .chatsList .chatOpen small {color:var(--muted)}
+.shop .replySteps {margin-top:6px;font-size:12px}
+.shop .replySteps summary {font-weight:600;color:var(--muted)}
+.shop .traceList code {margin-left:auto;font-size:11px;color:var(--muted);background:transparent;white-space:nowrap}
+.shop .stepsCard li[data-status="running"] .traceDot {animation:stepPulse 1s ease-in-out infinite}
+.shop .stepsCard li[data-status="done"] .traceDot {background:var(--ok,#3fbf7f)}
+.shop .stepsCard small {display:block;margin-top:8px;color:var(--muted)}
+@keyframes stepPulse {50%{transform:scale(1.7);opacity:.45}}
+[data-motion="off"] .shop .stepsCard li .traceDot {animation:none}
+.shop .payModes {border:1px solid var(--line);border-radius:14px;padding:8px 10px 10px;margin:10px 0;display:flex;flex-wrap:wrap;gap:8px}
+.shop .payModes legend {font-size:12px;color:var(--muted);padding:0 6px}
+.shop .payModes label {display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;
+  border:1px solid var(--line);font-size:13px;cursor:pointer}
+.shop .payModes label.on {border-color:var(--brand);background:color-mix(in srgb,var(--brand) 16%,transparent);font-weight:650}
+.shop .payModes input {accent-color:var(--brand);width:16px;height:16px;min-width:0;flex:none;margin:0;padding:0}
+.shop .payModes label {white-space:nowrap}

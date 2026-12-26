@@ -36,6 +36,8 @@ import { tiltEvents } from "./interactions";
 import { FoodImage, Kitchen } from "./Kitchen";
 import { ThemedSelect } from "./ThemedSelect";
 import { AnimatedScooter } from "./ThemeAccents";
+import { HowItWorks } from "./HowItWorks";
+import { tr, useT } from "./i18n";
 import "./style.css";
 import "./gallery.css";
 import "./themes.css";
@@ -116,15 +118,18 @@ const views = [
   "Cheapest first",
   "Fastest first",
 ];
+// Ids behind the i18n keys explore.mode.<id> / explore.view.<id>, in the same order as modes and views.
+const modeIds = ["kitchens", "dishes", "price", "eta"];
 const icons = [Store, Soup, IndianRupee, Clock3];
 
 function Arrival({ dish }: { dish: Dish }) {
   const fraction =
     dish.eta_min > 0 ? (100 * dish.prep_minutes) / dish.eta_min : 0;
+  const t = useT();
   return (
     <span
       className="arrival"
-      title="Estimated delivery · preparation plus travel"
+      title={t("explore.eta_title", "Estimated delivery · preparation plus travel")}
     >
       <svg viewBox="0 0 80 80" aria-hidden="true" fill="none" strokeWidth="5">
         <circle cx="40" cy="40" r="36" stroke="#b997ff" />
@@ -137,8 +142,8 @@ function Arrival({ dish }: { dish: Dish }) {
           strokeDasharray={fraction + " 100"}
         />
       </svg>
-      <b>{dish.eta_min} min</b>
-      <small>ETA</small>
+      <b>{t("unit.min", "{n} min", { n: dish.eta_min })}</b>
+      <small>{t("common.eta", "ETA")}</small>
     </span>
   );
 }
@@ -160,6 +165,7 @@ function ResultsPanel({
   setMode: (n: number) => void;
   paused: boolean;
 }) {
+  const t = useT();
   const [limit, setLimit] = useState(12);
   const ref = useRef<HTMLDivElement>(null);
   const dishes = data.restaurants.flatMap((m) =>
@@ -169,7 +175,7 @@ function ResultsPanel({
     data.restaurant_count,
     data.matches,
     data.cheapest === null ? "—" : "₹" + data.cheapest,
-    data.fastest === null ? "—" : data.fastest + " min",
+    data.fastest === null ? "—" : t("unit.min", "{n} min", { n: data.fastest }),
   ];
   const charts = [
     data.restaurants.map((m) => m.rating),
@@ -178,10 +184,10 @@ function ResultsPanel({
     data.restaurants.map((m) => Math.min(...m.dishes.map((d) => d.eta_min))),
   ];
   const units = [
-    "kitchen rating",
-    "matching dishes",
-    "lowest price in rupees",
-    "quickest delivery in minutes",
+    t("explore.unit.rating", "kitchen rating"),
+    t("explore.unit.dishes", "matching dishes"),
+    t("explore.unit.price", "lowest price in rupees"),
+    t("explore.unit.eta", "quickest delivery in minutes"),
   ];
   const results =
     mode === 0
@@ -210,8 +216,8 @@ function ResultsPanel({
   return (
     <>
       {data.suggestion&&suggested&&<div className="shop"><button onClick={()=>openMenu(suggested,data.suggestion?.id)}>
-        Suggested now · {data.suggestion.name} · {data.reason}</button></div>}
-      <section className="metrics" aria-label="Live search summary">
+        {t("explore.suggested", "Suggested now · {name} · {reason}", { name: data.suggestion.name, reason: data.reason ?? "" })}</button></div>}
+      <section className="metrics" aria-label={t("explore.summary_aria", "Live search summary")}>
         {modes.map((name, i) => {
           const Icon = icons[i],
             vals = charts[i],
@@ -219,10 +225,10 @@ function ResultsPanel({
           const avg = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : 0;
           const accentPct = Math.max(16, Math.min(100, Math.round((avg * 100) / max)));
           const subtitles = [
-            `in ${city || "your city"} · live`,
-            "filtered by your rules",
-            "lowest single-dish fit",
-            "fastest to your pin",
+            t("explore.sub.live", "in {city} · live", { city: city || t("explore.your_city", "your city") }),
+            t("explore.sub.rules", "filtered by your rules"),
+            t("explore.sub.price", "lowest single-dish fit"),
+            t("explore.sub.eta", "fastest to your pin"),
           ];
           return (
             <button
@@ -232,7 +238,7 @@ function ResultsPanel({
               onClick={() => select(i)}
               aria-pressed={mode === i}
               aria-controls="results"
-              title={views[i]}
+              title={t("explore.view." + modeIds[i], views[i])}
               {...tiltEvents}
             >
               <span className="metricTop">
@@ -240,7 +246,7 @@ function ResultsPanel({
                   <Icon size={21} />
                 </span>
                 <span>
-                  <small>{name}</small>
+                  <small>{t("explore.mode." + modeIds[i], name)}</small>
                   <span className="metricSub">{subtitles[i]}</span>
                 </span>
                 <ArrowDown className="switch" size={16} />
@@ -260,7 +266,7 @@ function ResultsPanel({
                 <span
                   className="bars"
                   aria-hidden="true"
-                  title={"Per kitchen, in rating order · " + units[i]}
+                  title={t("explore.bars_title", "Per kitchen, in rating order · {unit}", { unit: units[i] })}
                 >
                   {vals.map((v, k) => (
                     <i
@@ -283,27 +289,26 @@ function ResultsPanel({
       <div id="results" ref={ref} aria-live="polite">
         <div className="resultHead">
           <div>
-            <h3>{views[mode]}</h3>
+            <h3>{t("explore.view." + modeIds[mode], views[mode])}</h3>
             <span>{results.length}</span>
           </div>
           <small>
             {mode === 0
-              ? "Select a kitchen to see its full menu"
-              : "Delivery time includes preparation and travel"}
+              ? t("explore.hint.kitchen", "Select a kitchen to see its full menu")
+              : t("explore.hint.eta", "Delivery time includes preparation and travel")}
           </small>
         </div>
         {!results.length ? (
           <div className="empty">
             <AnimatedScooter />
             <div>
-              <h3>No dishes match these filters</h3>
+              <h3>{t("explore.empty.title", "No dishes match these filters")}</h3>
               <p>
-                Try another price, delivery time or search. Your diet and
-                allergen choices will stay in place.
+                {t("explore.empty.body", "Try another price, delivery time or search. Your diet and allergen choices will stay in place.")}
               </p>
               {emptyReset ? (
                 <button onClick={emptyReset}>
-                  <RotateCcw size={15} /> Clear search, spice &amp; time
+                  <RotateCcw size={15} /> {t("explore.empty.reset", "Clear search, spice & time")}
                 </button>
               ) : (
                 <button
@@ -315,7 +320,7 @@ function ResultsPanel({
                     input.select();
                   }}
                 >
-                  Edit price limit
+                  {t("explore.empty.edit_price", "Edit price limit")}
                 </button>
               )}
             </div>
@@ -339,7 +344,7 @@ function ResultsPanel({
                   <span className="toplineRight">
                     {typeof m.distance_from_anchor_km === "number" && (
                       <span className="anchorDistPill">
-                        <MapPin size={11} /> {m.distance_from_anchor_km} km
+                        <MapPin size={11} /> {t("unit.km", "{n} km", { n: m.distance_from_anchor_km })}
                       </span>
                     )}
                     <span className="rating">
@@ -357,9 +362,9 @@ function ResultsPanel({
                     <span>
                       {d
                         ? m.name
-                        : m.dishes.length +
-                          " matching " +
-                          (m.dishes.length === 1 ? "dish" : "dishes")}
+                        : m.dishes.length === 1
+                          ? t("explore.matching_one", "{n} matching dish", { n: 1 })
+                          : t("explore.matching_other", "{n} matching dishes", { n: m.dishes.length })}
                     </span>
                   </span>
                   <FoodImage
@@ -369,39 +374,39 @@ function ResultsPanel({
                   />
                   {d && <Arrival dish={d} />}
                 </span>
-                {!d&&m.locality_label&&<span className="cityLabel"><MapPin size={14}/>{m.locality_label} · {m.distance_km?.toFixed(2)} km
+                {!d&&m.locality_label&&<span className="cityLabel"><MapPin size={14}/>{m.locality_label} · {t("unit.km", "{n} km", { n: m.distance_km?.toFixed(2) ?? "" })}
                   <EtaBandBadge band={m.eta_band} compact/></span>}
                 <span className="storeBottom">
                   {d ? (
                     <>
                       <b>₹{d.price}</b>
                       <span className="legend prep">
-                        Prep {d.prep_minutes}m
+                        {t("explore.prep", "Prep {n}m", { n: d.prep_minutes })}
                       </span>
                       <span className="legend travel">
-                        Travel {d.eta_min - d.prep_minutes}m
+                        {t("explore.travel", "Travel {n}m", { n: d.eta_min - d.prep_minutes })}
                       </span>
                       {d.eta_band && <EtaBandBadge band={d.eta_band} compact />}
                     </>
                   ) : (
                     <>
                       <b>
-                        From ₹{Math.min(...m.dishes.map((item) => item.price))}
+                        {t("explore.from_price", "From ₹{price}", { price: Math.min(...m.dishes.map((item) => item.price)) })}
                       </b>
-                      <span>Full menu</span>
+                      <span>{t("kitchen.full_menu", "Full menu")}</span>
                     </>
                   )}
                   <ArrowUpRight size={18} />
                 </span>
               </motion.button>
-              {!d&&<button className="cityJump" onClick={()=>viewMap(m.restaurant_id)}><MapPin size={14}/> View on Map</button>}
+              {!d&&<button className="cityJump" onClick={()=>viewMap(m.restaurant_id)}><MapPin size={14}/> {t("explore.view_on_map", "View on Map")}</button>}
               </div>
             ))}
           </div>
         )}
         {limit < results.length && (
           <button className="more" onClick={() => setLimit(limit + 12)}>
-            Show more {mode ? "dishes" : "kitchens"} <ChevronDown size={16} />
+            {mode ? t("explore.show_more_dishes", "Show more dishes") : t("explore.show_more_kitchens", "Show more kitchens")} <ChevronDown size={16} />
           </button>
         )}
       </div>
@@ -409,6 +414,7 @@ function ResultsPanel({
   );
 }
 function App() {
+  const t = useT();
   const [theme, setTheme] = useState<Theme>(initialTheme);
   useLayoutEffect(() => {
     applyTheme(theme);
@@ -475,7 +481,7 @@ function App() {
         setOpts(o);
         setCity(current=>current||o.cities[0]);
       })
-      .catch(() => setError("The menu is unavailable."));
+      .catch(() => setError(tr("error.menu_unavailable", "The menu is unavailable.")));
   }, []);
   useEffect(() => {
     if (!saved) return;
@@ -493,7 +499,7 @@ function App() {
           if (live) setSession({ key: profile, token: a.token });
         })
         .catch(() => {
-          if (live) setError("Could not start a fresh preview.");
+          if (live) setError(tr("error.preview_start", "Could not start a fresh preview."));
         });
     }, 100);
     return () => {
@@ -519,7 +525,7 @@ function App() {
         .catch(() => {
           if (live)
             setError(
-              "Could not read the latest menu. Your session may have expired.",
+              tr("error.menu_read", "Could not read the latest menu. Your session may have expired."),
             );
         });
     }, 180);
@@ -571,13 +577,20 @@ function App() {
     setMinutes("");
     setSpiceFloor(0);
   }
+  // "Show me how it works", asked of Genie by voice or in chat, opens this page's guide.
+  const seenCommand = useRef(shop.genieCommand.seq);
+  useEffect(() => {
+    if (shop.genieCommand.seq === seenCommand.current) return;
+    seenCommand.current = shop.genieCommand.seq;
+    if (shop.genieCommand.cmd === "open_how_it_works") { shop.setPanel(""); void openMenu(); }
+  }, [shop.genieCommand.seq]);
   async function openMenu(m?: Menu, dishId = "") {
     setSelected(dishId);
-    if(saved&&dishId)void api("ml/feedback",{dish_id:dishId,event:"view"}).catch(()=>setMessage("Could not save your taste feedback."));
+    if(saved&&dishId)void api("ml/feedback",{dish_id:dishId,event:"view"}).catch(()=>setMessage(tr("error.taste_feedback", "Could not save your taste feedback.")));
     if (dialog.current) dialog.current.scrollTop = 0;
     const id = ++seq.current;
     setDetail(null);
-    setMessage(m ? "Reading the full menu…" : "");
+    setMessage(m ? tr("kitchen.reading_menu", "Reading the full menu…") : "");
     dialog.current?.showModal();
     if (!m) return;
     try {
@@ -593,7 +606,7 @@ function App() {
     } catch {
       if (seq.current === id)
         setMessage(
-          "Menu unavailable. Close and retry, or refresh your session.",
+          tr("error.menu_retry", "Menu unavailable. Close and retry, or refresh your session."),
         );
     }
   }
@@ -623,22 +636,22 @@ function App() {
           {opts&&<ShopBar shop={shop} opts={opts} theme={theme}/>}
           <div className="sectionHead">
             <h2>
-              On the <em>menu</em>
+              {t("explore.title_lead", "On the")} <em>{t("explore.title_em", "menu")}</em>
               <Starburst />
             </h2>
             <span>
               <i />
-              {city || "Loading"} · Sample catalogue
+              {city || t("common.loading", "Loading")} · {t("explore.sample_catalogue", "Sample catalogue")}
             </span>
           </div>
           {saved && shop.areaFence && shop.areaFence.city === (effectiveSavedCity || saved.city) && (
-            <div className="exploreFenceBar" role="region" aria-label="Active area filter in Explore">
+            <div className="exploreFenceBar" role="region" aria-label={t("fence.aria_explore", "Active area filter in Explore")}>
               <div className="areaFencePill" data-chip="explore-area-fence">
                 <span className="areaFenceMainBtn">
                   <Radar size={13} />
-                  {shop.areaFence.mode === "landmark" ? "Near" : "Area"} · {shop.areaFence.label} ({shop.areaFence.radius_km} km)
+                  {shop.areaFence.mode === "landmark" ? t("fence.near", "Near") : t("fence.area", "Area")} · {shop.areaFence.label} ({t("unit.km", "{n} km", { n: shop.areaFence.radius_km })})
                 </span>
-                <div className="radiusSwitchGroup" role="group" aria-label="Explore radius options">
+                <div className="radiusSwitchGroup" role="group" aria-label={t("fence.radius_aria_explore", "Explore radius options")}>
                   {Array.from(new Set([2.5, ...(shop.areaFence.mode === "landmark" || data?.suggested_radius_km === 3.5 ? [3.5] : []), 4, 6])).map((r) => (
                     <button
                       key={r}
@@ -647,17 +660,17 @@ function App() {
                       aria-pressed={Math.abs(shop.areaFence!.radius_km - r) < 0.05}
                       onClick={() => void shop.setOrResizeAreaFence({ action: "resize", radius_km: r })}
                     >
-                      {r} km
+                      {t("unit.km", "{n} km", { n: r })}
                     </button>
                   ))}
                 </div>
                 <button
                   type="button"
                   className="areaFenceClearBtn"
-                  aria-label="Clear Explore area fence"
+                  aria-label={t("fence.clear_aria_explore", "Clear Explore area fence")}
                   onClick={() => void shop.setOrResizeAreaFence({ action: "clear" })}
                 >
-                  <X size={13} /> Clear
+                  <X size={13} /> {t("common.clear", "Clear")}
                 </button>
               </div>
             </div>
@@ -667,29 +680,29 @@ function App() {
               <Search size={19} />
               <input
                 type="search"
-                placeholder="Dish, cuisine or kitchen"
+                placeholder={t("filter.search_placeholder", "Dish, cuisine or kitchen")}
                 maxLength={90}
-                aria-label="Search menus"
+                aria-label={t("filter.search_aria", "Search menus")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
             </label>
             <div className="pick">
               <ThemedSelect
-                label="Diet"
+                label={t("filter.diet", "Diet")}
                 disabled={!!saved}
                 value={saved ? shop.cart?.diet ?? saved.diet : diet}
                 onChange={setDiet}
                 options={(opts?.diets || []).map((d) => ({
                   value: d,
-                  label: dietNames[d] || d,
+                  label: t("diet." + d, dietNames[d] || d),
                   icon: <Leaf size={14} />,
                 }))}
               />
             </div>
             <div className="pick">
               <ThemedSelect
-                label="Exclude allergen"
+                label={t("filter.exclude_allergen", "Exclude allergen")}
                 disabled={!!saved}
                 value={avoid}
                 onChange={setAvoid}
@@ -701,22 +714,22 @@ function App() {
                           ...(shop.cart?.allergens ?? saved.allergens),
                           ...(shop.cart?.custom_allergens ?? saved.custom_allergens ?? []),
                           ...(shop.dislikes || []).filter((d) => d.enabled).map((d) => d.term),
-                        ].join(", ") || "No exclusions"
-                      : "Allergens",
+                        ].join(", ") || t("filter.no_exclusions", "No exclusions")
+                      : t("filter.allergens", "Allergens"),
                   },
                   ...(opts?.allergens || []).map((a) => ({
                     value: a,
-                    label: "No " + a.replaceAll("_", " "),
+                    label: t("filter.no_allergen", "No {allergen}", { allergen: t("allergen." + a, a.replaceAll("_", " ")) }),
                     icon: <ShieldAlert size={14} />,
                   })),
                 ]}
               />
             </div>
             <label className="price">
-              Up to ₹
+              {t("filter.up_to", "Up to ₹")}
               <input
                 id="cap"
-                aria-label="Maximum price"
+                aria-label={t("filter.max_price_aria", "Maximum price")}
                 type="number"
                 inputMode="numeric"
                 placeholder="500"
@@ -730,14 +743,14 @@ function App() {
             </label>
             <div className="pick">
               <ThemedSelect
-                label="Maximum ETA"
+                label={t("filter.max_eta", "Maximum ETA")}
                 value={minutes}
                 onChange={setMinutes}
                 options={[
-                  { value: "", label: "Any ETA" },
-                  ...Array.from(new Set([15, 20, 25, 30, 40, 45, 60,...(minutes?[Number(minutes)]:[])])).map((t) => ({
-                    value: String(t),
-                    label: `≤ ${t} min`,
+                  { value: "", label: t("filter.any_eta", "Any ETA") },
+                  ...Array.from(new Set([15, 20, 25, 30, 40, 45, 60,...(minutes?[Number(minutes)]:[])])).map((mins) => ({
+                    value: String(mins),
+                    label: t("filter.eta_under", "≤ {n} min", { n: mins }),
                     icon: <Clock3 size={14} />,
                   })),
                 ]}
@@ -750,7 +763,7 @@ function App() {
               onClick={() => setSpiceFloor(spicy?0:4)}
             >
               <Flame size={17} />
-              Spicy {spiceFloor||4}+
+              {t("filter.spicy", "Spicy {n}+", { n: spiceFloor || 4 })}
             </button>
             {saved && (
               <button
@@ -760,22 +773,22 @@ function App() {
                 onClick={() => setShowOnMyWay((x) => !x)}
               >
                 <Route size={17} />
-                On My Way
+                {t("corridor.toggle", "On My Way")}
               </button>
             )}
           </div>
           <div className="shop cityControls">
-            <div role="radiogroup" aria-label="Kitchen view">
-              <label><input type="radio" name="kitchenView" checked={mapFocus===null} onChange={()=>setMapFocus(null)}/>List</label>
-              <label><input type="radio" name="kitchenView" checked={mapFocus!==null} onChange={()=>setMapFocus("")}/>City Map</label>
+            <div role="radiogroup" aria-label={t("explore.view_aria", "Kitchen view")}>
+              <label><input type="radio" name="kitchenView" checked={mapFocus===null} onChange={()=>setMapFocus(null)}/>{t("explore.view_list", "List")}</label>
+              <label><input type="radio" name="kitchenView" checked={mapFocus!==null} onChange={()=>setMapFocus("")}/>{t("explore.view_map", "City Map")}</label>
             </div>
-            {saved&&<label>Distance from
-              <ThemedSelect label="Distance from" value={shop.distanceRef} onChange={shop.setDistanceRef}
-                options={[{value:"current",label:"My Location / Home"},
+            {saved&&<label>{t("explore.distance_from", "Distance from")}
+              <ThemedSelect label={t("explore.distance_from", "Distance from")} value={shop.distanceRef} onChange={shop.setDistanceRef}
+                options={[{value:"current",label:t("explore.my_location", "My Location / Home")},
                   ...shop.recipients.map(r=>({value:"recipient:"+r.id,label:(r.nickname||r.recipient_name)+" · "+r.city})),
                   ...shop.spots.map(s=>({value:"spot:"+s.id,label:s.nickname+" · "+s.city}))]}/>
             </label>}
-            {ref_id&&<small>Comparison only. Checkout uses your delivery pin.</small>}
+            {ref_id&&<small>{t("explore.comparison_only", "Comparison only. Checkout uses your delivery pin.")}</small>}
           </div>
           {saved && showOnMyWay && (
             <div className="exploreCorridorWrap">
@@ -784,7 +797,7 @@ function App() {
                 onInspectRestaurant={(rid) => {
                   void openMenu({
                     restaurant_id: rid,
-                    name: "Kitchen",
+                    name: t("common.kitchen", "Kitchen"),
                     cuisine: "",
                     dishes: [],
                     rating: 0,
@@ -802,7 +815,7 @@ function App() {
           </div>}
           {error ? (
             <div className="notice" role="alert">
-              {error} <button onClick={() => location.reload()}>Reload</button>
+              {error} <button onClick={() => location.reload()}>{t("common.reload", "Reload")}</button>
             </div>
           ) : mapFocus!==null && session.key===profile ? (
             <CityKitchensMap key={effectiveSavedCity+city+shop.revision} token={session.token} refKey={shop.distanceRef} focus={mapFocus} openMenu={openMenu}/>
@@ -825,24 +838,21 @@ function App() {
                 <i />
                 <i />
               </div>
-              Checking the current menu…
+              {t("explore.checking_menu", "Checking the current menu…")}
             </div>
           )}
         </section>
         <footer className="shell">
           <Info size={17} />
           <span>
-            Dish prices in rupees · ETA uses your saved pin or a guest demo pin
-            · Illustrations represent dish types and may differ from actual
-            portions. Allergen labels come from the sample data. Kitchen
-            cross-contact is unknown.
+            {t("footer.note", "Dish prices in rupees · ETA uses your saved pin or a guest demo pin · Illustrations represent dish types and may differ from actual portions. Allergen labels come from the sample data. Kitchen cross-contact is unknown.")}
           </span>
         </footer>
       </main>
       <dialog
-        className={detail ? "kitchenDialog" : "infoDialog"}
+        className={detail ? "kitchenDialog" : message ? "infoDialog" : "infoDialog hiwDialog"}
         ref={dialog}
-        aria-label="Menu details"
+        aria-label={t("kitchen.details_aria", "Menu details")}
         onClose={() => {
           seq.current++;
           setDetail(null);
@@ -861,10 +871,10 @@ function App() {
         }}
       >
         <div className="dialogHead">
-          <h2>{detail?.name || (message ? "Menu" : "How it works")}</h2>
+          <h2>{detail?.name || (message ? t("kitchen.menu", "Menu") : t("about.title", "How it works"))}</h2>
           <button
             className="round"
-            aria-label="Close"
+            aria-label={t("common.close", "Close")}
             onClick={() => dialog.current?.close()}
           >
             <X size={19} />
@@ -876,44 +886,21 @@ function App() {
           ) : detail ? (
             <Kitchen menu={detail} startId={selected} paused={paused} action={saved?(d)=><Add key={d.id} dish={d} shop={shop}/>:undefined} />
           ) : (
-            <div className="about">
-              <div {...tiltEvents}>
-                <SlidersHorizontal />
-                <p>
-                  <b>Set your preferences</b>Pick a city, a diet and one
-                  allergen to exclude. Set a maximum per-dish price and delivery
-                  time.
-                </p>
-              </div>
-              <div {...tiltEvents}>
-                <ArrowDown />
-                <p>
-                  <b>Choose a view</b>Use the four cards to browse kitchens or
-                  dishes, or sort by price or time. The little bars compare the
-                  matching kitchens in rating order.
-                </p>
-              </div>
-              <div {...tiltEvents}>
-                <ShieldCheck />
-                <p>
-                  <b>Check the details</b>Open a dish, zoom in, then scroll to
-                  the full menu. Select any row to see its illustration and
-                  restrictions. Cross-contact is unknown.
-                </p>
-              </div>
-              <p>
-                Guests can browse menus without saving a profile. Sign in to save multiple
-                exclusions, a delivery address and a basket limit. The price filter
-                applies per dish.
-              </p>
-              <a
-                className="cta"
-                href="#explore"
-                onClick={() => dialog.current?.close()}
-              >
-                Browse dishes <ChevronRight size={18} />
-              </a>
-            </div>
+            <HowItWorks
+              theme={theme}
+              onAskGenie={(text) => {
+                dialog.current?.close();
+                shop.askGenie(text);
+              }}
+              onBrowse={() => {
+                dialog.current?.close();
+                document.getElementById("explore")?.scrollIntoView();
+              }}
+              onStartVoice={() => {
+                dialog.current?.close();
+                shop.uiCommand("start_listening");
+              }}
+            />
           )}
         </div>
       </dialog>

@@ -10,7 +10,7 @@ if os.getenv("TWIGGY_SKIP_DOTENV", "") != "1":
     load_dotenv(find_dotenv(usecwd=True) or (Path(__file__).resolve().parents[1] / ".env"), override=False)
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp import ClientSession
@@ -24,7 +24,7 @@ import asyncio
 from . import ml_bandit, ml_eta, mcp_server, ops, reorder_memory
 from .catalogue import Filters, Menu, Search, read, search
 from . import auth, commerce, geo_spatial, ml_allergens, ml_location, orders, preferences, tracking, guardian, translate, voice_os
-from .data import ROOT, as_profile, Profile, choices, new_guest, resolve, seed
+from .data import ROOT, as_profile, Profile, choices, lenient_profile, new_guest, resolve, seed
 
 web = ROOT / "web" / "dist"
 hosts = ["localhost", "127.0.0.1"] + [
@@ -194,8 +194,13 @@ def health():
 
 
 @app.post("/api/eval/token")
-async def issue(request: Request, p: Profile):
+async def issue(request: Request, body: dict = Body(...)):
+    """Fresh user per call. Accepts the documented profile and its reasonable spellings (app.data.lenient_profile)."""
     auth.rate(request,"eval",120)
+    try:
+        p = lenient_profile(body)
+    except ValueError as err:
+        raise HTTPException(422, str(err)) from err
     resolved = await ml_location.resolve_city_name_async(p.city)
     if resolved.get("canonical_city"):
         p.city = resolved["canonical_city"]

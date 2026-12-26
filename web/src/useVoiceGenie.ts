@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./Shop";
 import { reportVoiceActivity } from "./voiceActivity";
-import { speechLocaleFor } from "./voiceAgentCore.js";
+import { pickVoice, speechLocaleFor } from "./voiceAgentCore.js";
 
 export const SPEECH_LOCALES: Record<string, string> = {
   auto: "en-IN",
@@ -347,9 +347,11 @@ export function useVoiceGenie({
       const cleaned = text.replace(/[*_`#]+/g, " ").replace(/\s+/g, " ").trim();
       if (mutedRef.current || !cleaned) return;
       stopSpeaking();
-      // On "Auto", a reply written in an Indian script is read by that language's voice; an
-      // English voice cannot read Devanagari. Latin text (English, Hinglish) keeps the en-IN voice.
-      const locale = lang === "auto" ? speechLocaleFor(cleaned, "en-IN") : SPEECH_LOCALES[lang] || "en-IN";
+      // On "Auto" or English the text decides: a reply written in an Indian script is read by that
+      // language's voice (an English voice cannot read Devanagari), and Hinglish (Hindi in Latin
+      // letters) by the Hindi voice. Any other chosen language uses its own voice.
+      const locale =
+        lang === "auto" || lang === "en" ? speechLocaleFor(cleaned, "en-IN") : SPEECH_LOCALES[lang] || "en-IN";
       if (
         typeof window !== "undefined" &&
         "speechSynthesis" in window &&
@@ -358,6 +360,9 @@ export function useVoiceGenie({
         try {
           const utter = new SpeechSynthesisUtterance(cleaned);
           utter.lang = locale;
+          // `lang` alone is only a hint and many browsers ignore it: pick the installed voice.
+          const matching = pickVoice(window.speechSynthesis.getVoices(), locale);
+          if (matching) utter.voice = matching;
           utter.onstart = () => setSpeaking(true);
           utter.onend = () => {
             ownSpeechRef.current = false;

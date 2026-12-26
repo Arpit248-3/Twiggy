@@ -1,0 +1,617 @@
+/* Genie voice mode (GenieStage.tsx): a full-screen modal dialog that blurs the page behind it.
+   Colours are theme variables only, so all five themes (two of them light) are covered.
+   Selectors start with dialog.genieStage so the shop's generic button rules never win, and the
+   root rule adds [data-genie-stage] to outrank the themes' own `html:is(...) dialog` rule. */
+
+dialog.genieStage[data-genie-stage] {
+  --gs-surface: var(--panel, var(--surface, #231d2a));
+  --gs-glass: color-mix(in srgb, var(--gs-surface) 74%, transparent);
+  --gs-line: var(--line, #ffffff33);
+  --gs-accent: var(--hot, var(--gold, #ffbd60));
+  --gs-danger: #d9534f;
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+  color: var(--ink, #fff5e6);
+  font: 500 15px/1.45 DM, system-ui, sans-serif;
+  /* A veil in the theme's own background colour: denser in the middle where the text sits,
+     thinner towards the edges so the blurred page stays visible. */
+  background:
+    radial-gradient(70% 46% at 50% 26%, color-mix(in srgb, var(--brand, #ff733d) 20%, transparent), transparent 72%),
+    radial-gradient(120% 90% at 50% 45%, color-mix(in srgb, var(--bg, #100d16) 84%, transparent) 0 42%, color-mix(in srgb, var(--bg, #100d16) 52%, transparent) 100%);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
+}
+dialog.genieStage:not([open]) {
+  display: none;
+}
+dialog.genieStage::backdrop {
+  background: #100d1640;
+  background: color-mix(in srgb, var(--bg, #100d16) 26%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.3);
+  backdrop-filter: blur(12px) saturate(1.3);
+}
+dialog.genieStage[open] {
+  animation: gsIn 0.38s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+dialog.genieStage[open]::backdrop {
+  animation: gsFade 0.38s ease;
+}
+dialog.genieStage[data-restack][open],
+dialog.genieStage[data-restack][open]::backdrop {
+  animation: none; /* re-raised above a later dialog: no second entrance */
+}
+dialog.genieStage *,
+dialog.genieStage *::before {
+  box-sizing: border-box;
+}
+dialog.genieStage :is(p, h2, ol) {
+  margin: 0;
+}
+
+/* ───────── frame ───────── */
+dialog.genieStage .gs-frame {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(100%, 760px);
+  height: 100%;
+  margin: 0 auto;
+  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+}
+dialog.genieStage.gs--side .gs-frame {
+  width: min(100%, 1120px);
+}
+dialog.genieStage .gs-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+}
+dialog.genieStage .gs-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+dialog.genieStage .gs-brandName {
+  font: 700 1.3rem/1 var(--fontTitle, Fraunces), Fraunces, Georgia, serif;
+  letter-spacing: -0.02em;
+}
+dialog.genieStage .gs-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--gs-line);
+  border-radius: 999px;
+  background: var(--gs-glass);
+  color: var(--muted, inherit);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+dialog.genieStage .gs-iconBtn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--gs-line);
+  border-radius: 50%;
+  background: var(--gs-glass);
+  color: inherit;
+  cursor: pointer;
+}
+
+/* ───────── body ───────── */
+dialog.genieStage .gs-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  min-height: 0;
+  padding: 6px 2px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+dialog.genieStage .gs-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-block: auto;
+}
+dialog.genieStage .gs-hero > * {
+  flex-shrink: 0;
+}
+dialog.genieStage.gs--side .gs-hero {
+  margin-block: 0;
+}
+dialog.genieStage .gs-side {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  max-width: 600px;
+}
+@media (min-width: 900px) {
+  /* Two columns that scroll on their own: Genie on the left, steps and cards on the right. */
+  dialog.genieStage.gs--side .gs-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 28px;
+    overflow: hidden;
+  }
+  dialog.genieStage.gs--side :is(.gs-hero, .gs-side) {
+    max-height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  dialog.genieStage.gs--side .gs-hero > :first-child {
+    margin-top: auto;
+  }
+  dialog.genieStage.gs--side .gs-hero > :last-child {
+    margin-bottom: auto;
+  }
+  dialog.genieStage.gs--side .gs-side {
+    align-content: start;
+    max-width: none;
+    padding: 8px 4px;
+  }
+  dialog.genieStage.gs--side .gs-reply {
+    font-size: clamp(1.05rem, 0.9rem + 0.5vw, 1.3rem);
+  }
+}
+
+dialog.genieStage .gs-orb {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.2s;
+}
+dialog.genieStage .gs-orb:active {
+  transform: scale(0.97);
+}
+dialog.genieStage .gs-orb svg {
+  width: clamp(150px, 30vh, 250px);
+  height: auto;
+  aspect-ratio: 1;
+}
+dialog.genieStage.gs--side .gs-orb svg {
+  width: clamp(120px, 21vh, 190px);
+}
+dialog.genieStage .gs-status {
+  font: 700 clamp(1.3rem, 1rem + 1.4vw, 1.8rem) / 1.2 var(--fontTitle, Fraunces), Fraunces, Georgia, serif;
+  letter-spacing: -0.015em;
+  text-align: center;
+  text-wrap: balance;
+}
+dialog.genieStage[data-state="shield"] .gs-status {
+  color: var(--gs-danger);
+}
+dialog.genieStage .gs-hint {
+  color: var(--muted, inherit);
+  font-size: 0.84rem;
+  text-align: center;
+}
+dialog.genieStage .gs-waves {
+  max-width: 700px;
+  margin-block: -6px;
+}
+
+dialog.genieStage .gs-captions {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  max-width: 640px;
+  text-align: center;
+}
+dialog.genieStage .gs-captions:empty {
+  display: none;
+}
+dialog.genieStage .gs-who {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--gs-accent);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+dialog.genieStage .gs-heard {
+  color: var(--muted, inherit);
+  font-size: 1.02rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+dialog.genieStage .gs-reply {
+  font-size: clamp(1.14rem, 0.95rem + 0.9vw, 1.5rem);
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+/* A long reply scrolls inside six whole lines, so no line is ever cut in half. */
+dialog.genieStage .gs-replyText {
+  display: block;
+  max-height: 8.4em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  border-radius: 6px;
+}
+dialog.genieStage .gs-replyText:focus-visible {
+  outline: 2px solid var(--gs-accent);
+  outline-offset: 4px;
+}
+dialog.genieStage .gs-note {
+  max-width: 560px;
+  padding: 8px 14px;
+  border: 1px solid var(--gs-line);
+  border-left: 3px solid var(--brand, #ff733d);
+  border-radius: 12px;
+  background: var(--gs-glass);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+/* ───────── what Genie is doing ───────── */
+dialog.genieStage .gs-steps {
+  padding: 12px 14px;
+  border: var(--borderEffect, 1px solid var(--gs-line));
+  border-radius: var(--radiusUi, 18px);
+  background: var(--gs-glass);
+}
+dialog.genieStage .gs-steps h2 {
+  margin-bottom: 8px;
+  color: var(--muted, inherit);
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+dialog.genieStage .gs-earlier {
+  margin-bottom: 6px;
+  color: var(--muted, inherit);
+  font-size: 0.78rem;
+}
+dialog.genieStage .gs-steps ol {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+dialog.genieStage .gs-step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  animation: gsStepIn 0.3s ease both;
+}
+dialog.genieStage .gs-stepIcon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--brand, #ff733d) 16%, transparent);
+  color: var(--gs-accent);
+}
+dialog.genieStage .gs-stepText {
+  display: grid;
+  min-width: 0;
+}
+dialog.genieStage .gs-stepLabel {
+  font-size: 0.93rem;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+dialog.genieStage .gs-stepDetail {
+  color: var(--muted, inherit);
+  font-size: 0.8rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+dialog.genieStage .gs-stepEnd {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted, inherit);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+dialog.genieStage :is(.gs-step--done, .gs-step--error) .gs-stepLabel {
+  font-weight: 500;
+}
+dialog.genieStage .gs-step--running .gs-stepLabel {
+  font-weight: 700;
+}
+dialog.genieStage .gs-step--done .gs-stepEnd svg {
+  color: var(--gs-accent);
+}
+dialog.genieStage .gs-step--running .gs-stepLabel {
+  background: linear-gradient(90deg, var(--ink, #fff5e6) 0 40%, var(--gs-accent) 50%, var(--ink, #fff5e6) 60% 100%) 0 0 / 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: gsShimmer 1.8s linear infinite;
+}
+dialog.genieStage .gs-step--running .gs-stepIcon {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand, #ff733d) 22%, transparent);
+}
+dialog.genieStage .gs-step--error .gs-stepIcon,
+dialog.genieStage .gs-step--error .gs-stepEnd {
+  color: var(--gs-danger);
+}
+dialog.genieStage .gs-step--error .gs-stepIcon {
+  background: color-mix(in srgb, var(--gs-danger) 16%, transparent);
+}
+dialog.genieStage .gs-spinner {
+  width: 15px;
+  height: 15px;
+  border: 2px solid color-mix(in srgb, var(--gs-accent) 28%, transparent);
+  border-top-color: var(--gs-accent);
+  border-radius: 50%;
+  animation: gsSpin 0.8s linear infinite;
+}
+dialog.genieStage .gs-rich {
+  min-width: 0;
+  padding: 14px;
+  border: var(--borderEffect, 1px solid var(--gs-line));
+  border-radius: var(--radiusUi, 18px);
+  background: color-mix(in srgb, var(--gs-surface) 90%, transparent);
+}
+
+/* ───────── controls ───────── */
+dialog.genieStage .gs-controls {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding-top: 10px;
+}
+dialog.genieStage .gs-type {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(100%, 520px);
+  padding: 4px 4px 4px 14px;
+  border: 1px solid var(--gs-line);
+  border-radius: 999px;
+  background: var(--gs-glass);
+}
+dialog.genieStage .gs-type:focus-within {
+  border-color: var(--gs-accent);
+}
+dialog.genieStage .gs-type input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  min-height: 38px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 16px; /* under 16px iOS zooms the page on focus */
+}
+dialog.genieStage .gs-type input::placeholder {
+  color: var(--muted, inherit);
+  opacity: 0.85;
+}
+dialog.genieStage .gs-send {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--brand, #ff733d);
+  color: var(--accentInk, #150e18);
+  cursor: pointer;
+}
+dialog.genieStage .gs-send:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+dialog.genieStage .gs-buttons {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: clamp(6px, 3.2vw, 22px);
+  width: 100%;
+}
+dialog.genieStage .gs-ctl {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 5px;
+  flex: 0 1 66px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+dialog.genieStage .gs-ctlIcon {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  border: 1px solid var(--gs-line);
+  border-radius: 50%;
+  background: var(--gs-glass);
+  transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+dialog.genieStage .gs-ctlIcon--text {
+  grid-auto-flow: row;
+  gap: 0;
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1;
+}
+dialog.genieStage .gs-ctlLabel {
+  color: var(--muted, inherit);
+  text-align: center;
+  white-space: nowrap;
+}
+dialog.genieStage .gs-ctl[aria-pressed="true"] .gs-ctlIcon {
+  border-color: transparent;
+  background: var(--brand, #ff733d);
+  color: var(--accentInk, #150e18);
+}
+dialog.genieStage .gs-ctl--stop .gs-ctlIcon {
+  border-color: color-mix(in srgb, var(--gs-danger) 60%, transparent);
+  color: var(--gs-danger);
+}
+dialog.genieStage :is(.gs-ctl, .gs-iconBtn, .gs-send, .gs-orb):hover {
+  outline: 0;
+}
+dialog.genieStage :is(.gs-ctl, .gs-iconBtn):hover :is(.gs-ctlIcon),
+dialog.genieStage .gs-iconBtn:hover {
+  border-color: var(--gs-accent);
+}
+dialog.genieStage :is(.gs-ctl, .gs-iconBtn, .gs-send, .gs-orb):focus-visible {
+  outline: 3px solid var(--gs-accent);
+  outline-offset: 3px;
+}
+
+/* ───────── phones ───────── */
+@media (max-width: 520px) {
+  dialog.genieStage .gs-body {
+    gap: 12px;
+  }
+  dialog.genieStage .gs-orb svg {
+    width: clamp(132px, 24vh, 200px);
+  }
+  dialog.genieStage.gs--side .gs-orb svg {
+    width: clamp(96px, 15vh, 140px);
+  }
+  dialog.genieStage .gs-hint {
+    font-size: 0.8rem;
+  }
+  dialog.genieStage .gs-ctlIcon {
+    width: 46px;
+    height: 46px;
+  }
+  dialog.genieStage .gs-rich {
+    padding: 10px;
+    order: -1; /* the card that needs an answer comes before the activity list */
+  }
+  /* With a card or steps to show, the hero gives up room. */
+  dialog.genieStage.gs--side .gs-hint {
+    display: none;
+  }
+  dialog.genieStage.gs--side .gs-waves {
+    height: 68px !important;
+  }
+  dialog.genieStage.gs--side .gs-replyText {
+    max-height: 5.6em;
+  }
+}
+@media (max-width: 380px) {
+  dialog.genieStage .gs-ctlLabel {
+    font-size: 0.64rem;
+  }
+}
+@media (max-height: 560px) {
+  dialog.genieStage .gs-orb svg,
+  dialog.genieStage.gs--side .gs-orb svg {
+    width: 96px;
+  }
+  dialog.genieStage .gs-ctlLabel {
+    display: none;
+  }
+}
+
+/* ───────── motion ───────── */
+@keyframes gsIn {
+  from {
+    opacity: 0;
+    transform: scale(1.03);
+  }
+}
+@keyframes gsFade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes gsStepIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes gsShimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+@keyframes gsSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+html[data-motion="off"] dialog.genieStage,
+html[data-motion="off"] dialog.genieStage::backdrop,
+html[data-motion="off"] dialog.genieStage * {
+  animation: none !important;
+  transition: none !important;
+}
+html[data-motion="off"] dialog.genieStage .gs-step--running .gs-stepLabel {
+  background: none;
+  color: inherit;
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.genieStage,
+  dialog.genieStage::backdrop,
+  dialog.genieStage * {
+    animation: none !important;
+    transition: none !important;
+  }
+  dialog.genieStage .gs-step--running .gs-stepLabel {
+    background: none;
+    color: inherit;
+  }
+}

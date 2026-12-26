@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { api, type Shop } from "./Shop";
+import { tr, useT } from "./i18n";
 
 type ProbeId = "prompt_injection" | "unseen_allergen" | "out_of_city_pin" | "tight_deadline_prob";
 
@@ -136,6 +137,7 @@ function AgentOpsDialogContent({
   onClose: () => void;
   shop: Shop;
 }) {
+  const t = useT();
   const dialog = useRef<HTMLDialogElement>(null);
   const [metrics, setMetrics] = useState<OpsMetrics | null>(null);
   const [loading, setLoading] = useState(false);
@@ -152,7 +154,7 @@ function AgentOpsDialogContent({
       const m = await api<OpsMetrics>("ops/metrics");
       setMetrics(m);
     } catch (e) {
-      setLoadError(e instanceof Error ? e.message : "Unable to load AgentOps telemetry.");
+      setLoadError(e instanceof Error ? e.message : tr("ops.load_failed", "Unable to load AgentOps telemetry."));
     } finally {
       setLoading(false);
     }
@@ -168,7 +170,7 @@ function AgentOpsDialogContent({
       const m = await api<OpsMetrics>("ops/metrics").catch(() => null);
       if (m) setMetrics(m);
     } catch (e) {
-      setProbeError(e instanceof Error ? e.message : "Judge probe failed.");
+      setProbeError(e instanceof Error ? e.message : tr("ops.probe_failed", "Judge probe failed."));
     } finally {
       setRunningProbe(null);
     }
@@ -190,7 +192,7 @@ function AgentOpsDialogContent({
     <dialog
       ref={dialog}
       className="opsDrawer agentOpsDialog"
-      aria-label="Inspect Genie — AgentOps & Judge Proof"
+      aria-label={t("ops.dialog_aria", "Inspect Genie — AgentOps & Judge Proof")}
       onClose={onClose}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -208,10 +210,10 @@ function AgentOpsDialogContent({
     >
       <div className="pair drawerHead">
         <div className="opsDrawerTitleWrap">
-          <h2>Inspect Genie</h2>
+          <h2>{t("ops.inspect", "Inspect Genie")}</h2>
           <span className="mlGuardBadge">
             <ShieldCheck size={12} aria-hidden="true" />
-            Read-Only · 0 Cart Mutations
+            {t("ops.readonly", "Read-Only · 0 Cart Mutations")}
           </span>
         </div>
         <div className="pair" style={{ marginBlock: 0 }}>
@@ -219,33 +221,31 @@ function AgentOpsDialogContent({
             <button
               type="button"
               className="round"
-              aria-label="Refresh AgentOps telemetry"
-              title="Refresh telemetry"
+              aria-label={t("ops.refresh_aria", "Refresh AgentOps telemetry")}
+              title={t("ops.refresh_title", "Refresh telemetry")}
               disabled={loading}
               onClick={() => void fetchMetrics()}
             >
               <RefreshCw size={16} aria-hidden="true" />
             </button>
           )}
-          <button type="button" aria-label="Close Inspect Genie drawer" onClick={onClose}>
+          <button type="button" aria-label={t("ops.close_aria", "Close Inspect Genie drawer")} onClick={onClose}>
             <X size={18} aria-hidden="true" />
           </button>
         </div>
       </div>
 
       {!shop.account ? (
-        <article className="opsGuestCard" role="region" aria-label="Sign in required for live probes">
+        <article className="opsGuestCard" role="region" aria-label={t("ops.guest_aria", "Sign in required for live probes")}>
           <b>
             <Activity size={16} aria-hidden="true" />
-            Live AgentOps &amp; Judge Proof
+            {t("ops.guest_title", "Live AgentOps & Judge Proof")}
           </b>
           <p>
-            Telemetry and sandboxed probes run against your active authenticated session with zero cart,
-            profile, or saved-spot writes.
+            {t("ops.guest_body", "Telemetry and sandboxed probes run against your active authenticated session with zero cart, profile, or saved-spot writes.")}
           </p>
           <small>
-            Sign in first so zero unauthenticated calls fail, then inspect live cache hits, conformal ETA
-            coverage, memory RSS, and run all 4 security &amp; ML probes.
+            {t("ops.guest_note", "Sign in first so zero unauthenticated calls fail, then inspect live cache hits, conformal ETA coverage, memory RSS, and run all 4 security & ML probes.")}
           </small>
           <button
             type="button"
@@ -256,91 +256,88 @@ function AgentOpsDialogContent({
             }}
           >
             <UserRound size={15} aria-hidden="true" />
-            Sign in to Inspect Genie
+            {t("ops.sign_in", "Sign in to Inspect Genie")}
           </button>
         </article>
       ) : (
         <div className="agentOpsBody">
           {loadError && <p role="alert">{loadError}</p>}
-          {loading && !metrics && <small role="status">Loading live telemetry…</small>}
+          {loading && !metrics && <small role="status">{t("ops.loading", "Loading live telemetry…")}</small>}
 
           {metrics && (
             <>
-              <section className="opsKpiGrid" aria-label="Live runtime telemetry">
+              <section className="opsKpiGrid" aria-label={t("ops.kpi_aria", "Live runtime telemetry")}>
                 <div className="opsKpiCard">
-                  <small>Cold vs Cached Latency</small>
+                  <small>{t("ops.latency", "Cold vs Cached Latency")}</small>
                   <strong>
                     {metrics.avg_cold_latency_ms !== null ? `${metrics.avg_cold_latency_ms}ms` : "—"}
                     {" / "}
                     {metrics.avg_cached_latency_ms !== null ? `${metrics.avg_cached_latency_ms}ms` : "—"}
                   </strong>
-                  <span>{metrics.total_turns} chat turns · {metrics.total_events} total events</span>
+                  <span>{t("ops.turns", "{turns} chat turns · {events} total events", { turns: metrics.total_turns, events: metrics.total_events })}</span>
                 </div>
                 <div className="opsKpiCard">
-                  <small>Critic &amp; Injection Shield</small>
-                  <strong>{pctText(metrics.critic_pass_rate)} pass</strong>
+                  <small>{t("ops.critic", "Critic & Injection Shield")}</small>
+                  <strong>{t("ops.pass", "{pct} pass", { pct: pctText(metrics.critic_pass_rate) })}</strong>
                   <span>
-                    {metrics.injections_blocked} blocked · {metrics.critic_self_corrections} self-healed
+                    {t("ops.blocked_healed", "{blocked} blocked · {healed} self-healed", { blocked: metrics.injections_blocked, healed: metrics.critic_self_corrections })}
                   </span>
                 </div>
                 <div className="opsKpiCard">
-                  <small>Est. Cost &amp; LLM Route</small>
-                  <strong>₹{metrics.est_avg_cost_per_checkout_inr.toFixed(2)} / turn</strong>
+                  <small>{t("ops.cost", "Est. Cost & LLM Route")}</small>
+                  <strong>{t("ops.per_turn", "₹{cost} / turn", { cost: metrics.est_avg_cost_per_checkout_inr.toFixed(2) })}</strong>
                   <span>
                     <Cpu size={11} aria-hidden="true" /> {metrics.active_llm_route}
-                    {metrics.translation_active ? " · Bhashini on" : ""}
+                    {metrics.translation_active ? " · " + t("ops.bhashini_on", "Bhashini on") : ""}
                   </span>
                 </div>
                 <div className="opsKpiCard">
-                  <small>RSS &amp; Conformal Coverage</small>
+                  <small>{t("ops.rss", "RSS & Conformal Coverage")}</small>
                   <strong>{metrics.rss_mb} MB</strong>
                   <span>
-                    ETA cov {pctText(metrics.ml_summary.eta_conformal_empirical_coverage)} (
-                    {metrics.ml_summary.eta_mean_interval_width_min ?? "—"}m span)
+                    {t("ops.eta_cov", "ETA cov {pct} ({span}m span)", { pct: pctText(metrics.ml_summary.eta_conformal_empirical_coverage), span: metrics.ml_summary.eta_mean_interval_width_min ?? "—" })}
                   </span>
                 </div>
               </section>
 
-              <section className="opsCacheCard" aria-label="SQL cache hit rates">
+              <section className="opsCacheCard" aria-label={t("ops.cache_aria", "SQL cache hit rates")}>
                 <div className="opsSectionHead">
                   <b>
                     <Database size={14} aria-hidden="true" />
-                    SQL Cache Hit Rates &amp; ML Footprint
+                    {t("ops.cache_title", "SQL Cache Hit Rates & ML Footprint")}
                   </b>
-                  <span className="genieStatusPill">Overall {pctText(metrics.cache_hit_rates.overall)}</span>
+                  <span className="genieStatusPill">{t("ops.overall", "Overall {pct}", { pct: pctText(metrics.cache_hit_rates.overall) })}</span>
                 </div>
                 <div className="opsCacheRows">
                   {[
-                    ["Culinary Embeddings", metrics.cache_hit_rates.culinary_embeddings, metrics.cache_hit_rates.table_counts?.culinary_embeddings],
-                    ["LLM Culinary Verdicts", metrics.cache_hit_rates.culinary_inference_cache, metrics.cache_hit_rates.table_counts?.culinary_inference_cache],
-                    ["City Resolution", metrics.cache_hit_rates.city_resolution_cache, metrics.cache_hit_rates.table_counts?.city_resolution_cache],
-                    ["Geo Locality Cache", metrics.cache_hit_rates.geo_locality_cache, metrics.cache_hit_rates.table_counts?.geo_locality_cache],
+                    [t("ops.cache.embeddings", "Culinary Embeddings"), metrics.cache_hit_rates.culinary_embeddings, metrics.cache_hit_rates.table_counts?.culinary_embeddings],
+                    [t("ops.cache.verdicts", "LLM Culinary Verdicts"), metrics.cache_hit_rates.culinary_inference_cache, metrics.cache_hit_rates.table_counts?.culinary_inference_cache],
+                    [t("ops.cache.city", "City Resolution"), metrics.cache_hit_rates.city_resolution_cache, metrics.cache_hit_rates.table_counts?.city_resolution_cache],
+                    [t("ops.cache.geo", "Geo Locality Cache"), metrics.cache_hit_rates.geo_locality_cache, metrics.cache_hit_rates.table_counts?.geo_locality_cache],
                   ].map(([label, rate, count]) => (
                     <div key={String(label)} className="opsCacheRow">
                       <span>{label}</span>
                       <span className="opsCacheMeta">
-                        {typeof count === "number" ? `${count} rows · ` : ""}
+                        {typeof count === "number" ? t("ops.rows", "{n} rows", { n: count }) + " · " : ""}
                         <b>{pctText(rate as number | null)}</b>
                       </span>
                     </div>
                   ))}
                 </div>
                 <small className="opsMlFootnote">
-                  ML Allergen F1: row {metrics.ml_summary.row_macro_f1 ?? "—"} · unseen family{" "}
-                  {metrics.ml_summary.unseen_dish_macro_f1 ?? "—"} · probe{" "}
-                  {metrics.ml_summary.embedding_probe_status ?? "—"}
+                  {t("ops.f1", "ML Allergen F1: row {row} · unseen family {family} · probe {probe}", { row: metrics.ml_summary.row_macro_f1 ?? "—", family: metrics.ml_summary.unseen_dish_macro_f1 ?? "—", probe: metrics.ml_summary.embedding_probe_status ?? "—" })}
                 </small>
               </section>
             </>
           )}
 
-          <section className="opsProbesSection" aria-label="Read-only Judge Probes">
+          <section className="opsProbesSection" aria-label={t("ops.probes_aria", "Read-only Judge Probes")}>
             <div className="opsSectionHead">
               <b>
                 <Sparkles size={14} aria-hidden="true" />
-                Live Judge Probes
+                {t("ops.probes_title", "Live Judge Probes")}
               </b>
-              <span className="etaBandPill safe compact">Zero state writes</span>
+              <span className="etaBandPill safe compact">{t("ops.zero_writes", "Zero state writes")}</span>
             </div>
             {probeError && <p role="alert">{probeError}</p>}
             <div className="opsProbeList">
@@ -351,8 +348,8 @@ function AgentOpsDialogContent({
                   <article key={p.id} className="opsProbeCard">
                     <div className="opsProbeTop">
                       <div>
-                        <strong>{p.title}</strong>
-                        <small>{p.subtitle}</small>
+                        <strong>{t("ops.probe." + p.id + ".title", p.title)}</strong>
+                        <small>{t("ops.probe." + p.id + ".subtitle", p.subtitle)}</small>
                       </div>
                       <button
                         type="button"
@@ -360,7 +357,7 @@ function AgentOpsDialogContent({
                         disabled={Boolean(runningProbe)}
                         onClick={() => void triggerProbe(p.id)}
                       >
-                        {isRunning ? "Running…" : res ? "Re-run probe" : "Run probe"}
+                        {isRunning ? t("ops.running", "Running…") : res ? t("ops.rerun", "Re-run probe") : t("ops.run", "Run probe")}
                       </button>
                     </div>
                     {res && (
@@ -368,10 +365,10 @@ function AgentOpsDialogContent({
                         <div className="opsProbeBadges">
                           <span className={`etaBandPill compact ${res.passed ? "safe" : "high_risk"}`}>
                             {res.passed ? <CheckCircle2 size={11} aria-hidden="true" /> : <ShieldAlert size={11} aria-hidden="true" />}
-                            {res.passed ? "PASS" : "FAIL"} · {res.latency_ms} ms
+                            {res.passed ? t("ops.pass_label", "PASS") : t("ops.fail_label", "FAIL")} · {res.latency_ms} ms
                           </span>
                           {res.state_unchanged && (
-                            <span className="mlGuardBadge">0 Cart Mutations verified</span>
+                            <span className="mlGuardBadge">{t("ops.zero_mutations", "0 Cart Mutations verified")}</span>
                           )}
                         </div>
                         <p>{res.summary}</p>
@@ -385,7 +382,7 @@ function AgentOpsDialogContent({
                           </ul>
                         )}
                         <details>
-                          <summary>Glass-box proof payload</summary>
+                          <summary>{t("ops.proof", "Glass-box proof payload")}</summary>
                           <pre className="opsProofPre">{JSON.stringify(res.proof_details, null, 2)}</pre>
                         </details>
                       </div>
@@ -398,14 +395,14 @@ function AgentOpsDialogContent({
 
           {metrics && metrics.recent_traces.length > 0 && (
             <details className="opsTraceDetails">
-              <summary>Recent session telemetry ({metrics.recent_traces.length})</summary>
+              <summary>{t("ops.recent", "Recent session telemetry ({n})", { n: metrics.recent_traces.length })}</summary>
               <ul className="opsTraceList">
                 {metrics.recent_traces.map((tr) => (
                   <li key={tr.id}>
                     <b>{tr.event_type}</b> · {tr.route || "—"} ·{" "}
                     {tr.latency_ms !== null ? `${tr.latency_ms}ms` : "—"}
-                    {tr.cache_hit ? " · cache" : ""}
-                    {tr.injection_blocked ? " · blocked" : ""}
+                    {tr.cache_hit ? " · " + t("ops.cache_tag", "cache") : ""}
+                    {tr.injection_blocked ? " · " + t("ops.blocked_tag", "blocked") : ""}
                   </li>
                 ))}
               </ul>

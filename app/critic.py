@@ -214,9 +214,14 @@ def review_search(result,cart,plan,steps,taste):
     return audit(final,plan,steps,reason=reason,taste=taste,now=now)
 
 
-def safe_question(text):
+def safe_text(text):
+    """Free text from a model may be shown only if it carries no numbers, prices, markup or pasted instructions."""
     from .planner import hostile_message
-    return text.endswith(("?","？")) and not hostile_message(text) and not any(c.isdigit() or c in "₹{}<>" for c in text)
+    return not hostile_message(text) and not any(c.isdigit() or c in "₹{}<>" for c in text)
+
+
+def safe_question(text):
+    return text.endswith(("?","？")) and safe_text(text)
 
 
 def audit_actions(verdict,session):

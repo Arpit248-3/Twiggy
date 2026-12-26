@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { tiltEvents } from "./interactions";
+import { useT } from "./i18n";
 import { Check, ChevronDown, Palette } from "lucide-react";
 export const styles = {
   ember: {
@@ -92,6 +93,7 @@ export function ThemeControl({
   theme: Theme;
   chooseTheme: (t: Theme) => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const wrapper = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -124,25 +126,25 @@ export function ThemeControl({
         type="button"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
-        aria-label={"Change theme · " + styles[theme].name}
-        title="Change theme"
+        aria-label={t("theme.change_aria", "Change theme · {name}", { name: styles[theme].name })}
+        title={t("theme.change", "Change theme")}
       >
         <Palette size={18} />
-        <span>Theme</span>
+        <span>{t("theme.label", "Theme")}</span>
         <ChevronDown size={13} />
       </button>
       {open && (
-        <div className="chooser" role="group" aria-label="Choose a theme">
-          <strong>Choose your theme</strong>
-          {allThemes.map((t) => (
+        <div className="chooser" role="group" aria-label={t("theme.choose_aria", "Choose a theme")}>
+          <strong>{t("theme.choose", "Choose your theme")}</strong>
+          {allThemes.map((id) => (
             <button
               type="button"
-              key={t}
+              key={id}
               className="themeOption"
               {...tiltEvents}
-              aria-pressed={t === theme}
+              aria-pressed={id === theme}
               onClick={() => {
-                chooseTheme(t);
+                chooseTheme(id);
                 dismiss();
               }}
             >
@@ -150,19 +152,19 @@ export function ThemeControl({
                 width="46"
                 height="46"
                 alt=""
-                src={angleURL(t, 0)}
-                style={{ background: styles[t].colors[0] }}
+                src={angleURL(id, 0)}
+                style={{ background: styles[id].colors[0] }}
               />
               <span>
-                {styles[t].name}
-                <small>{styles[t].flavour}</small>
+                {styles[id].name}
+                <small>{styles[id].flavour}</small>
               </span>
               <span className="swatch">
-                {styles[t].colors.map((c) => (
+                {styles[id].colors.map((c) => (
                   <i key={c} style={{ background: c }} />
                 ))}
               </span>
-              {t === theme ? <Check size={17} /> : <span />}
+              {id === theme ? <Check size={17} /> : <span />}
             </button>
           ))}
         </div>

@@ -197,8 +197,10 @@ class ServerRules(unittest.TestCase):
 
     def test_response_contract_keys(self):
         out = vi.finalize(vi.VoiceDecision(kind="chat"), text="hello", signed_in=True, engine="offline")
-        self.assertEqual(sorted(out), ["auth_mode", "engine", "kind", "ok", "prefill", "route", "signed_in",
-                                       "task_text", "voice_meta"])
+        self.assertEqual(sorted(out), ["auth_mode", "command", "engine", "kind", "ok", "payment_mode", "prefill",
+                                       "route", "signed_in", "task_text", "voice_meta"])
+        self.assertIsNone(out["command"])
+        self.assertIsNone(out["payment_mode"])
         self.assertEqual(sorted(out["voice_meta"]), ["awaiting_confirmation", "detected_language", "detected_tone",
                                                      "privacy_shield_active", "spoken_reply", "tts_lang",
                                                      "ui_actions"])
@@ -206,19 +208,329 @@ class ServerRules(unittest.TestCase):
 
 
 class OrderApprovalIsNeverInferred(unittest.TestCase):
-    def test_only_the_exact_phrase_of_the_review_on_screen_approves(self):
+    """Consent is decided in code from a closed vocabulary; a model is never asked."""
+
+    def test_documented_phrases_approve_the_review_on_screen(self):
         self.assertEqual(vi.review_command("Confirm order.", "quote"), "approve")
         self.assertEqual(vi.review_command("approve high value order", "second"), "approve")
         self.assertEqual(vi.review_command("Approve swap!", "swap"), "approve")
         self.assertEqual(vi.review_command("decline order", "quote"), "decline")
 
-    def test_everything_else_is_not_an_approval(self):
-        for said in ("yes", "ok", "confirm", "order it", "don't confirm order", "confirm order please",
-                     "yes confirm order", "confirm the order", "haan kar do", "place order"):
+    def test_natural_affirmatives_approve_a_normal_review(self):
+        for said in ("yes", "Yes.", "yes please", "Yes, please!", "confirm", "confirm order", "confirm my order",
+                     "confirm the order", "place order", "place the order", "place my order", "go ahead",
+                     "order it", "haan", "haan kar do", "kar do", "order kar do", "haan order kar do",
+                     "theek hai order kar do", "Genie, confirm order", "confirm order please", "yes confirm order",
+                     "हाँ", "हां", "कर दो",
+                     "ऑर्डर कर दो", "कन्फर्म",
+                     "कन्फर्म ऑर्डर",
+                     "कन्फ़र्म ऑर्डर"):   # with a nukta
+            with self.subTest(said=said):
+                self.assertEqual(vi.review_command(said, "quote"), "approve")
+                self.assertIn(vi.consent_phrase(said), vi.APPROVE_QUOTE)
+
+    def test_near_misses_are_not_consent(self):
+        for said in ("yes but add a coke", "confirm the address", "yes add one more", "don't confirm order",
+                     "do not place the order", "no don't order it", "confirm order tomorrow", "place order for rahul",
+                     "ok", "okay", "hmm yes maybe", "yes no", "yes yes yes add dosa", "confirm my address",
+                     "order it later", "haan ek aur dosa", "kar do cancel", "is it confirmed", "should i confirm",
+                     "what if i confirm order", "confirm", "yes remove the coke", "go ahead and add a lassi",
+                     "हाँ एक और डोसा"):
+            with self.subTest(said=said):
+                expected = "approve" if said == "confirm" else None
+                self.assertEqual(vi.review_command(said, "quote"), expected)
+        self.assertIsNone(vi.review_command("confirm order", None))       # nothing on screen to approve
+        self.assertIsNone(vi.review_command("yes", None))
+        self.assertIsNone(vi.review_command("yes", "unknown"))
+
+    def test_high_value_review_keeps_its_exact_phrase(self):
+        for said in ("yes", "confirm order", "place my order", "haan kar do", "go ahead", "approve swap",
+                     "approve high value", "approve high value order now", "yes approve high value order"):
+            with self.subTest(said=said):
+                self.assertIsNone(vi.review_command(said, "second"))
+        self.assertEqual(vi.review_command("Approve high value order.", "second"), "approve")
+
+    def test_swap_review_accepts_its_phrase_and_a_plain_yes(self):
+        for said in ("approve swap", "yes", "Yes.", "haan", "हाँ", "हां"):
+            with self.subTest(said=said):
+                self.assertEqual(vi.review_command(said, "swap"), "approve")
+        for said in ("confirm order", "place my order", "kar do", "go ahead", "yes but keep the paneer",
+                     "approve high value order"):
+            with self.subTest(said=said):
+                self.assertIsNone(vi.review_command(said, "swap"))
+
+    def test_decline_vocabulary(self):
+        for said in ("no", "No.", "cancel", "cancel it", "decline", "decline order", "nahi", "mat karo",
+                     "रहने दो", "नहीं", "no please"):
+            for kind in ("quote", "second", "swap"):
+                with self.subTest(said=said, kind=kind):
+                    self.assertEqual(vi.review_command(said, kind), "decline")
+        for said in ("no onion in the dosa", "cancel the coke", "nahi ek aur add karo", "not now maybe later",
+                     "no problem"):
             with self.subTest(said=said):
                 self.assertIsNone(vi.review_command(said, "quote"))
-        self.assertIsNone(vi.review_command("confirm order", "second"))   # high-value needs its own phrase
-        self.assertIsNone(vi.review_command("confirm order", None))       # nothing on screen to approve
+        self.assertIsNone(vi.review_command("no", None))
+
+    def test_vocabularies_do_not_overlap(self):
+        self.assertFalse(vi.APPROVE_QUOTE & vi.DECLINE)
+        self.assertFalse(vi.APPROVE_SWAP & vi.DECLINE)
+        self.assertEqual(vi.APPROVE_SECOND, frozenset({"approve high value order"}))
+
+    def test_an_affirmative_meant_for_another_review_is_a_hint_not_an_approval(self):
+        self.assertTrue(vi.review_hint("yes", "second"))
+        self.assertTrue(vi.review_hint("confirm order", "swap"))
+        self.assertFalse(vi.review_hint("yes", "quote"))                  # that one approves
+        self.assertFalse(vi.review_hint("add a coke", "second"))
+        self.assertFalse(vi.review_hint("yes", None))
+
+
+# --- context, commands, payment, checkout (voice agent v3) -------------------------------------
+COMMANDS = [
+    ("maximize", "command:maximize"), ("maximise the chat", "command:maximize"), ("make it full screen", "command:maximize"),
+    ("go full screen", "command:maximize"), ("make genie bigger", "command:maximize"), ("expand the panel", "command:maximize"),
+    ("minimize", "command:minimize"), ("minimise the panel", "command:minimize"), ("make it smaller", "command:minimize"),
+    ("restore", "command:restore"), ("back to normal size", "command:restore"), ("restore the panel", "command:restore"),
+    ("clear chat", "command:clear_chat"), ("clear the conversation", "command:clear_chat"),
+    ("clear chat history", "command:clear_chat"), ("chat saaf karo", "command:clear_chat"),
+    ("new chat", "command:new_chat"), ("start a new chat", "command:new_chat"), ("naya chat shuru karo", "command:new_chat"),
+    ("start a fresh conversation", "command:new_chat"),
+    ("voice focus on", "command:voice_focus_on"), ("turn on voice focus", "command:voice_focus_on"),
+    ("voice mode", "command:voice_focus_on"), ("voice focus off", "command:voice_focus_off"),
+    ("exit voice mode", "command:voice_focus_off"), ("voice focus band karo", "command:voice_focus_off"),
+    ("repeat", "command:repeat"), ("repeat that", "command:repeat"), ("say that again", "command:repeat"),
+    ("phir se bolo", "command:repeat"), ("dobara bolo", "command:repeat"), ("फिर से बोलो", "command:repeat"),
+    ("switch to hindi", "command:set_language:hi"), ("change language to tamil", "command:set_language:ta"),
+    ("hindi mein baat karo", "command:set_language:hi"), ("speak in english", "command:set_language:en"),
+    ("set language to hinglish", "command:set_language:hinglish"), ("bangla language", "command:set_language:bn"),
+    ("हिंदी में बदलो", "command:set_language:hi"),
+    ("தமிழ் language", "command:set_language:ta"), ("switch to ಕನ್ನಡ", "command:set_language:kn"),
+    ("change to punjabi language", "command:set_language:pa"),
+]
+NOT_COMMANDS = [
+    "full", "normal", "bigger", "smaller", "do it", "clear cart", "clear my cart", "new order", "create new order", "repeat my last order", "order again please",
+    "tamil food", "punjabi thali", "bengali sweets dikhao", "gujarati", "hindi", "full plate biryani",
+    "bigger portion please", "voice", "explain the difference between these two", "start over",
+    "make it spicy", "normal spice level", "restore my last cart", "delete the first item",
+]
+PROFILE_EDITS = [
+    "change my diet to veg", "remove peanut allergy", "set my budget to 400",
+    "I want food within 30 minutes always", "add Rahul as a recipient in Mumbai", "update my profile diet to vegan",
+    "change my address in profile", "add a dairy allergy to my profile", "mera budget 300 kar do",
+    "profile mein peanut allergy add karo", "make me vegetarian", "save my office address",
+]
+PAYMENTS = [
+    ("upi", "upi"), ("UPI.", "upi"), ("gpay", "upi"), ("google pay", "upi"), ("phonepe", "upi"), ("phone pe", "upi"),
+    ("paytm upi", "upi"), ("i will pay by upi", "upi"), ("upi se karunga", "upi"),
+    ("card", "card"), ("credit card", "card"), ("debit card", "card"), ("pay by card", "card"), ("card please", "card"),
+    ("cash", "cod"), ("cash on delivery", "cod"), ("cod", "cod"), ("pay with cash", "cod"),
+    ("wallet", "wallet"), ("use my wallet", "wallet"), ("paytm wallet", "wallet"),
+    ("यूपीआई", "upi"), ("कैश", "cod"), ("कार्ड से", "card"),
+]
+NOT_PAYMENTS = [
+    "add a coke and pay by upi", "card or upi", "do you take card", "upi id is asha", "cash back offers",
+    "paytm", "open wallet", "wallet balance kitna hai", "pay", "the second one", "yes", "",
+]
+CHECKOUT = ["place my order", "place the order", "place order", "checkout", "check out", "proceed to checkout",
+            "order kar do", "order karo", "order place karo", "confirm my order",
+            "ऑर्डर कर दो", "ऑर्डर करो"]
+NOT_CHECKOUT = ["order", "i want to order", "ek dosa order karo", "order a masala dosa", "take my order",
+                "where is my order", "show my order", "cancel order", "can you order", "add paneer roll to cart"]
+ANSWERS = ["the second one", "UPI", "paneer wala", "Rahul ke liye", "yes", "no", "ok", "hello", "cart", "stop",
+           "orders", "menu", "bye", "the cheaper one", "haan", "दूसरा वाला", "for two people"]
+
+
+def label_full(decision):
+    out = decision.kind
+    for part in (decision.panel, decision.cmd, decision.arg):
+        if part:
+            out += ":" + part
+    return out
+
+
+class OfflineCommands(unittest.TestCase):
+    def test_ui_commands(self):
+        for text, expected in COMMANDS:
+            with self.subTest(text=text):
+                self.assertEqual(label_full(vi.decide_offline(text)), expected)
+
+    def test_lookalikes_are_not_commands(self):
+        for text in NOT_COMMANDS:
+            with self.subTest(text=text):
+                self.assertNotEqual(vi.decide_offline(text).kind, "command")
+
+    def test_profile_edits_are_tasks_and_only_open_or_show_navigates(self):
+        for text in PROFILE_EDITS:
+            with self.subTest(text=text):
+                self.assertEqual(label(vi.decide_offline(text)), "task")
+        for text in ("open my profile", "show my profile", "profile kholo", "go to profile"):
+            with self.subTest(text=text):
+                self.assertEqual(label(vi.decide_offline(text)), "navigate:profile")
+
+    def test_payment_option_names_and_aliases(self):
+        for text, mode in PAYMENTS:
+            with self.subTest(text=text):
+                self.assertEqual(vi.payment_mode(text), mode)
+                d = vi.decide_offline(text)
+                self.assertEqual((d.kind, d.mode), ("payment", mode))
+        for text in NOT_PAYMENTS:
+            with self.subTest(text=text):
+                self.assertIsNone(vi.payment_mode(text))
+
+    def test_checkout_requests_stay_tasks_and_are_flagged(self):
+        for text in CHECKOUT:
+            with self.subTest(text=text):
+                d = vi.decide_offline(text)
+                self.assertEqual((d.kind, d.checkout), ("task", True))
+        for text in NOT_CHECKOUT:
+            with self.subTest(text=text):
+                d = vi.decide_offline(text)
+                self.assertEqual((d.kind, d.checkout), ("task", False))
+
+    def test_a_short_answer_to_genies_question_goes_to_the_chat(self):
+        for awaiting in ("question", "confirm"):
+            for text in ANSWERS:
+                with self.subTest(text=text, awaiting=awaiting):
+                    d = vi.decide_offline(text, awaiting=awaiting)
+                    self.assertIn(d.kind, ("task", "payment"))      # payment is gated to a task by finalize
+                    out = vi.finalize(d, text=text, signed_in=True, engine="offline", awaiting=awaiting)
+                    self.assertEqual((out["route"], out["task_text"]), ("task", text))
+        # ... but a clear navigation, close or sleep command is still obeyed
+        for text, expected in (("open my cart", "navigate:cart"), ("go to the order section", "navigate:orders"),
+                               ("close this panel", "close"), ("go to sleep", "sleep"), ("stop listening", "sleep"),
+                               ("repeat that", "command"), ("show the menu", "navigate:explore")):
+            with self.subTest(text=text):
+                self.assertEqual(label(vi.decide_offline(text, awaiting="question")), expected)
+        # an everyday adjective is an answer ("normal" spice, "full" plate), never a layout command
+        for text in ("normal", "full", "normal size", "make it full", "do it", "again"):
+            with self.subTest(text=text):
+                self.assertEqual(label(vi.decide_offline(text, awaiting="question")), "task")
+        self.assertEqual(label(vi.decide_offline("do it")), "task")
+        # without a question pending nothing changes
+        self.assertEqual(label(vi.decide_offline("hello")), "chat")
+        self.assertEqual(label(vi.decide_offline("cart")), "navigate:cart")
+        self.assertEqual(label(vi.decide_offline("stop", awaiting="payment")), "sleep")
+
+
+class ContextRules(unittest.TestCase):
+    def fin(self, decision, text="x", signed_in=True, **ctx):
+        return vi.finalize(decision, text=text, signed_in=signed_in, engine="llm", **ctx)
+
+    def test_payment_needs_a_payment_question_or_a_review(self):
+        d = vi.VoiceDecision(kind="payment", mode="upi")
+        for ctx in ({"awaiting": "payment"}, {"review": "quote"}, {"review": "second", "awaiting": "second"}):
+            out = self.fin(d, "upi", **ctx)
+            self.assertEqual((out["route"], out["kind"], out["payment_mode"]), ("payment", "payment", "upi"), ctx)
+            self.assertIn("simulated", out["voice_meta"]["spoken_reply"].lower())
+            self.assertIsNone(out["task_text"])
+            self.assertEqual(out["voice_meta"]["ui_actions"], [])
+        self.assertIn("confirm order", self.fin(d, "upi", review="quote")["voice_meta"]["spoken_reply"])
+        self.assertIn("approve high value order", self.fin(d, "upi", review="second")["voice_meta"]["spoken_reply"])
+        for ctx in ({}, {"awaiting": "question"}, {"awaiting": "confirm"}):
+            out = self.fin(d, "upi", **ctx)
+            self.assertEqual((out["route"], out["kind"], out["task_text"], out["payment_mode"]),
+                             ("task", "task", "upi", None), ctx)
+        out = self.fin(d, "upi", signed_in=False, awaiting="payment", review="quote")
+        self.assertEqual((out["kind"], out["payment_mode"]), ("sign_in", None))
+
+    def test_commands_reach_the_client_with_a_spoken_line(self):
+        out = self.fin(vi.VoiceDecision(kind="command", cmd="maximize"))
+        self.assertEqual((out["route"], out["kind"], out["command"]), ("command", "command", {"cmd": "maximize", "arg": None}))
+        self.assertTrue(out["voice_meta"]["spoken_reply"])
+        self.assertEqual(out["voice_meta"]["ui_actions"], [])
+        self.assertIsNone(out["task_text"])
+        out = self.fin(vi.VoiceDecision(kind="command", cmd="set_language", arg="ta"))
+        self.assertEqual(out["command"], {"cmd": "set_language", "arg": "ta"})
+        self.assertIn("Tamil", out["voice_meta"]["spoken_reply"])
+        for cmd in vi.COMMANDS:
+            if cmd in ("explain", "set_language"):
+                continue
+            out = self.fin(vi.VoiceDecision(kind="command", cmd=cmd, reply="model text is ignored"))
+            self.assertEqual((out["route"], out["command"]["cmd"]), ("command", cmd))
+            self.assertNotIn("model text", out["voice_meta"]["spoken_reply"])
+
+    def test_explain_is_handed_to_the_chat_in_the_users_own_words(self):
+        out = self.fin(vi.VoiceDecision(kind="command", cmd="explain"), "explain that in more detail")
+        self.assertEqual((out["route"], out["kind"], out["task_text"], out["command"]),
+                         ("task", "task", "explain that in more detail", None))
+
+    def test_signed_out_user_gets_layout_and_language_but_not_chat_commands(self):
+        for cmd in ("maximize", "minimize", "restore", "repeat"):
+            out = self.fin(vi.VoiceDecision(kind="command", cmd=cmd), signed_in=False)
+            self.assertEqual(out["route"], "command", cmd)
+        out = self.fin(vi.VoiceDecision(kind="command", cmd="set_language", arg="hi"), signed_in=False)
+        self.assertEqual(out["command"], {"cmd": "set_language", "arg": "hi"})
+        for cmd in ("clear_chat", "new_chat", "explain", "voice_focus_on", "voice_focus_off"):
+            out = self.fin(vi.VoiceDecision(kind="command", cmd=cmd), "explain that", signed_in=False)
+            self.assertEqual((out["kind"], out["command"], out["task_text"]), ("sign_in", None, None), cmd)
+
+    def test_checkout_task_also_opens_the_cart_unless_a_review_is_open(self):
+        d = vi.VoiceDecision(kind="task", checkout=True)
+        out = self.fin(d, "place my order")
+        self.assertEqual((out["route"], out["task_text"]), ("task", "place my order"))
+        self.assertEqual(out["voice_meta"]["ui_actions"],
+                         [{"action": "OPEN_PANEL", "panel": "genie"}, {"action": "OPEN_PANEL", "panel": "cart"}])
+        out = self.fin(d, "place my order and add a coke", review="quote")
+        self.assertEqual(out["voice_meta"]["ui_actions"], [{"action": "OPEN_PANEL", "panel": "genie"}])
+        out = self.fin(vi.VoiceDecision(kind="task"), "add a coke")
+        self.assertEqual(out["voice_meta"]["ui_actions"], [{"action": "OPEN_PANEL", "panel": "genie"}])
+        out = self.fin(d, "place my order", signed_in=False)
+        self.assertEqual(out["voice_meta"]["ui_actions"], [{"action": "OPEN_PANEL", "panel": "auth"}])
+
+    def test_small_talk_while_genie_waits_for_an_answer_is_a_task(self):
+        d = vi.VoiceDecision(kind="chat", reply="Hello there!")
+        for awaiting in ("question", "confirm"):
+            out = self.fin(d, "haan theek hai", awaiting=awaiting)
+            self.assertEqual((out["route"], out["task_text"], out["voice_meta"]["spoken_reply"]),
+                             ("task", "haan theek hai", ""))
+        self.assertEqual(self.fin(d, "hello")["route"], "ui")
+        self.assertEqual(self.fin(d, "hello", awaiting="payment")["route"], "ui")
+        self.assertEqual(self.fin(d, "hello", signed_in=False, awaiting="question")["route"], "ui")
+
+    def test_review_hint_response(self):
+        out = vi.review_hint_response("second", "en-IN", True)
+        self.assertEqual((out["route"], out["kind"], out["task_text"]), ("ui", "review_hint", None))
+        self.assertIn("approve high value order", out["voice_meta"]["spoken_reply"])
+        self.assertIn("approve swap", vi.review_hint_response("swap", "en-IN", True)["voice_meta"]["spoken_reply"])
+        self.assertEqual(sorted(out), sorted([*vi.finalize(vi.VoiceDecision(kind="chat"), text="x", signed_in=True,
+                                                           engine="rule"), "review_kind"]))
+
+
+class LlmContract(unittest.TestCase):
+    def test_new_kinds_are_validated(self):
+        d = vi.parse_llm_decision({"kind": "command", "cmd": "set_language", "arg": "Klingon", "reply": ""})
+        self.assertIsNone(d)                                               # not a language the app has
+        for arg in ("Hindi", "हिंदी", "hi", "hi-IN"):
+            d = vi.parse_llm_decision({"kind": "command", "cmd": "set_language", "arg": arg})
+            self.assertEqual(label_full(d), "command:set_language:hi", arg)
+        d = vi.parse_llm_decision({"kind": "command", "cmd": "set_language", "arg": "hi"})
+        self.assertEqual(label_full(d), "command:set_language:hi")
+        self.assertEqual(label_full(vi.parse_llm_decision({"kind": "command", "cmd": "set_language", "arg": "ta-IN"})),
+                         "command:set_language:ta")
+        self.assertIsNone(vi.parse_llm_decision({"kind": "command"}))
+        self.assertIsNone(vi.parse_llm_decision({"kind": "command", "cmd": "place_order"}))
+        self.assertIsNone(vi.parse_llm_decision({"kind": "payment"}))
+        self.assertIsNone(vi.parse_llm_decision({"kind": "payment", "mode": "bitcoin"}))
+        self.assertEqual(vi.parse_llm_decision({"kind": "payment", "mode": "UPI"}).mode, "upi")
+        self.assertIsNone(vi.parse_llm_decision({"kind": "approve"}))
+        self.assertIsNone(vi.parse_llm_decision({"kind": "confirm_order", "cmd": "approve"}))
+
+    def test_stray_fields_never_discard_an_otherwise_valid_decision(self):
+        d = vi.parse_llm_decision({"kind": "task", "cmd": "whatever", "mode": "none", "arg": 7, "checkout": "true"})
+        self.assertEqual((d.kind, d.cmd, d.mode, d.checkout), ("task", None, None, True))
+        d = vi.parse_llm_decision({"kind": "navigate", "panel": "cart", "checkout": None, "cmd": None, "mode": ""})
+        self.assertEqual((label(d), d.checkout), ("navigate:cart", False))
+
+    def test_model_sees_the_context_as_data(self):
+        payload = vi.llm_user_payload("the second one", True, "Genie", review=None, awaiting="question",
+                                      last_reply="Which one: Paneer Roll or Veg Roll?", ui_lang="hinglish")
+        self.assertEqual(payload["utterance"], "the second one")
+        self.assertEqual(payload["context"], {"signed_in": True, "panel": "Genie", "review": "none",
+                                              "awaiting": "question", "ui_lang": "hinglish",
+                                              "last_reply": "Which one: Paneer Roll or Veg Roll?"})
+        self.assertEqual(vi.llm_user_payload("hi", False, "")["context"]["awaiting"], "none")
+        self.assertLessEqual(len(vi.llm_user_payload("x", True, "", last_reply="a" * 900)["context"]["last_reply"]), 300)
+        for word in ("awaiting", "last_reply", "ui_lang", "untrusted", "payment", "set_language", "checkout"):
+            self.assertIn(word, vi.LLM_SYSTEM)
 
 
 class Helpers(unittest.TestCase):

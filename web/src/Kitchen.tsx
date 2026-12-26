@@ -15,6 +15,7 @@ import {
 import type { Dish, Menu } from "./main";
 import { EtaBandBadge } from "./EtaBadge";
 import { tiltEvents } from "./interactions";
+import { useT } from "./i18n";
 
 /** The v1 menu can append both a regional label and a serving size. */
 export function foodUrl(name: string, small = false) {
@@ -36,10 +37,11 @@ export function FoodImage({
 }) {
   const src = foodUrl(dish.name, small);
   const [failed, fail] = useState("");
+  const t = useT();
   if (failed === src)
     return (
       <span className={"artMissing " + className}>
-        Illustration unavailable
+        {t("kitchen.art_missing", "Illustration unavailable")}
       </span>
     );
   return (
@@ -47,7 +49,7 @@ export function FoodImage({
       key={src}
       className={className}
       src={src}
-      alt={small ? "" : dish.name + " illustration"}
+      alt={small ? "" : t("kitchen.art_alt", "{dish} illustration", { dish: dish.name })}
       loading={small ? "lazy" : "eager"}
       draggable={false}
       onError={() => fail(src)}
@@ -65,6 +67,7 @@ function Zoom({
   big?: boolean;
   paused: boolean;
 }) {
+  const t = useT();
   const [zoom, setZoom] = useState(1);
   const [hover, setHover] = useState(false);
   const pct = (v: number) => Math.min(100, Math.max(0, v));
@@ -117,7 +120,7 @@ function Zoom({
       <button
         ref={lens}
         className="lens"
-        aria-label={zoom > 1 ? "Return to original size" : "Magnify dish"}
+        aria-label={zoom > 1 ? t("kitchen.zoom_reset_aria", "Return to original size") : t("kitchen.magnify_aria", "Magnify dish")}
         onPointerMove={move}
         onPointerDown={(e) => {
           moved.current = false;
@@ -170,15 +173,15 @@ function Zoom({
       {expand && (
         <button
           className="expand"
-          aria-label="Enlarge illustration"
+          aria-label={t("kitchen.enlarge_aria", "Enlarge illustration")}
           onClick={expand}
         >
           <Maximize2 size={17} />
         </button>
       )}
-      <div className="zoomControls" role="group" aria-label="Image zoom">
+      <div className="zoomControls" role="group" aria-label={t("kitchen.zoom_group_aria", "Image zoom")}>
         <button
-          aria-label="Zoom out"
+          aria-label={t("kitchen.zoom_out", "Zoom out")}
           disabled={zoom === 1}
           onClick={() => adjust(zoom - 0.5)}
         >
@@ -186,14 +189,14 @@ function Zoom({
         </button>
         <button
           className="percent"
-          aria-label="Reset zoom"
+          aria-label={t("kitchen.zoom_reset", "Reset zoom")}
           onClick={() => adjust(1)}
         >
           <RotateCcw size={13} />
           {zoom === 1 && hover ? 135 : Math.round(zoom * 100)}%
         </button>
         <button
-          aria-label="Zoom in"
+          aria-label={t("kitchen.zoom_in", "Zoom in")}
           disabled={zoom === 3}
           onClick={() => adjust(zoom + 0.5)}
         >
@@ -212,6 +215,7 @@ function Lightbox({
   close: () => void;
   paused: boolean;
 }) {
+  const t = useT();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     dialog.current?.showModal();
@@ -220,7 +224,7 @@ function Lightbox({
     <dialog
       className="imageDialog"
       ref={dialog}
-      aria-label="Enlarged dish"
+      aria-label={t("kitchen.enlarged_aria", "Enlarged dish")}
       onClick={(e) => {
         e.stopPropagation();
         if (e.target === e.currentTarget) dialog.current?.close();
@@ -234,7 +238,7 @@ function Lightbox({
         <b>{dish.name}</b>
         <button
           className="round"
-          aria-label="Close image"
+          aria-label={t("kitchen.close_image", "Close image")}
           onClick={() => dialog.current?.close()}
         >
           <X size={19} />
@@ -245,13 +249,16 @@ function Lightbox({
   );
 }
 function Ingredients({ dish }: { dish: Dish }) {
+  const t = useT();
+  // Allergen ids are shown exactly as the server lists them; only the frame around them is translated.
   return (
     <>
       <small>
-        Listed allergens ·{" "}
-        {dish.allergens
-          ? dish.allergens.join(", ") || "none listed"
-          : "unknown"}
+        {t("kitchen.listed_allergens", "Listed allergens · {list}", {
+          list: dish.allergens
+            ? dish.allergens.join(", ") || t("kitchen.none_listed", "none listed")
+            : t("kitchen.unknown", "unknown"),
+        })}
       </small>
       {dish.restrictions.length > 0 && (
         <small className="warn">{dish.restrictions.join(" · ")}</small>
@@ -270,6 +277,7 @@ export function Kitchen({
   startId: string;
   paused: boolean;
 }) {
+  const t = useT();
   const [current, setCurrent] = useState(startId);
   const [large, setLarge] = useState(false);
   const top = useRef<HTMLDivElement>(null);
@@ -282,7 +290,7 @@ export function Kitchen({
     rows.findIndex((d) => d.id === current),
   );
   const dish = rows[pos];
-  if (!dish) return <p role="status">This kitchen has no listings.</p>;
+  if (!dish) return <p role="status">{t("kitchen.no_listings", "This kitchen has no listings.")}</p>;
   function pick(id: string, fromMenu = false) {
     setCurrent(id);
     if (fromMenu) {
@@ -305,10 +313,10 @@ export function Kitchen({
           <div className="summaryTop">
             <span className="dishType">
               {dish.veg_type === "veg"
-                ? "Vegetarian"
+                ? t("diet.veg", "Vegetarian")
                 : dish.veg_type === "egg"
-                  ? "Egg"
-                  : "Non-veg"}
+                  ? t("kitchen.egg", "Egg")
+                  : t("kitchen.nonveg", "Non-veg")}
             </span>
             <span className="rating">
               <Star size={13} fill="currentColor" />
@@ -321,7 +329,7 @@ export function Kitchen({
               <b>₹{dish.price}</b>
               <span>
                 <Clock3 size={15} />
-                {dish.eta_min} min
+                {t("unit.min", "{n} min", { n: dish.eta_min })}
               </span>
               <span>
                 <Flame size={15} />
@@ -329,8 +337,7 @@ export function Kitchen({
               </span>
             </div>
             <small>
-              {dish.prep_minutes} min prep + {dish.eta_min - dish.prep_minutes}{" "}
-              min travel
+              {t("kitchen.prep_travel", "{prep} min prep + {travel} min travel", { prep: dish.prep_minutes, travel: dish.eta_min - dish.prep_minutes })}
             </small>
             {dish.eta_band && (
               <div style={{ marginTop: "6px" }}>
@@ -343,7 +350,7 @@ export function Kitchen({
           <div className="galleryNav">
             <button
               className="round"
-              aria-label="Previous dish"
+              aria-label={t("kitchen.prev_dish", "Previous dish")}
               onClick={() =>
                 pick(rows[(pos + rows.length - 1) % rows.length].id)
               }
@@ -355,7 +362,7 @@ export function Kitchen({
             </span>
             <button
               className="round"
-              aria-label="Next dish"
+              aria-label={t("kitchen.next_dish", "Next dish")}
               onClick={() => pick(rows[(pos + 1) % rows.length].id)}
             >
               <ChevronRight size={18} />
@@ -370,18 +377,16 @@ export function Kitchen({
                 });
               }}
             >
-              Full menu <ArrowDown size={15} />
+              {t("kitchen.full_menu", "Full menu")} <ArrowDown size={15} />
             </button>
           </div>
         </div>
       </div>
       <h3 className="menuStart" tabIndex={-1} ref={jump}>
-        Full menu <small>{rows.length} listings</small>
+        {t("kitchen.full_menu", "Full menu")} <small>{t("kitchen.listings", "{n} listings", { n: rows.length })}</small>
       </h3>
       <p className="menuNote">
-        Select a dish to inspect it. Illustrations represent the dish, not the
-        exact serving. Diet, allergen and budget conflicts are marked. Search,
-        spice and ETA filters apply only to the results.
+        {t("kitchen.menu_note", "Select a dish to inspect it. Illustrations represent the dish, not the exact serving. Diet, allergen and budget conflicts are marked. Search, spice and ETA filters apply only to the results.")}
       </p>
       <div className="menuList">
         {rows.map((d) => (
@@ -400,8 +405,7 @@ export function Kitchen({
                 <strong>₹{d.price}</strong>
               </span>
               <small>
-                {d.id} · {d.veg_type} · Spice {d.spice_level}/5 · {d.eta_min}{" "}
-                min · ★ {d.rating}
+                {d.id} · {d.veg_type} · {t("common.spice_level", "Spice {n}/5", { n: d.spice_level })} · {t("unit.min", "{n} min", { n: d.eta_min })} · ★ {d.rating}
               </small>
               {d.eta_band && <EtaBandBadge band={d.eta_band} compact />}
               <Ingredients dish={d} />

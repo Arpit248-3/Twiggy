@@ -1,5 +1,102 @@
 # Current checkpoint
 
+## 26 December 2026 (evening) · Genie brain v2, voice ordering, voice mode, languages (Claude Code)
+
+Working tree only. **Nothing committed or pushed.** Built from the owner's full project ZIP
+(HEAD `f8c4c61`) on a Mac with a scratch Python 3.12 venv and a scratch Node; the owner's `.env`
+was used only to run the app locally against a scratch SQLite file and is not in the delivered ZIP.
+
+**Read first:** `docs/GENIE_BRAIN_V2.md` (what the model may and may not do, with the test for each
+rule), `docs/WINDOWS_INSTALL_AND_RUN.md` (apply, build, ten-minute check),
+`docs/GITHUB_AND_RENDER.md` (push, deploy, env keys), `docs/TOP20_NEXT_STEPS.md`.
+
+### What changed, by the bug it answers
+
+| Reported | Cause found | Now |
+|---|---|---|
+| Eval token refused ordinary profiles | strict enum validation | `data.lenient_profile` folds everyday spellings; unknown allergy words become custom exclusions |
+| "combo order karna hai" then nothing useful; Genie "not intelligent" | the planner asked a small model for one large strict JSON document; it failed validation and the turn fell to the keyword brain | function-calling planner (`app/brain_tools.py`), typed conversion, server-written replies |
+| ₹300 shows nothing, ₹500 shows dishes under ₹300 | the smaller of old and new cap was kept; empty results were not explained | new price replaces old, capped by saved budget; `why_empty` names the cheapest real price |
+| Cannot change diet, allergies, budget, arrival time by voice or chat | no action existed | `update_profile`, `set_order_limits`; loosening is staged and needs a yes |
+| Other city: "ordering for someone else?" then stops | flow ended at the question | `recipient` action: saved person, new place with area prompt, map or Google Maps link only if the place is not recognised; another city's basket is never emptied without a yes |
+| "place my order" does not open the cart | no navigation from Genie | `ui_command open_cart` + review; simulated payment mode chosen by chip or voice; spoken yes on the review |
+| No tracking map | not built | route derived from the two real pins and the server clock, marked simulated (`orders.route_progress`, `OrderTrackMap.tsx`) |
+| Sidebar chatbot look | drawer only | maximise/restore, chats list (new, reopen, delete), "What Genie did" steps per reply, full-screen voice mode with the genie, waves, live steps |
+| No Bhashini credentials | translation depended on it | the model reads the language; replies are translated by it and checked in code; interface in 11 languages |
+| Other people talking | none | browser echo cancellation and noise suppression, plus an optional loudness gate ("voice focus"). **Not** speaker identification |
+
+### Files
+
+- New backend: `app/brain_tools.py`. New tests: `tests/test_brain_v2.py`, `test_eval_contract.py`,
+  `test_hostile_filter.py`, `test_order_route.py`.
+- Changed backend: `app/{genie,semantic_brain,data,main,planner,orders,voice_intent,voice_os}.py`.
+- New frontend: `web/src/{GenieStage,GenieCharacter,VoiceWaves,HowItWorks,OrderTrackMap,LanguageSwitch}.tsx`,
+  `web/src/{voiceAudio.ts,voiceFocus.js,voiceFocus.d.ts,orderRoute.js,orderRoute.d.ts,i18n.ts}`,
+  `web/src/i18n/*`, four CSS files, `web/e2e/{voiceFocus,orderRoute,i18n}.test.js`.
+- Changed frontend: `Checkout.tsx`, `Shop.tsx`, `VoiceOrb.tsx`, `main.tsx`, `Hero.tsx`, `Decisions.tsx`,
+  `voiceAgentCore.js/.d.ts`, `useVoiceAgent.ts`, `useVoiceGenie.ts`, `voiceWake.ts`, `shop.css`, and the
+  components that now render through `t()`; `web/package.json` (`test:unit` list only).
+- Untouched: the eight MCP tools and their schemas, `/mcp`, the review seal and order transaction,
+  the database schema (no migration), `requirements.txt`, npm dependencies, `Dockerfile`.
+
+### Owner tests changed on purpose (not weakened to pass)
+
+- `tests/test_change.py::test_unsupported_allergen`: an unknown allergy word now yields 200 and a
+  token with the word kept as a custom exclusion (it was 422).
+- `tests/test_production_brain.py::test_strict_planning_transport…`: planning now makes two primary
+  calls before the fallback; the assertion lists that order.
+- `tests/test_voice_intent.py`, `tests/test_voice_os.py`, `web/e2e/voiceAgentCore.test.js`: natural
+  affirmatives ("yes", "place my order", "haan kar do") approve a **normal** review; high-value and
+  swap reviews keep their exact phrases. End-of-turn timing in tests moved from 10 ms to 1300 ms.
+
+### Behaviour changes to know before the walkthrough
+
+- A spoken sentence is acted on 1.2 s after you stop (0.7 s for short answers). A bare "hello" wakes Genie.
+- Genie's reply follows the app language when the chat language is on Auto.
+- The "Bhashini translation is not configured" notice appears only when no model key is set.
+- English replies are server templates and are never rewritten by the model.
+- Planning sends about 4,500 input tokens per turn (mostly the function list).
+- A dish word ("dosa") now lists only dishes with that word in their name, not other dishes from a
+  kitchen called "Dosa Junction". When a cap hides every match, the reply names the cheapest real price.
+- Hindi typed in Latin letters is answered in Latin letters.
+- A chat turn brings only the three newest orders up to date (`orders.history(uid, 3)`); the Orders
+  page and the event feed still update all of them.
+
+### Verified by real runs on the build machine (26 Dec, Mac)
+
+- Python suite: 249 tests, 246 pass. The 3 failures are the `rss_mb` assertions in `tests/test_audit.py`
+  (two) and `tests/test_top05_features.py` (one): macOS reports that number in other units.
+- `npm run check` clean, `npm run build` builds, `npm run test:unit` 129 of 129.
+- `audit.py http://127.0.0.1:8766 --require-eight`: all checks pass, eight typed tools found.
+- With your model keys and a scratch database, in a browser with scripted speech recognition:
+  Hinglish and Hindi search, combo question and combos, cap replaced, empty result naming the
+  cheapest real price, diet change with yes and with no, "place my order" opening the cart, payment
+  chosen by chip and by voice, a spoken yes placing the simulated order, the tracking map, and
+  full-screen voice mode in English and Hindi.
+
+### Not verified (do these on Windows, in this order)
+
+1. `py -3.12 start.py test`, then `npm.cmd run check`, `build`, `test:unit` in `web`.
+2. The ten-minute check in `docs/WINDOWS_INSTALL_AND_RUN.md` section 6, typed and then **spoken**.
+   No real microphone or speaker was available: voice was driven with scripted speech recognition.
+3. Voice focus with a second person talking; whether Chrome allows the second microphone reader.
+4. The Playwright suite (`npm.cmd run test:e2e`). It was **not run**. Specs that click the old small
+   orb or expect exact English labels may need updating: the orb now shows the genie and a
+   full-screen stage opens on wake.
+5. Regional-language screens other than Hindi and Tamil were not looked at; no table was reviewed by
+   a native speaker.
+6. Render deploy and the live `/api/eval/token` + `/mcp` check.
+
+### Known gaps
+
+- Without a model key the fallback brain handles checkout words, app navigation, greetings and plain
+  dish searches; combos, taste words and multi-person orders need the model.
+- "Revert a chat action" is not built: chats can be reopened and deleted, and each reply shows its steps.
+- A recipient's saved address cannot be edited by chat; Genie opens the Recipients form.
+- One sentence needing two functions ("add it and order") sometimes does only the first; the reply says what to say next.
+- Old overlay ZIPs and `CLAUDE_HANDOFF_GIT_STATE.txt` in the project root are leftovers; delete them
+  yourself if you do not want them committed (nothing was deleted for you).
+
 ## 26 December 2026 · Voice agent rebuilt (Claude Code) — NOT yet run on the owner's machine
 
 Branch `feat/production-brain-voice-os`, working tree only (nothing committed or pushed).

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowDownRight, ArrowUpRight, Flame, History, Plus, Sparkles, Star } from "lucide-react";
 import { api, tool, type Cart, type Shop } from "./Shop";
 import { EtaBandBadge, type EtaBand } from "./EtaBadge";
+import { tr, useT } from "./i18n";
 
 export type BeatLastOrderUpgrade = {
   dish_id: string;
@@ -46,12 +47,13 @@ export type BeatLastOrderResult = {
 export function BeatLastButton({
   shop,
   onResult,
-  label = "Beat My Last Order",
+  label,
 }: {
   shop: Shop;
   onResult: (res: BeatLastOrderResult) => void;
   label?: string;
 }) {
+  const t = useT();
   const [loading, setLoading] = useState(false);
   return (
     <button
@@ -69,7 +71,7 @@ export function BeatLastButton({
       }}
     >
       <Sparkles size={15} aria-hidden="true" />
-      {loading ? "Comparing…" : label}
+      {loading ? t("beat.comparing", "Comparing…") : label ?? t("beat.label", "Beat My Last Order")}
     </button>
   );
 }
@@ -83,6 +85,7 @@ export function BeatLastCard({
   data: BeatLastOrderResult | null;
   onClose?: () => void;
 }) {
+  const t = useT();
   const [pendingSwitch, setPendingSwitch] = useState<BeatLastOrderUpgrade | null>(null);
   const [addedMsg, setAddedMsg] = useState("");
 
@@ -115,7 +118,7 @@ export function BeatLastCard({
       }
       await shop.refresh();
       setPendingSwitch(null);
-      setAddedMsg(`Added ${up.name} (${up.restaurant_name}) to your basket.`);
+      setAddedMsg(tr("beat.added", "Added {dish} ({kitchen}) to your basket.", { dish: up.name, kitchen: up.restaurant_name }));
     });
   }
 
@@ -131,15 +134,15 @@ export function BeatLastCard({
   }
 
   return (
-    <article className="beatLastCard" role="region" aria-label="Beat My Last Order comparison">
+    <article className="beatLastCard" role="region" aria-label={t("beat.aria", "Beat My Last Order comparison")}>
       <div className="beatLastHead">
         <b>
           <History size={15} aria-hidden="true" />
-          Beat My Last Order
+          {t("beat.label", "Beat My Last Order")}
         </b>
         {onClose && (
           <button type="button" className="chipBtn" onClick={onClose}>
-            Hide
+            {t("common.hide", "Hide")}
           </button>
         )}
       </div>
@@ -155,25 +158,25 @@ export function BeatLastCard({
               document.getElementById("explore")?.scrollIntoView({ behavior: "smooth" });
             }}
           >
-            Explore kitchens
+            {t("cart.explore_kitchens", "Explore kitchens")}
           </button>
         </div>
       ) : (
         <div className="beatLastGrid">
           <div className="beatLastBaseline">
-            <small className="beatTag">Last Order Baseline · #{data.last_order.order_id.slice(0, 8)}</small>
+            <small className="beatTag">{t("beat.baseline", "Last Order Baseline · #{id}", { id: data.last_order.order_id.slice(0, 8) })}</small>
             <strong>{data.last_order.restaurant_name}</strong>
             <p className="beatSummary">{data.last_order.summary}</p>
             <div className="beatMetaChips">
               <span>₹{data.last_order.total_price}</span>
               <span>~{data.last_order.eta_min}m</span>
               <span>★ {data.last_order.avg_rating.toFixed(1)}</span>
-              <span>Spice {data.last_order.avg_spice}/5</span>
+              <span>{t("common.spice_level", "Spice {n}/5", { n: data.last_order.avg_spice })}</span>
             </div>
           </div>
 
           <div className="beatUpgradesCol">
-            <small className="beatTag">Today’s Pareto Upgrades ({data.upgrades.length})</small>
+            <small className="beatTag">{t("beat.upgrades", "Today’s Pareto Upgrades ({n})", { n: data.upgrades.length })}</small>
             {data.upgrades.length === 0 ? (
               <p>{data.message}</p>
             ) : (
@@ -203,7 +206,7 @@ export function BeatLastCard({
                     )}
                     {up.eta_delta !== 0 && (
                       <span className={`beatDelta ${up.eta_delta < 0 ? "good" : ""}`}>
-                        {up.eta_delta < 0 ? `${up.eta_delta}m faster` : `+${up.eta_delta}m`}
+                        {up.eta_delta < 0 ? t("beat.faster", "{n}m faster", { n: up.eta_delta }) : `+${up.eta_delta}m`}
                       </span>
                     )}
                     {up.rating_delta !== 0 && (
@@ -213,14 +216,14 @@ export function BeatLastCard({
                     )}
                     {up.spice_delta !== 0 && (
                       <span className="beatDelta">
-                        {up.spice_delta < 0 ? `${up.spice_delta} spice` : `+${up.spice_delta} spice`}
+                        {t("beat.spice_delta", "{n} spice", { n: up.spice_delta < 0 ? up.spice_delta : "+" + up.spice_delta })}
                       </span>
                     )}
                   </div>
                   <small className="beatWhy">{up.why_better}</small>
                   {pendingSwitch?.dish_id === up.dish_id ? (
                     <div className="beatConfirmRow" role="status">
-                      <small>Clear current kitchen items &amp; add {up.name}?</small>
+                      <small>{t("beat.clear_add_q", "Clear current kitchen items & add {dish}?", { dish: up.name })}</small>
                       <div className="pair" style={{ marginBlock: "4px 0" }}>
                         <button
                           type="button"
@@ -228,10 +231,10 @@ export function BeatLastCard({
                           disabled={shop.busy}
                           onClick={() => void addUpgrade(up, true)}
                         >
-                          Clear &amp; Add ₹{up.price}
+                          {t("beat.clear_add", "Clear & Add ₹{price}", { price: up.price })}
                         </button>
                         <button type="button" className="chipBtn" onClick={() => setPendingSwitch(null)}>
-                          Cancel
+                          {t("common.cancel", "Cancel")}
                         </button>
                       </div>
                     </div>
@@ -243,7 +246,7 @@ export function BeatLastCard({
                       onClick={() => handleTapAdd(up)}
                     >
                       <Plus size={14} aria-hidden="true" />
-                      Add Upgrade to Cart · ₹{up.price}
+                      {t("beat.add_upgrade", "Add Upgrade to Cart · ₹{price}", { price: up.price })}
                     </button>
                   )}
                 </div>
@@ -256,7 +259,7 @@ export function BeatLastCard({
         <div className="genieNotice" role="status">
           {addedMsg}{" "}
           <button type="button" className="chipBtn" onClick={() => shop.open("Cart")}>
-            Open Cart
+            {t("beat.open_cart", "Open Cart")}
           </button>
         </div>
       )}

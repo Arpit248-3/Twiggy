@@ -3,6 +3,7 @@ import { Compass, Crosshair, MapPin, Navigation, Route, Star, UtensilsCrossed } 
 import { api, type CorridorSearchResult, type Shop } from "./Shop";
 import { ThemedSelect } from "./ThemedSelect";
 import { MapLocationPicker } from "./MapLocationPicker";
+import { tr, useT, useTNode } from "./i18n";
 
 interface CorridorPanelProps {
   shop: Shop;
@@ -19,6 +20,8 @@ export function CorridorPanel({
   initialResult = null,
   onInspectRestaurant,
 }: CorridorPanelProps) {
+  const t = useT();
+  const tn = useTNode();
   const activeCity = shop.cart?.city || shop.account?.profile.city || "Bengaluru";
   const homePin = shop.account?.profile;
   const citySpots = shop.spots.filter((s) => s.city === activeCity);
@@ -39,7 +42,7 @@ export function CorridorPanel({
 
   function handleGPSStart() {
     if (!("geolocation" in navigator)) {
-      setError("Browser GPS unavailable — enter an area name or choose a saved spot.");
+      setError(tr("corridor.gps_unavailable", "Browser GPS unavailable — enter an area name or choose a saved spot."));
       return;
     }
     setLocating(true);
@@ -63,7 +66,7 @@ export function CorridorPanel({
       },
       () => {
         setLocating(false);
-        setError("Location permission denied or unavailable — enter an area name or pick a saved spot.");
+        setError(tr("corridor.gps_denied", "Location permission denied or unavailable — enter an area name or pick a saved spot."));
       },
       { enableHighAccuracy: false, timeout: 6000 },
     );
@@ -80,7 +83,7 @@ export function CorridorPanel({
         : { label: startLabel.trim() };
 
     if (!pickedSpot && !startCoords && !startLabel.trim()) {
-      setError("Choose a start area, GPS pin, or saved spot first.");
+      setError(tr("corridor.need_start", "Choose a start area, GPS pin, or saved spot first."));
       return;
     }
 
@@ -96,7 +99,7 @@ export function CorridorPanel({
       });
       setResult(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not compute corridor route.");
+      setError(err instanceof Error ? err.message : tr("corridor.route_failed", "Could not compute corridor route."));
     } finally {
       setLoading(false);
     }
@@ -106,11 +109,11 @@ export function CorridorPanel({
   const mapLng = result?.start.lng ?? startCoords?.lng ?? homePin?.lng ?? 77.5946;
 
   return (
-    <section className={"corridorPanel" + (compact ? " compact" : "")} aria-label="On My Way Home corridor search">
+    <section className={"corridorPanel" + (compact ? " compact" : "")} aria-label={t("corridor.aria", "On My Way Home corridor search")}>
       <div className="corridorHead">
         <div className="pair" style={{ marginBlock: 0 }}>
           <Route size={16} aria-hidden="true" />
-          <b>On My Way · Route Search</b>
+          <b>{t("corridor.title", "On My Way · Route Search")}</b>
         </div>
         <span className="mlGuardBadge">{activeCity}</span>
       </div>
@@ -118,10 +121,10 @@ export function CorridorPanel({
       <form className="corridorForm" onSubmit={(e) => void runSearch(e)}>
         <div className="corridorFieldGroup">
           <label>
-            Start point (Search, GPS, or Saved Spot)
+            {t("corridor.start_label", "Start point (Search, GPS, or Saved Spot)")}
             <input
               type="text"
-              placeholder={`e.g. Indiranagar or ${citySpots[0]?.nickname || "area / landmark"}`}
+              placeholder={t("corridor.start_placeholder", "e.g. Indiranagar or {spot}", { spot: citySpots[0]?.nickname || t("corridor.area_landmark", "area / landmark") })}
               value={startLabel}
               maxLength={140}
               onChange={(e) => {
@@ -133,14 +136,14 @@ export function CorridorPanel({
           </label>
           <div className="pair" style={{ marginBlock: "6px 0" }}>
             <button type="button" onClick={handleGPSStart} disabled={locating || loading}>
-              <Crosshair size={14} /> {locating ? "Locating…" : "GPS Start"}
+              <Crosshair size={14} /> {locating ? t("corridor.locating", "Locating…") : t("corridor.gps_start", "GPS Start")}
             </button>
             {citySpots.length > 0 && (
               <div style={{ flex: 1, minWidth: "160px" }}>
                 <ThemedSelect
-                  label="Start from saved spot"
+                  label={t("corridor.saved_spot_aria", "Start from saved spot")}
                   value={startSpotId}
-                  placeholder="Or pick saved spot…"
+                  placeholder={t("corridor.saved_spot_placeholder", "Or pick saved spot…")}
                   onChange={(id) => {
                     setStartSpotId(id);
                     const sp = citySpots.find((x) => x.id === id);
@@ -162,15 +165,15 @@ export function CorridorPanel({
 
         <div className="pair" style={{ alignItems: "flex-end" }}>
           <label style={{ flex: 1, minWidth: "160px" }}>
-            Destination
+            {t("corridor.destination", "Destination")}
             <ThemedSelect
-              label="Corridor destination"
+              label={t("corridor.destination_aria", "Corridor destination")}
               value={destChoice}
               onChange={setDestChoice}
               options={[
                 {
                   value: "home",
-                  label: `Home (${homePin?.address?.slice(0, 24) || activeCity})`,
+                  label: t("corridor.home", "Home ({place})", { place: homePin?.address?.slice(0, 24) || activeCity }),
                   icon: <Navigation size={13} />,
                 },
                 ...citySpots.map((sp) => ({
@@ -182,8 +185,8 @@ export function CorridorPanel({
             />
           </label>
 
-          <div className="corridorWidthGroup" role="group" aria-label="Corridor width">
-            <small style={{ margin: "0 0 4px", fontWeight: 600 }}>Corridor width</small>
+          <div className="corridorWidthGroup" role="group" aria-label={t("corridor.width", "Corridor width")}>
+            <small style={{ margin: "0 0 4px", fontWeight: 600 }}>{t("corridor.width", "Corridor width")}</small>
             <div className="radiusSwitchGroup">
               {WIDTH_OPTIONS.map((w) => (
                 <button
@@ -193,7 +196,7 @@ export function CorridorPanel({
                   aria-pressed={widthKm === w}
                   onClick={() => setWidthKm(w)}
                 >
-                  {w} km
+                  {t("unit.km", "{n} km", { n: w })}
                 </button>
               ))}
             </div>
@@ -202,7 +205,7 @@ export function CorridorPanel({
 
         <div className="pair" style={{ marginBlock: "8px 0" }}>
           <button type="submit" className="solid" disabled={loading}>
-            <Compass size={15} /> {loading ? "Finding on-route kitchens…" : "Find kitchens on my way"}
+            <Compass size={15} /> {loading ? t("corridor.finding", "Finding on-route kitchens…") : t("corridor.find", "Find kitchens on my way")}
           </button>
         </div>
       </form>
@@ -217,7 +220,9 @@ export function CorridorPanel({
         <div className="corridorResultsWrap">
           <div className="corridorSummaryBar" role="status">
             <span>
-              <b>{result.restaurant_count}</b> open {result.restaurant_count === 1 ? "kitchen" : "kitchens"} ({result.matches} dishes) within <b>{result.corridor_width_km} km</b> of {result.start.label} → {result.end.label}
+              {result.restaurant_count === 1
+                ? tn("corridor.result_one", "{n} open kitchen ({dishes} dishes) within {km} km of {start} → {end}", { n: <b>{result.restaurant_count}</b>, dishes: result.matches, km: <b>{result.corridor_width_km}</b>, start: result.start.label, end: result.end.label })
+                : tn("corridor.result_other", "{n} open kitchens ({dishes} dishes) within {km} km of {start} → {end}", { n: <b>{result.restaurant_count}</b>, dishes: result.matches, km: <b>{result.corridor_width_km}</b>, start: result.start.label, end: result.end.label })}
             </span>
           </div>
 
@@ -240,7 +245,7 @@ export function CorridorPanel({
 
           {result.restaurants.length === 0 ? (
             <p className="corridorEmpty">
-              No eligible open kitchens matched your diet, exclusions, budget, and deadline along this {result.corridor_width_km} km corridor. Try widening to 2.5 km.
+              {t("corridor.none", "No eligible open kitchens matched your diet, exclusions, budget, and deadline along this {km} km corridor. Try widening to 2.5 km.", { km: result.corridor_width_km })}
             </p>
           ) : (
             <div className="corridorStopsList">
@@ -258,9 +263,9 @@ export function CorridorPanel({
                     </span>
                   </div>
                   <div className="corridorMetaRow">
-                    <span className="outletBadge">{stop.detour_km} km detour</span>
-                    <span className="outletBadge">{stop.route_progress_pct}% along route</span>
-                    <span className="outletBadge">~{stop.eta_min} min ETA</span>
+                    <span className="outletBadge">{t("corridor.detour", "{km} km detour", { km: stop.detour_km })}</span>
+                    <span className="outletBadge">{t("corridor.along", "{pct}% along route", { pct: stop.route_progress_pct })}</span>
+                    <span className="outletBadge">{t("corridor.eta", "~{n} min ETA", { n: stop.eta_min })}</span>
                   </div>
                   {stop.top_dishes.length > 0 && (
                     <div className="corridorDishesRow">
@@ -279,7 +284,7 @@ export function CorridorPanel({
                         else shop.askGenie(`Show menu for ${stop.name}`);
                       }}
                     >
-                      <UtensilsCrossed size={14} /> Inspect menu ({stop.eligible_dish_count})
+                      <UtensilsCrossed size={14} /> {t("corridor.inspect_menu", "Inspect menu ({n})", { n: stop.eligible_dish_count })}
                     </button>
                   </div>
                 </article>

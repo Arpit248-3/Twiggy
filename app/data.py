@@ -111,6 +111,95 @@ def partition_allergens(terms: list[str]) -> tuple[list[str], list[str]]:
     return sorted(core), sorted(custom)
 
 
+# Spellings a client may reasonably send for the documented profile. Folding only ever maps a word
+# onto the catalogue's own labels (or onto MORE labels when a word is ambiguous), so it can make a
+# profile stricter but never looser. Anything not listed stays a custom exclusion; nothing is dropped.
+DIET_ALIASES: dict[str, str] = {
+    "veg": "veg", "vegetarian": "veg", "pureveg": "veg", "purevegetarian": "veg", "vegan": "veg",
+    "nonveg": "nonveg", "nonvegetarian": "nonveg", "nv": "nonveg",
+    "jain": "jain",
+    "eggetarian": "eggetarian", "eggitarian": "eggetarian", "eggarian": "eggetarian", "egg": "eggetarian",
+    "ovovegetarian": "eggetarian",
+}
+# A vegan profile is served as vegetarian with the animal-product labels excluded as well.
+DIET_IMPLIED_ALLERGENS: dict[str, tuple[str, ...]] = {"vegan": ("dairy", "egg")}
+ALLERGEN_ALIASES: dict[str, tuple[str, ...]] = {
+    "peanut": ("peanut",), "groundnut": ("peanut",),
+    "tree_nut": ("tree_nut",), "treenut": ("tree_nut",), "almond": ("tree_nut",), "cashew": ("tree_nut",),
+    "walnut": ("tree_nut",), "pistachio": ("tree_nut",),
+    "nut": ("peanut", "tree_nut"),
+    "dairy": ("dairy",), "milk": ("dairy",), "lactose": ("dairy",),
+    "gluten": ("gluten",), "wheat": ("gluten",),
+    "egg": ("egg",),
+    "soy": ("soy",), "soya": ("soy",), "soybean": ("soy",), "soyabean": ("soy",),
+    "shellfish": ("shellfish",), "prawn": ("shellfish",), "shrimp": ("shellfish",), "crab": ("shellfish",),
+    "lobster": ("shellfish",),
+}
+
+
+def fold_allergen_terms(terms) -> tuple[list[str], list[str]]:
+    """Split free-form exclusion words into catalogue labels and custom exclusions (see ALLERGEN_ALIASES)."""
+    core: set[str] = set()
+    custom: set[str] = set()
+    for raw in terms:
+        norm = normalize_custom_term(str(raw))
+        if not norm:
+            continue
+        key = norm.replace("-", " ").replace(" ", "_")
+        for cand in (key, key[:-1] if key.endswith("s") else key, key.replace("_", ""),
+                     key.replace("_", "")[:-1] if key.endswith("s") else key.replace("_", "")):
+            if cand in ALLERGEN_ALIASES:
+                core.update(ALLERGEN_ALIASES[cand])
+                break
+        else:
+            custom.add(norm)
+    return sorted(core), sorted(custom)
+
+
+def lenient_profile(raw) -> "Profile":
+    """Read the evaluation profile the way a careful human would. Raises ValueError when it cannot be served."""
+    import re
+    if not isinstance(raw, dict):
+        raise ValueError("Send a JSON object with diet, allergens, city and budget.")
+    diet_key = re.sub(r"[^a-z]", "", str(raw.get("diet", "")).casefold())
+    if diet_key not in DIET_ALIASES:
+        raise ValueError("Unsupported diet. Use veg, nonveg, jain or eggetarian.")
+    terms = raw.get("allergens")
+    if terms is None:
+        terms = []
+    elif isinstance(terms, str):
+        terms = [t for t in re.split(r"[,;/]", terms) if t.strip()]
+    elif not isinstance(terms, (list, tuple)):
+        raise ValueError("allergens must be a list of words.")
+    terms = [str(t) for t in terms if isinstance(t, (str, int)) and not isinstance(t, bool)]
+    extra = raw.get("custom_allergens") or []
+    if isinstance(extra, (list, tuple)):
+        terms += [str(t) for t in extra if isinstance(t, str)]
+    core, custom = fold_allergen_terms(terms)
+    core = sorted(set(core) | set(DIET_IMPLIED_ALLERGENS.get(diet_key, ())))
+    budget = raw.get("budget")
+    if budget is None or budget == "":
+        budget = 500
+    elif isinstance(budget, bool):
+        raise ValueError("budget must be a whole number of rupees.")
+    elif isinstance(budget, str):
+        digits = re.sub(r"[\s,₹]|rs\.?|inr", "", budget.casefold())
+        if not digits.isdigit():
+            raise ValueError("budget must be a whole number of rupees.")
+        budget = int(digits)
+    elif isinstance(budget, float):
+        if budget != int(budget):
+            raise ValueError("budget must be a whole number of rupees.")
+        budget = int(budget)
+    if not isinstance(budget, int) or budget < 0:
+        raise ValueError("budget must be a whole number of rupees.")
+    city = raw.get("city")
+    if not isinstance(city, str) or not city.strip():
+        raise ValueError("city is required.")
+    return Profile(diet=DIET_ALIASES[diet_key], allergens=core[:24], custom_allergens=[c for c in custom if len(c) <= 40][:24],
+                   city=city.strip(), budget=budget)
+
+
 class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid")
     diet: Diet

@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import { ThemeControl, angleURL, styles, type Theme } from "./themes";
 import { ThemedSelect } from "./ThemedSelect";
+import { LanguageSwitch } from "./LanguageSwitch";
+import { useT } from "./i18n";
 import { ThemeAmbience, VoiceEqualizer } from "./ThemeAccents";
 import { useVoiceGenie } from "./useVoiceGenie";
 export const art = (asset: string) => "/assets/feast/" + asset + ".webp";
@@ -57,6 +59,7 @@ export function Header({
   paused: boolean;
   toggle: () => void;
 }) {
+  const t = useT();
   const [menu, setMenu] = useState(false);
   useEffect(() => {
     const update = () =>
@@ -72,26 +75,27 @@ export function Header({
   return (
     <header>
       <div className="shell bar">
-        <a href="#top" className="brand" aria-label="Twiggy Genie home">
+        <a href="#top" className="brand" aria-label={t("nav.home_aria", "Twiggy Genie home")}>
           <Logo />
           <span>
             Twiggy <i>Genie</i>
           </span>
         </a>
-        <nav aria-label="Main">
+        <nav aria-label={t("nav.main_aria", "Main")}>
           <a href="#top" aria-current={!menu ? "location" : undefined}>
-            Home
+            {t("nav.home", "Home")}
           </a>
           <a href="#explore" aria-current={menu ? "location" : undefined}>
-            Explore
+            {t("nav.explore", "Explore")}
           </a>
-          <button onClick={about}>How it works</button>
+          <button onClick={about}>{t("nav.how", "How it works")}</button>
         </nav>
         <div className="tools">
+          <LanguageSwitch compact />
           <ThemeControl theme={theme} chooseTheme={chooseTheme} />
           <div className="city">
             <ThemedSelect
-              label="City"
+              label={t("nav.city", "City")}
               value={city}
               options={cities.map((c) => ({ value: c, label: c, icon: <MapPin size={14} /> }))}
               onChange={choose}
@@ -102,8 +106,8 @@ export function Header({
           <button
             className="round"
             onClick={toggle}
-            aria-label={paused ? "Enable motion" : "Pause motion"}
-            title={paused ? "Enable motion" : "Pause motion"}
+            aria-label={paused ? t("motion.enable", "Enable motion") : t("motion.pause", "Pause motion")}
+            title={paused ? t("motion.enable", "Enable motion") : t("motion.pause", "Pause motion")}
           >
             {paused ? (
               <Play fill="currentColor" size={16} />
@@ -141,6 +145,7 @@ export function Hero({
   about: () => void;
   onAskGenie: (prompt: string) => void;
 }) {
+  const t = useT();
   const identity = styles[theme];
   const [heroDraft, setHeroDraft] = useState("");
   const heroVoice = useVoiceGenie({
@@ -280,7 +285,7 @@ export function Hero({
     );
   }
   return (
-    <section className="scene" aria-label="Discover Twiggy Genie" ref={scene}>
+    <section className="scene" aria-label={t("hero.scene_aria", "Discover Twiggy Genie")} ref={scene}>
       <div
         className="stage"
         onMouseMove={parallax}
@@ -293,13 +298,13 @@ export function Hero({
         <div className="shell hero">
           <div className="intro">
             <div className="eyebrow">
-              <Starburst /> {identity.kicker}
+              <Starburst /> {t("theme." + theme + ".kicker", identity.kicker)}
             </div>
             <h1>
-              {identity.first}
+              {t("theme." + theme + ".first", identity.first)}
               <br />
               <em>
-                {identity.last}
+                {t("theme." + theme + ".last", identity.last)}
                 <span>.</span>
               </em>
               <svg
@@ -316,7 +321,7 @@ export function Hero({
                 />
               </svg>
             </h1>
-            <p>{identity.tag}</p>
+            <p>{t("theme." + theme + ".tag", identity.tag)}</p>
             <form className="heroAsk" onSubmit={submitHero}>
               <div className="heroAskBar">
                 <input
@@ -327,26 +332,26 @@ export function Hero({
                     setHeroDraft(e.target.value);
                     heroVoice.syncTranscriptCheck(e.target.value);
                   }}
-                  placeholder="Ask Genie for meals, budget, diet or deadline…"
-                  aria-label="Hero Ask Genie prompt"
+                  placeholder={t("hero.ask_placeholder", "Ask Genie for meals, budget, diet or deadline…")}
+                  aria-label={t("hero.ask_aria", "Hero Ask Genie prompt")}
                 />
                 <button
                   type="button"
                   className={heroVoice.listening ? "heroMic listening" : "heroMic"}
-                  aria-label={heroVoice.listening ? "Stop voice prompt" : "Voice prompt"}
+                  aria-label={heroVoice.listening ? t("hero.mic_stop_aria", "Stop voice prompt") : t("hero.mic_aria", "Voice prompt")}
                   aria-pressed={heroVoice.listening}
                   onClick={heroVoice.listening ? heroVoice.stopListening : heroVoice.startListening}
-                  title={heroVoice.listening ? "Stop recording" : "Speak to Genie"}
+                  title={heroVoice.listening ? t("hero.mic_stop_title", "Stop recording") : t("hero.mic_title", "Speak to Genie")}
                 >
                   {heroVoice.listening ? <VoiceEqualizer active /> : <Mic size={18} />}
                 </button>
                 <button type="submit" className="heroSubmit">
-                  <Sparkles size={17} /> Ask Genie
+                  <Sparkles size={17} /> {t("genie.ask", "Ask Genie")}
                 </button>
               </div>
               {heroVoice.listening && (
                 <small className="heroAskNote" role="status">
-                  Listening… speak your meal request
+                  {t("hero.listening", "Listening… speak your meal request")}
                 </small>
               )}
               {!heroVoice.listening && (heroVoice.safetyWarning || heroVoice.voiceNote) && (
@@ -357,10 +362,10 @@ export function Hero({
             </form>
             <div className="heroActions">
               <a href="#explore" className="cta secondary">
-                Explore menus <ArrowDownRight size={21} strokeWidth={2.5} />
+                {t("hero.explore_menus", "Explore menus")} <ArrowDownRight size={21} strokeWidth={2.5} />
               </a>
               <button className="how" onClick={about}>
-                How it works
+                {t("nav.how", "How it works")}
               </button>
             </div>
           </div>
@@ -535,7 +540,7 @@ export function Hero({
           </svg>
           <a className="scrollHint" href="#explore">
             <Mouse size={18} />{" "}
-            <span>{paused ? "See the menu" : identity.cue}</span>
+            <span>{paused ? t("hero.see_menu", "See the menu") : t("theme." + theme + ".cue", identity.cue)}</span>
             <i />
           </a>
         </div>

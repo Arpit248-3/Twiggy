@@ -1,5 +1,6 @@
 import {useEffect,useState} from "react";
 import {tool,type Shop,type Cart} from "./Shop";
+import {tr,useT} from "./i18n";
 import {DeadlineRiskAdvisoryCard,EtaBandBadge,type DeadlineRiskAdvisory,type EtaBand,type SaferSwap} from "./EtaBadge";
 type Alternative={replace_id:string,replacement:Cart["lines"][number],fingerprint:string,
   total:number,eta_min:number,saving:number,minutes_saved:number};
@@ -13,13 +14,14 @@ const parseDeadline=(value:FormDataEntryValue|null)=>{
   const ms=Date.parse(iso);
   return Number.isFinite(ms)?Math.round(ms/1000):null;
 };
-const deltaText=(alt:Alternative)=>{
-  const money=alt.saving>0?`save ₹${alt.saving}`:`same ₹${alt.total}`;
-  const mins=alt.minutes_saved>0?`${alt.minutes_saved} min faster`:alt.minutes_saved<0?`${-alt.minutes_saved} min slower`:"same ETA";
-  return `One change · ${money} · ${mins}`;
+const deltaText=(alt:Alternative,t:ReturnType<typeof useT>)=>{
+  const money=alt.saving>0?t("guardian.save","save ₹{amount}",{amount:alt.saving}):t("guardian.same_price","same ₹{amount}",{amount:alt.total});
+  const mins=alt.minutes_saved>0?t("guardian.faster","{n} min faster",{n:alt.minutes_saved}):alt.minutes_saved<0?t("guardian.slower","{n} min slower",{n:-alt.minutes_saved}):t("guardian.same_eta","same ETA");
+  return t("guardian.one_change","One change · {money} · {mins}",{money,mins});
 };
 
 export function Guardian({shop,onAccepted}:{shop:Shop,onAccepted:()=>void}){
+  const t=useT();
   const cart=shop.cart!;
   const limit=cart.limits.deadline?Number(cart.limits.deadline):0;
   const [plan,setPlan]=useState<Plan>();
@@ -32,7 +34,7 @@ export function Guardian({shop,onAccepted}:{shop:Shop,onAccepted:()=>void}){
       if(!live)return;
       setPlan(p);setError("");
       if(JSON.stringify(p.cart)!==JSON.stringify(cart))shop.setCart(p.cart);
-    }).catch(()=>{if(live)setError("Unable to check the latest ETA.")});
+    }).catch(()=>{if(live)setError(tr("error.eta_check","Unable to check the latest ETA."))});
     dismiss(false);
     void check();
     const timer=limit?setInterval(check,15000):undefined;
@@ -58,7 +60,7 @@ export function Guardian({shop,onAccepted}:{shop:Shop,onAccepted:()=>void}){
   async function swapToSafer(sw:SaferSwap){
     let accepted=false;
     await shop.run(async()=>{
-      if(cart.lines.some(l=>l.locked))throw Error("Unlock pinned cart items before switching kitchens.");
+      if(cart.lines.some(l=>l.locked))throw Error(tr("error.unlock_before_switch","Unlock pinned cart items before switching kitchens."));
       let ver=cart.version;
       if(cart.lines.length){
         const cleared=await tool<Cart>("edit_cart",{action:"clear",expected_version:ver});
@@ -77,7 +79,7 @@ export function Guardian({shop,onAccepted}:{shop:Shop,onAccepted:()=>void}){
   const current=plan?.cart.version===cart.version;
   return <section>
     <details>
-      <summary>Deadline Guardian · {limit?local(limit)+" IST":"Set a target"}</summary>
+      <summary>{t("guardian.title","Deadline Guardian · {value}",{value:limit?t("chip.time_ist","{time} IST",{time:local(limit)}):t("guardian.set_target","Set a target")})}</summary>
       <form key={cart.version} onSubmit={e=>{
         e.preventDefault();
         const fields=new FormData(e.currentTarget);
@@ -85,15 +87,15 @@ export function Guardian({shop,onAccepted}:{shop:Shop,onAccepted:()=>void}){
         shop.edit({action:"limits",limits:{...cart.limits,budget:cap?Number(cap):null,
           max_eta_min:eta?Number(eta):null,deadline:parseDeadline(fields.get("deadline"))}})
       }}>
-        <label>Arrive by · IST<input name="deadline" type="datetime-local" defaultValue={limit?dateInput(limit):""}/></label>
-        <div className="pair"><label>Cart cap ₹<input type="number" min={0} name="cap" defaultValue={String(cart.limits.budget??"")}/></label>
-          <label>Max minutes<input name="eta" type="number" min={0} defaultValue={String(cart.limits.max_eta_min??"")}/></label></div>
-        <button disabled={shop.busy}>Apply targets</button>
+        <label>{t("guardian.arrive_by","Arrive by · IST")}<input name="deadline" type="datetime-local" defaultValue={limit?dateInput(limit):""}/></label>
+        <div className="pair"><label>{t("guardian.cart_cap","Cart cap ₹")}<input type="number" min={0} name="cap" defaultValue={String(cart.limits.budget??"")}/></label>
+          <label>{t("guardian.max_minutes","Max minutes")}<input name="eta" type="number" min={0} defaultValue={String(cart.limits.max_eta_min??"")}/></label></div>
+        <button disabled={shop.busy}>{t("guardian.apply","Apply targets")}</button>
       </form>
-      <small>Pin a line with the lock to keep it. Clear a target field to remove that target. Saved restrictions still apply.</small>
+      <small>{t("guardian.note","Pin a line with the lock to keep it. Clear a target field to remove that target. Saved restrictions still apply.")}</small>
     </details>
-    {error&&<p role="alert">{error} <button onClick={()=>refresh(x=>x+1)}>Recheck</button></p>}
-    {current&&plan&&limit>0&&<p>Estimated arrival {local(plan.arrival)} IST<br/>Latest checkout {local(plan.latest_checkout!)} IST</p>}
+    {error&&<p role="alert">{error} <button onClick={()=>refresh(x=>x+1)}>{t("guardian.recheck","Recheck")}</button></p>}
+    {current&&plan&&limit>0&&<p>{t("guardian.arrival","Estimated arrival {time} IST",{time:local(plan.arrival)})}<br/>{t("guardian.latest_checkout","Latest checkout {time} IST",{time:local(plan.latest_checkout!)})}</p>}
     {current&&(plan?.eta_band||cart.eta_band)&&<div style={{marginBlock:"4px 8px"}}><EtaBandBadge band={plan?.eta_band||cart.eta_band}/></div>}
     {current&&plan?.deadline_risk_advisory&&!dismissed&&<DeadlineRiskAdvisoryCard
       advisory={plan.deadline_risk_advisory}
@@ -101,20 +103,20 @@ export function Guardian({shop,onAccepted}:{shop:Shop,onAccepted:()=>void}){
       hasLockedLines={cart.lines.some(l=>l.locked)}
       onSwap={sw=>void swapToSafer(sw)}
     />}
-    {current&&plan?.action==="NO_SINGLE_SWAP"&&<p>No matching one-item change. Check your targets or another kitchen.</p>}
+    {current&&plan?.action==="NO_SINGLE_SWAP"&&<p>{t("guardian.no_swap","No matching one-item change. Check your targets or another kitchen.")}</p>}
     {current&&alt&&old&&!dismissed&&<article>
-      <b>{deltaText(alt)}</b>
+      <b>{deltaText(alt,t)}</b>
       <p>{old.name} · {old.id} · ★ {old.rating}<br/>→ {alt.replacement.name} · {alt.replacement.id} · ★ {alt.replacement.rating}</p>
-      <small>Listed allergens · {alt.replacement.allergens?.join(", ")||"none listed"}. Portion label may change.</small>
-      <p>New basket ₹{alt.total} · {alt.eta_min} min</p>
-      <div className="pair"><button className="solid" disabled={shop.busy} onClick={()=>accept(alt.fingerprint)}>Accept and review</button>
-        <button onClick={()=>dismiss(true)}>Keep original</button></div>
-      {more.length>0&&<details><summary>Other compatible options ({more.length})</summary>
+      <small>{t("guardian.allergens_portion","Listed allergens · {list}. Portion label may change.",{list:alt.replacement.allergens?.join(", ")||t("kitchen.none_listed","none listed")})}</small>
+      <p>{t("guardian.new_basket","New basket ₹{total} · {n} min",{total:alt.total,n:alt.eta_min})}</p>
+      <div className="pair"><button className="solid" disabled={shop.busy} onClick={()=>accept(alt.fingerprint)}>{t("guardian.accept","Accept and review")}</button>
+        <button onClick={()=>dismiss(true)}>{t("guardian.keep","Keep original")}</button></div>
+      {more.length>0&&<details><summary>{t("guardian.other_options","Other compatible options ({n})",{n:more.length})}</summary>
         {more.map(opt=>{
           const prev=cart.lines.find(x=>x.id===opt.replace_id);
           return <div key={opt.fingerprint}>
-            <small>{deltaText(opt)} · {prev?.id} → {opt.replacement.name} · {opt.replacement.id} · ★ {opt.replacement.rating} · ₹{opt.total} · {opt.eta_min} min</small>
-            <button disabled={shop.busy} onClick={()=>accept(opt.fingerprint)}>Choose {opt.replacement.id}</button>
+            <small>{deltaText(opt,t)} · {prev?.id} → {opt.replacement.name} · {opt.replacement.id} · ★ {opt.replacement.rating} · ₹{opt.total} · {t("unit.min","{n} min",{n:opt.eta_min})}</small>
+            <button disabled={shop.busy} onClick={()=>accept(opt.fingerprint)}>{t("guardian.choose","Choose {id}",{id:opt.replacement.id})}</button>
           </div>;
         })}
       </details>}

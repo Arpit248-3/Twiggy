@@ -55,7 +55,10 @@ class RealDataTests(RealService):
             "/api/eval/token",
             json={"diet": "veg", "city": "Delhi", "allergens": ["unsupported-label"]},
         )
-        self.assertEqual(r.status_code, 422)
+        # Changed on purpose (2026-12-26): an evaluator's unknown word must not cost the token. It is kept
+        # as an extra custom exclusion, which can only make the profile stricter. See test_eval_contract.
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["token"])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,210 @@
+/* LanguageSwitch.tsx. Theme colours come from the shared variables only, so it follows all five
+   themes. Selectors double the class (.langSwitch.langSwitch) so they outrank `.shop button` and
+   `.shop .shopBar span` when the picker sits in the header bar or a drawer, and still work outside. */
+.langSwitch {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  max-width: 100%;
+}
+.langSwitch.langSwitch .langSwitchBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 42px;
+  min-height: 0;
+  padding: 0 14px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radiusPill, 50px);
+  background: var(--faint, var(--quiet, transparent));
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.langSwitch.langSwitch .langSwitchBtn:hover,
+.langSwitch.langSwitch[data-open="true"] .langSwitchBtn {
+  border-color: var(--brand);
+  background: var(--quiet, var(--faint, transparent));
+}
+.langSwitch.langSwitch .langSwitchBtn:focus-visible {
+  outline: 2px solid var(--hot, var(--gold));
+  outline-offset: 2px;
+}
+.langSwitch .langSwitchGlobe {
+  flex: none;
+  color: var(--hot, var(--gold));
+}
+.langSwitch.langSwitch .langSwitchName {
+  margin: 0;
+  color: inherit;
+  max-width: 9.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.langSwitch .langSwitchCaret {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.2s ease;
+}
+.langSwitch[data-open="true"] .langSwitchCaret {
+  transform: rotate(180deg);
+  color: var(--brand);
+}
+.langSwitch.compact.compact .langSwitchBtn {
+  height: 34px;
+  padding: 0 10px;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.langSwitch.langSwitch .langSwitchMenu {
+  position: absolute;
+  z-index: 96;
+  top: calc(100% + 6px);
+  left: 0;
+  width: max-content;
+  min-width: max(100%, 190px);
+  max-width: min(280px, calc(100vw - 16px));
+  max-height: min(340px, 60dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radiusUi, 14px);
+  box-shadow: var(--surfaceShadow, 0 18px 50px #0006);
+  text-align: left;
+  animation: langSwitchIn 0.16s ease-out both;
+}
+.langSwitch.langSwitch .langSwitchMenu.right {
+  left: auto;
+  right: 0;
+}
+.langSwitch.langSwitch .langSwitchMenu.up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.langSwitch.langSwitch .langSwitchOpt {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radiusUi, 14px) * 0.62);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.langSwitch.langSwitch .langSwitchOpt.active {
+  background: var(--quiet);
+  border-color: var(--line);
+}
+.langSwitch.langSwitch .langSwitchOpt.selected {
+  color: var(--hot, var(--brand));
+  background: color-mix(in srgb, var(--brand) 12%, var(--quiet, transparent));
+}
+.langSwitch.langSwitch .langSwitchNative {
+  margin: 0;
+  color: inherit;
+}
+.langSwitch.langSwitch .langSwitchLabel {
+  margin: 0 0 0 auto;
+  padding-left: 12px;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 500;
+  line-height: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+}
+.langSwitch .langSwitchCheck {
+  flex: none;
+  align-self: center;
+  color: var(--brand);
+}
+.langSwitch .langSwitchLabel + .langSwitchCheck {
+  margin-left: 0;
+}
+.langSwitch .langSwitchNative + .langSwitchCheck {
+  margin-left: auto;
+}
+
+@keyframes langSwitchIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@media (max-width: 580px) {
+  .langSwitch.compact.compact .langSwitchName {
+    max-width: 5.5em;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .langSwitch.langSwitch .langSwitchMenu {
+    animation: none;
+  }
+  .langSwitch .langSwitchCaret {
+    transition: none;
+  }
+}
+html[data-motion="off"] .langSwitch.langSwitch .langSwitchMenu {
+  animation: none;
+}
+html[data-motion="off"] .langSwitch .langSwitchCaret {
+  transition: none;
+}
+
+/* ---- Translated headlines -------------------------------------------------
+   The hero headline is sized and tracked for short English words. Translations
+   run longer, and Indic scripts need room above and below the line, so outside
+   English the headline may wrap and is set a little smaller; for the Indic
+   scripts the negative tracking is dropped as well (it collides conjuncts and
+   vowel signs). English is untouched. */
+html:not([lang="en"]) .intro h1 {
+  max-width: 100%;
+  font-size: clamp(36px, 7.4vw, 80px);
+  overflow-wrap: anywhere;
+}
+html:not([lang="en"]) .intro h1 em {
+  white-space: normal;
+}
+html:not([lang="en"]):not([lang="hi-Latn"]) :is(h1, h2, h3, h1 em, h2 em) {
+  letter-spacing: normal;
+  word-spacing: normal;
+}
+html:not([lang="en"]):not([lang="hi-Latn"]) .intro h1 {
+  line-height: 1.22;
+}
+
+/* ---- In the page header on small screens ----------------------------------
+   The header has no room for a language name next to the brand, theme and city
+   controls, so the picker shrinks to its globe. The button keeps its full
+   accessible name (aria-label), and the open list is unchanged. */
+@media (max-width: 760px) {
+  header .langSwitch.langSwitch .langSwitchName,
+  header .langSwitch.langSwitch .langSwitchCaret {
+    display: none;
+  }
+  header .langSwitch.langSwitch.langSwitch .langSwitchBtn {
+    width: 34px;
+    padding: 0;
+  }
+}

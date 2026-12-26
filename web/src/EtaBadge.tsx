@@ -1,4 +1,5 @@
 import { AlertTriangle, ArrowRightLeft, CheckCircle2, Clock3 } from "lucide-react";
+import { useT } from "./i18n";
 
 export type EtaBand = {
   eta_min: number;
@@ -32,15 +33,16 @@ export type DeadlineRiskAdvisory = {
 };
 
 export function EtaBandBadge({ band, compact = false }: { band?: EtaBand | null; compact?: boolean }) {
+  const t = useT();
   if (!band) return null;
   const pct = band.on_time_prob !== null && band.on_time_prob !== undefined
     ? Math.round(band.on_time_prob * 100)
     : null;
   const tier = band.risk_tier || "safe";
   const Icon = tier === "high_risk" ? AlertTriangle : tier === "tight" ? Clock3 : CheckCircle2;
-  const tierLabel = tier === "high_risk" ? "High risk" : tier === "tight" ? "Tight margin" : "High confidence";
-  const title = `${band.eta_low}–${band.eta_high} min conformal range (±${band.uncertainty_min} min)`
-    + (pct !== null ? ` · ${pct}% on-time probability (${tierLabel})` : "");
+  const tierLabel = tier === "high_risk" ? t("eta.tier.high_risk", "High risk") : tier === "tight" ? t("eta.tier.tight", "Tight margin") : t("eta.tier.safe", "High confidence");
+  const title = t("eta.range_title", "{low}–{high} min conformal range (±{u} min)", { low: band.eta_low, high: band.eta_high, u: band.uncertainty_min })
+    + (pct !== null ? " · " + t("eta.prob_title", "{pct}% on-time probability ({tier})", { pct, tier: tierLabel }) : "");
 
   return (
     <span
@@ -51,7 +53,7 @@ export function EtaBandBadge({ band, compact = false }: { band?: EtaBand | null;
       <Icon size={compact ? 11 : 13} aria-hidden="true" />
       <span>{band.eta_low}–{band.eta_high}m</span>
       {pct !== null && (
-        <span className="etaProbTag">· {pct}% on-time</span>
+        <span className="etaProbTag">· {t("eta.on_time", "{pct}% on-time", { pct })}</span>
       )}
     </span>
   );
@@ -68,27 +70,28 @@ export function DeadlineRiskAdvisoryCard({
   hasLockedLines?: boolean;
   onSwap: (swap: SaferSwap) => void;
 }) {
+  const t = useT();
   if (!advisory) return null;
   const pct = Math.round(advisory.on_time_prob * 100);
   return (
     <article
       className={`deadlineRiskCard ${advisory.risk_tier}`}
       role="region"
-      aria-label="Tight-margin deadline confidence advisory"
+      aria-label={t("eta.advisory_aria", "Tight-margin deadline confidence advisory")}
     >
       <div className="deadlineRiskHead">
         <b>
           <AlertTriangle size={15} aria-hidden="true" />
-          Deadline Confidence Advisory
+          {t("eta.advisory_title", "Deadline Confidence Advisory")}
         </b>
         <span className={`etaBandPill ${advisory.risk_tier}`}>
-          {pct}% on-time · {advisory.eta_low}–{advisory.eta_high}m
+          {t("eta.on_time", "{pct}% on-time", { pct })} · {advisory.eta_low}–{advisory.eta_high}m
         </span>
       </div>
       <p className="deadlineRiskMsg">{advisory.message}</p>
       {advisory.safer_swaps.length > 0 && (
         <div className="saferSwapList">
-          <small>Higher-confidence (&ge;85%) options fitting your active rules:</small>
+          <small>{t("eta.options", "Higher-confidence (≥85%) options fitting your active rules:")}</small>
           {advisory.safer_swaps.map((sw) => {
             const swPct = sw.eta_band?.on_time_prob !== null && sw.eta_band?.on_time_prob !== undefined
               ? Math.round(sw.eta_band.on_time_prob * 100)
@@ -100,24 +103,24 @@ export function DeadlineRiskAdvisoryCard({
                   <small>
                     {sw.restaurant_name} · ₹{sw.price} · ★ {sw.rating.toFixed(1)} ·{" "}
                     {sw.eta_band ? `${sw.eta_band.eta_low}–${sw.eta_band.eta_high}m` : `${sw.eta_min}m`}
-                    {swPct !== null ? ` (${swPct}% on-time)` : ""}
+                    {swPct !== null ? " (" + t("eta.on_time", "{pct}% on-time", { pct: swPct }) + ")" : ""}
                   </small>
                 </div>
                 <button
                   type="button"
                   className="chipBtn solid"
                   disabled={busy || hasLockedLines}
-                  title={hasLockedLines ? "Unlock pinned cart items before switching." : `Swap to ${sw.name}`}
+                  title={hasLockedLines ? t("eta.unlock_first_title", "Unlock pinned cart items before switching.") : t("eta.swap_to", "Swap to {dish}", { dish: sw.name })}
                   onClick={() => onSwap(sw)}
                 >
                   <ArrowRightLeft size={13} aria-hidden="true" />
-                  Swap to safer dish
+                  {t("eta.swap_safer", "Swap to safer dish")}
                 </button>
               </div>
             );
           })}
           {hasLockedLines && (
-            <small>Unlock locked basket items first to apply a safer swap.</small>
+            <small>{t("eta.unlock_first", "Unlock locked basket items first to apply a safer swap.")}</small>
           )}
         </div>
       )}

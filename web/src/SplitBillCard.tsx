@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import QRCode from "qrcode";
 import { Check, CheckCircle2, Copy, QrCode, ReceiptText, ExternalLink } from "lucide-react";
 import { api } from "./Shop";
+import { tr, useT } from "./i18n";
 
 export type SplitShare = {
   diner_name: string;
@@ -70,6 +71,7 @@ export function SplitBillCard({
   dinerItems?: DinerInputItem[];
   orderId?: string;
 }) {
+  const t = useT();
   const [split, setSplit] = useState<SplitBill | null>(initialSplit ?? null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -103,7 +105,7 @@ export function SplitBillCard({
         }
       })
       .catch((e) => {
-        if (live) setError(e instanceof Error ? e.message : "Unable to calculate split bill.");
+        if (live) setError(e instanceof Error ? e.message : tr("split.calc_failed", "Unable to calculate split bill."));
       })
       .finally(() => {
         if (live) setLoading(false);
@@ -129,7 +131,7 @@ export function SplitBillCard({
       const res = await api<SplitBill>("squad/split-bill", payload);
       setSplit(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Check UPI VPA format (e.g. handle@bank).");
+      setError(err instanceof Error ? err.message : tr("split.vpa_format", "Check UPI VPA format (e.g. handle@bank)."));
     } finally {
       setLoading(false);
     }
@@ -153,23 +155,23 @@ export function SplitBillCard({
     }
   }
 
-  if (loading && !split) return <small role="status">Calculating proportional split…</small>;
+  if (loading && !split) return <small role="status">{t("split.calculating", "Calculating proportional split…")}</small>;
   if (!split) return error ? <p role="alert">{error}</p> : null;
 
   const paidCount = split.shares.filter((s, idx) => Boolean(paidMap[`${s.diner_name}:${idx}`])).length;
 
   return (
-    <section className="splitBillCard" role="region" aria-label="Squad proportional split bill and UPI share">
+    <section className="splitBillCard" role="region" aria-label={t("split.aria", "Squad proportional split bill and UPI share")}>
       <div className="splitBillHead">
         <b>
           <ReceiptText size={15} aria-hidden="true" />
-          Proportional Split Bill
+          {t("split.title", "Proportional Split Bill")}
         </b>
         <span className={`etaBandPill compact ${split.conservation_ok ? "safe" : "high_risk"}`}>
           <CheckCircle2 size={11} aria-hidden="true" />
           {split.conservation_ok
-            ? `Sum matches ₹${split.grand_total.toFixed(2)}`
-            : "Check totals"}
+            ? t("split.sum_ok", "Sum matches ₹{total}", { total: split.grand_total.toFixed(2) })
+            : t("split.check_totals", "Check totals")}
         </span>
       </div>
 
@@ -183,10 +185,10 @@ export function SplitBillCard({
                 <div>
                   <strong>{s.diner_name}</strong>
                   <small>
-                    {s.dish_name} · Base ₹{s.item_subtotal.toFixed(2)}
-                    {s.delivery_share > 0 ? ` + ₹${s.delivery_share.toFixed(2)} del` : ""}
-                    {s.gst_share > 0 ? ` + ₹${s.gst_share.toFixed(2)} GST` : ""}
-                    {s.discount_share > 0 ? ` - ₹${s.discount_share.toFixed(2)} disc` : ""}
+                    {s.dish_name} · {t("split.base", "Base ₹{amount}", { amount: s.item_subtotal.toFixed(2) })}
+                    {s.delivery_share > 0 ? " " + t("split.del", "+ ₹{amount} del", { amount: s.delivery_share.toFixed(2) }) : ""}
+                    {s.gst_share > 0 ? " " + t("split.gst", "+ ₹{amount} GST", { amount: s.gst_share.toFixed(2) }) : ""}
+                    {s.discount_share > 0 ? " " + t("split.disc", "- ₹{amount} disc", { amount: s.discount_share.toFixed(2) }) : ""}
                   </small>
                 </div>
                 <div className="splitShareRight">
@@ -195,10 +197,10 @@ export function SplitBillCard({
                     <input
                       type="checkbox"
                       checked={isPaid}
-                      aria-label={`Mark ${s.diner_name} paid`}
+                      aria-label={t("split.mark_paid_aria", "Mark {name} paid", { name: s.diner_name })}
                       onChange={(ev) => setPaidMap((prev) => ({ ...prev, [key]: ev.target.checked }))}
                     />
-                    Paid
+                    {t("split.paid", "Paid")}
                   </label>
                 </div>
               </div>
@@ -208,20 +210,20 @@ export function SplitBillCard({
                   <div className="upiQrBox">
                     <LocalUpiQr
                       uri={s.upi_uri}
-                      label={`Local UPI QR for ${s.diner_name} paying ₹${s.exact_share.toFixed(2)} to ${split.upi_vpa}`}
+                      label={t("split.qr_label", "Local UPI QR for {name} paying ₹{amount} to {vpa}", { name: s.diner_name, amount: s.exact_share.toFixed(2), vpa: split.upi_vpa ?? "" })}
                     />
                   </div>
                   <div className="upiShareInfo">
                     <small>
-                      Payee VPA: <b>{split.upi_vpa}</b>
+                      {t("split.payee_vpa", "Payee VPA:")} <b>{split.upi_vpa}</b>
                     </small>
-                    <small>Amount: ₹{s.exact_share.toFixed(2)} (INR)</small>
+                    <small>{t("split.amount", "Amount: ₹{amount} (INR)", { amount: s.exact_share.toFixed(2) })}</small>
                     <a
                       className="chipBtn solid upiPayLink"
                       href={s.upi_uri}
                     >
                       <ExternalLink size={12} aria-hidden="true" />
-                      Open UPI App
+                      {t("split.open_upi", "Open UPI App")}
                     </a>
                   </div>
                 </div>
@@ -234,17 +236,17 @@ export function SplitBillCard({
       <div className="splitActionRow">
         <button type="button" className="chipBtn" onClick={() => void copyWhatsApp()}>
           {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-          {copied ? "Copied WhatsApp Split" : "Copy WhatsApp Split"}
+          {copied ? t("split.copied", "Copied WhatsApp Split") : t("split.copy", "Copy WhatsApp Split")}
         </button>
         <small>
-          Manual status: {paidCount}/{split.shares.length} paid
+          {t("split.manual_status", "Manual status: {paid}/{total} paid", { paid: paidCount, total: split.shares.length })}
         </small>
       </div>
 
       <form className="splitRecalcForm" onSubmit={(e) => void recalculate(e)}>
         <div className="splitFeeRow">
           <label>
-            Delivery ₹
+            {t("split.delivery", "Delivery ₹")}
             <input
               type="number"
               min={0}
@@ -254,7 +256,7 @@ export function SplitBillCard({
             />
           </label>
           <label>
-            GST ₹
+            {t("split.gst_label", "GST ₹")}
             <input
               type="number"
               min={0}
@@ -264,7 +266,7 @@ export function SplitBillCard({
             />
           </label>
           <label>
-            Discount ₹
+            {t("split.discount", "Discount ₹")}
             <input
               type="number"
               min={0}
@@ -276,24 +278,24 @@ export function SplitBillCard({
         </div>
         <div className="splitUpiRow">
           <label>
-            Host UPI ID (optional, local QR only)
+            {t("split.host_upi", "Host UPI ID (optional, local QR only)")}
             <input
               value={vpa}
               onChange={(e) => {
                 setVpa(e.target.value);
                 if (error) setError("");
               }}
-              placeholder="e.g. aarav@okicici"
+              placeholder={t("split.upi_placeholder", "e.g. aarav@okicici")}
               aria-invalid={Boolean(error)}
             />
           </label>
           <label>
-            Payee Name
+            {t("split.payee_name", "Payee Name")}
             <input
               value={payeeName}
               onChange={(e) => setPayeeName(e.target.value)}
               maxLength={60}
-              placeholder="Squad Host"
+              placeholder={t("split.host", "Squad Host")}
             />
           </label>
         </div>
@@ -304,7 +306,7 @@ export function SplitBillCard({
         )}
         <button type="submit" className="solid" disabled={loading}>
           <QrCode size={14} aria-hidden="true" />
-          {loading ? "Generating…" : vpa.trim() ? "Generate UPI Links & Local QR" : "Recalculate Split"}
+          {loading ? t("split.generating", "Generating…") : vpa.trim() ? t("split.generate", "Generate UPI Links & Local QR") : t("split.recalculate", "Recalculate Split")}
         </button>
       </form>
       <small>{split.simulation_disclaimer}</small>

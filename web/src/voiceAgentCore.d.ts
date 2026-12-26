@@ -12,11 +12,20 @@ export interface WakeResult {
 export function consonantSkeleton(word: string): string;
 export function damerauLevenshtein(a: string, b: string): number;
 export function isWakeToken(token: string): boolean;
+/** Standby wake test: the assistant's name near the start, or a greeting on its own. */
 export function detectWake(utterance: string): WakeResult;
+/** The name only (no greeting-only wake); used while the assistant is already awake. */
+export function detectName(utterance: string): WakeResult;
+/** True when the whole utterance is just a greeting ("hello", "hey there", "namaste"). */
+export function isGreetingOnly(utterance: string): boolean;
 /** Rough Latin reading of a Devanagari word (other text is returned unchanged). */
 export function latinise(word: string): string;
-/** BCP-47 voice locale for a text, chosen by the script it is written in. */
+/** True for Hindi written in Latin letters ("Aapka cart khol raha hoon"). Used to pick a voice. */
+export function looksHinglish(text: string): boolean;
+/** BCP-47 voice locale for a text: its script, else hi-IN for Hinglish, else the fallback. */
 export function speechLocaleFor(text: string, fallback?: string): string;
+/** The installed voice for a locale (exact tag, then same language), or null. */
+export function pickVoice<T extends { lang: string }>(voices: ArrayLike<T> | null | undefined, lang: string): T | null;
 
 export const VOICE_STATES: VoiceState[];
 
@@ -35,6 +44,16 @@ export interface VoicePrefill {
   serviceable?: boolean;
 }
 
+/** What Genie's chat is waiting for (shop.genieTalk.awaiting). */
+export type VoiceAwaiting = "review" | "second" | "payment" | "question" | "confirm" | null;
+
+/** One app language: its code (i18n `Lang`), English name and speech-recognition locale. */
+export interface VoiceLanguage {
+  code: string;
+  label: string;
+  speech: string;
+}
+
 /** What the agent needs from the app. Pushed in after every render. */
 export interface VoiceHost {
   signedIn: boolean;
@@ -43,11 +62,25 @@ export interface VoiceHost {
   genieSpeaking: boolean;
   genieMic: boolean;
   review: "quote" | "second" | "swap" | null;
+  /** Context for short answers: what the chat is waiting for and what Genie last said. */
+  awaiting: VoiceAwaiting;
+  lastReply: string;
+  /** The app's display language (i18n `Lang` code). */
+  uiLang: string;
+  /** Languages the app offers. The agent never offers or "switches to" one that is not listed. */
+  languages?: VoiceLanguage[];
+  /** App controls: "maximize", "set_language" + code, "payment" + mode, "clear_chat" ... (shop.uiCommand). */
+  uiCommand(cmd: string, arg?: string): void;
   runTask(text: string): void;
   interrupt(): void;
   decide(kind: "approve" | "decline"): void;
   openAuth(mode: "sign_in" | "sign_up", prefill: VoicePrefill | null, pendingTask: string | null): void;
   applyActions(actions: VoiceUiAction[]): void;
+  /**
+   * Optional voice focus. Return false while nobody has been close to the microphone recently:
+   * what is heard then is ignored. A loudness gate, not speaker identification.
+   */
+  near?(): boolean;
 }
 
 export interface VoiceSnapshot {

@@ -1,5 +1,6 @@
 """OpenAI Responses via HTTP. Every commerce action crosses a discovered MCP session."""
 import asyncio
+import logging
 import base64
 import hashlib
 import json
@@ -30,6 +31,10 @@ from .translate import LANGUAGES, LanguageCode, TranslationError, bhashini_confi
 from . import semantic_brain as brain
 PROMPT_VERSION = "twiggy-v3"
 IST = timezone(timedelta(hours=5,minutes=30))
+log = logging.getLogger("twiggy.genie")
+MAX_TOOL_CALLS = 24  # one turn may carry several actions (profile, recipient, several searches, cart)
+YES_WORDS = {"yes","confirm","approve","haan","ha","haa","han"}
+NO_WORDS = {"no","wait","not yet","nahi","ruko","mat karo"}
 ALLOWED = {"view_cart","search_restaurants","get_menu","add_to_cart","edit_cart","preview_order","deadline_plan","accept_swap"}
 STREAM_HEADERS = {"Cache-Control":"no-cache","Connection":"keep-alive","X-Accel-Buffering":"no"}
 SYSTEM = """You are Genie, a simulated food ordering assistant. Respond concisely in the user's English, Roman Hindi/Hinglish, or active language.
@@ -140,9 +145,10 @@ class Turn(BaseModel):
     review_id: str=Field(default="",max_length=64)
     lang: LanguageCode="auto"
     source: Literal["text","voice"]="text"
-    workflow_action: Literal["cancel","remaining","repair","undo","save","nickname","remove_allergy"]|None=None
+    workflow_action: Literal["cancel","remaining","repair","undo","save","nickname","remove_allergy","confirm"]|None=None
     nickname: str|None=Field(None,max_length=60)
     workflow_id: str=Field("",max_length=64)
+    payment_mode: Literal["upi","card","cod","wallet"]|None=None
 
 
 def api_format(base_url:str|None=None,explicit_fmt:str|None=None)->str:
@@ -255,7 +261,7 @@ def approval(turn,pending):
     text=turn.text.strip().casefold().rstrip(".!")
     if not pending or pending["id"]!=turn.review_id:
         return False
-    return (turn.action=="approve" and not text) or (turn.action=="message" and text in {"yes","confirm","approve","haan","ha","haa","han"})
+    return (turn.action=="approve" and not text) or (turn.action=="message" and text in YES_WORDS)
 
 
 def restrict(old,changes):
@@ -331,9 +337,23 @@ class Session:
         self.compat_step=None
         self.memory={}
         self.unavailable=False
+        self.said=[]
+        self.found=[]
+        self.halted=False
+        self.mode=None
+        self.model_planned=False
+
+    def open_cart(self,mode=None):
+        """Frames that open the cart and, when a simulated payment mode was named, select it."""
+        frames=[frame("ui_command",command="open_cart",value="")]
+        if mode:
+            self.state["payment_mode"]=mode
+            frames.append(frame("ui_command",command="payment",value=mode))
+        return frames
 
     def say(self,text):
         self.reply=text
+        self.said.append(text)
         self.state["question"]=text if "?" in text else None
         return frame("text",delta=text,source="server")
 
@@ -353,7 +373,7 @@ class Session:
                         f"{cart['diet']} diet and excluded allergens ({exclusions}). No items changed. Try another cuisine?")
 
     async def invoke(self,name,args):
-        if name not in self.registry or len(self.trace)>=10:
+        if name not in self.registry or len(self.trace)>=MAX_TOOL_CALLS:
             raise ValueError("Tool unavailable")
         start=time.monotonic()
         yield frame("start",name=name)
@@ -434,8 +454,8 @@ class Session:
             excluded=", ".join(cart["allergens"]) or "none"
             band = cart.get("eta_band") or {}
             band_str = (
-                f" (conformal {band['eta_low']}–{band['eta_high']} min"
-                + (f", {round(band['on_time_prob']*100)}% on-time" if band.get("on_time_prob") is not None else "")
+                f" (likely {band['eta_low']}–{band['eta_high']} min"
+                + (f", {round(band['on_time_prob']*100)}% chance on time" if band.get("on_time_prob") is not None else "")
                 + ")"
             ) if band else ""
             if cart["code"] == "OK" and self.user_id and band.get("on_time_prob") is not None and float(band["on_time_prob"]) < 0.75:
@@ -461,10 +481,17 @@ class Session:
             payload=dict(model=model,messages=chat_msgs,max_tokens=1600)
             if tools:
                 payload["tools"]=chat_tools
-            if getattr(self,"planning",False):
-                payload.update(temperature=0,response_format={"type":"json_object"})
+            if self.mode=="plan":
+                # The planner must answer with function calls; a model without them may send the plan as JSON.
+                payload.update(temperature=0)
                 if tools:
-                    payload["tool_choice"]="none"
+                    payload["tool_choice"]="required"
+                else:
+                    payload["response_format"]={"type":"json_object"}
+            elif self.mode=="narrate":
+                payload.update(temperature=0,max_tokens=500)
+            if self.mode and os.getenv("MODEL_REASONING_EFFORT") and provider["name"]=="primary":
+                payload["reasoning_effort"]=os.environ["MODEL_REASONING_EFFORT"]
             resp=await http.post(base+"/chat/completions",headers=headers,json=payload)
             resp.raise_for_status()
             body=resp.json()
@@ -481,8 +508,10 @@ class Session:
             return calls,{"role":"assistant","content":choice.get("content"),"tool_calls":tool_calls},[]
 
         endpoint=base+"/responses"
-        payload=dict(model=model,input=messages,tools=tools,parallel_tool_calls=False,
+        payload=dict(model=model,input=messages,tools=tools,parallel_tool_calls=self.mode=="plan",
                      max_output_tokens=700,store=False,stream=True)
+        if self.mode=="plan" and tools:
+            payload["tool_choice"]="required"
         final=None
         streamed=[]
         reply_buf=""
@@ -597,31 +626,74 @@ class Session:
                 return await self._call_provider(http,fallback,messages,tools,defer_text)
 
     async def structured_plan(self,prompt,snapshot,raw):
-        messages=[{"role":"developer","content":prompt},{"role":"developer","content":json.dumps(snapshot)},
+        """Ask the model which Genie functions the message needs. Returns a validated plan as JSON."""
+        from .brain_tools import TOOLS, calls_to_plan
+        messages=[{"role":"developer","content":prompt},{"role":"developer","content":json.dumps(snapshot,ensure_ascii=False)},
                   {"role":"user","content":raw}]
-        tools=[dict(type="function",name=t.name,description=t.description,parameters=t.inputSchema,strict=False)
-               for t in self.registry.values() if t.name in ALLOWED]
+        tools=[dict(type="function",strict=False,**t) for t in TOOLS]
         async with httpx.AsyncClient(timeout=8,trust_env=False) as http:
-            self.planning=True
+            self.mode="plan"
             try:
                 step=await self._llm_step(http,messages,tools,True)
-            finally:
-                self.planning=False
-            if step[0]:
-                # Older compatible endpoints may return an MCP request instead of a JSON plan.
-                self.compat_step=(step,messages)
-                return None
-            raw_reply,self.reply=self.reply,""
-            try:
-                return brain.SemanticTurnPlan.model_validate_json(raw_reply).model_dump_json()
-            except ValueError:
-                fallback=_fallback_provider()
-                if not fallback or self.provider["name"]=="fallback":
-                    raise
-                self.provider=fallback
-                await self._call_provider(http,fallback,messages[:3],[],True)
+                calls=step[0]
                 raw_reply,self.reply=self.reply,""
-                return raw_reply
+                if any(c.get("name") in ALLOWED and c.get("name") in self.registry for c in calls):
+                    # A model that answers with a raw ordering-tool request instead of a Genie function is
+                    # handed to the guarded tool loop, which checks every call (it cannot place an order).
+                    self.compat_step=(step,messages)
+                    return None
+                if calls:
+                    return calls_to_plan(calls,raw).model_dump_json()
+                try:
+                    return brain.SemanticTurnPlan.model_validate_json(raw_reply).model_dump_json()
+                except ValueError:
+                    fallback=_fallback_provider()
+                    if not fallback or self.provider["name"]=="fallback":
+                        raise
+                    self.provider=fallback
+                    calls=(await self._call_provider(http,fallback,messages[:3],tools,True))[0]
+                    raw_reply,self.reply=self.reply,""
+                    return calls_to_plan(calls,raw).model_dump_json() if calls else raw_reply
+            finally:
+                self.mode=None
+
+    async def narrate(self,turn,replies):
+        """Translate the server's verified reply into the user's language. Falls back to the original reply."""
+        from .brain_tools import LANG_NAMES, LANG_TAGS, NARRATOR_PROMPT, narration_problem
+        events=[json.loads(r) for r in replies]
+        texts=[e["delta"] for e in events if e["type"]=="text"]
+        # The app's chosen language wins; otherwise the language the planner heard. English needs no translation.
+        tag=LANG_TAGS.get(turn.lang) or LANG_TAGS.get(self.memory.get("language") or "") or (
+            self.semantic.detected_language if self.semantic else "en-IN")
+        if (not texts or not self.model_planned or tag not in LANG_NAMES or os.getenv("GENIE_NARRATE","1")=="0"
+                or any(t["name"]=="place_order" for t in self.trace)):
+            return replies
+        result=" ".join(texts)
+        # Only the server's own reply is sent. The user's words are not needed to translate it.
+        messages=[{"role":"developer","content":NARRATOR_PROMPT},
+                  {"role":"user","content":"Target language: "+LANG_NAMES[tag]+"\nAssistant message:\n"+result}]
+        template=self.reply
+        try:
+            async with httpx.AsyncClient(timeout=6,trust_env=False) as http:
+                self.mode="narrate"
+                await self._llm_step(http,messages,[],True)
+        except Exception as exc:
+            log.warning("narration_failed type=%s",type(exc).__name__)
+            self.reply=template
+            return replies
+        finally:
+            self.mode=None
+        text,self.reply=" ".join(self.reply.replace("*","").split()),template
+        problem=narration_problem(text,result)
+        if problem:
+            log.warning("narration_rejected reason=%s",problem)
+            return replies
+        first=next(i for i,e in enumerate(events) if e["type"]=="text")
+        kept=[r for r,e in zip(replies,events) if e["type"]!="text"]
+        kept.insert(min(first,len(kept)),frame("text",delta=text,source="server"))
+        self.reply=text
+        self.said=[text]
+        return kept
 
     async def process(self,turn,user,request):
         self.user_id=user.id
@@ -645,7 +717,8 @@ class Session:
                     else:
                         effective_text=res.text
                         yield frame("translated",direction="in",source_lang=res.source_lang,target_lang="en",text=effective_text)
-                else:
+                elif not configured():
+                    # With a model key the planner reads the language directly; only the offline brain needs this warning.
                     yield frame("notice",message="Bhashini translation is not configured; using original text.")
         effective_turn=turn.model_copy(update={"text":effective_text})
 
@@ -667,14 +740,34 @@ class Session:
                 return
             async for event in self.invoke("place_order",secret):
                 yield event
+            placed=self.result.get("order") or {}
+            mode=turn.payment_mode or self.state.get("payment_mode")
+            if placed.get("order_id") and mode:
+                from . import orders as order_store
+                await run_in_threadpool(order_store.set_payment,user.id,placed["order_id"],mode)
+                self.state.pop("payment_mode",None)
             if self.result.get("challenge_id"):
                 yield self.review({**secret,"challenge_id":self.result["challenge_id"]},"second")
             return
-        if pending and pending["kind"]!="swap":
+        word=effective_turn.text.strip().casefold().rstrip(".!")
+        refusing=effective_turn.action in ("decline","approve") or word in NO_WORDS
+        staged=self.memory.get("pending_workflow") or {}
+        if (turn.action=="message" and not turn.workflow_action and not pending and staged.get("kind") in brain.CONFIRMABLE
+                and (word in YES_WORDS or word in NO_WORDS or native_yes)):
+            # A plain yes/no answers the staged profile or delivery question. It can never place an order.
+            turn=turn.model_copy(update=dict(workflow_action="cancel" if word in NO_WORDS else "confirm",workflow_id=staged["id"]))
+            refusing=False
+        # With a model, a question or a look at the cart must not throw away an open review.
+        defer=bool(pending and pending["kind"]!="swap" and not refusing and turn.action=="message"
+                   and configured() and not turn.workflow_action)
+        async def decline_open():
             secret=json.loads(self.codec.decrypt(pending["sealed"]))
             async for event in self.invoke("decline_order",{"confirmation_id":secret["confirmation_id"]}):
                 yield event
-        if effective_turn.action in ("decline","approve") or effective_turn.text.strip().casefold().rstrip(".!") in {"no","wait","not yet","nahi","ruko","mat karo"}:
+        if pending and pending["kind"]!="swap" and not defer:
+            async for event in decline_open():
+                yield event
+        if refusing:
             if not pending or effective_turn.action=="approve":
                 yield frame("notice",message="No matching approval. Request a new preview.")
             return
@@ -689,15 +782,38 @@ class Session:
             geo_sess=geo_spatial.load_geo_session(db,user.id)
         self.active_area_fence=geo_sess["area_fence"]
         snapshot=brain.snapshot(user.id,cart,self.memory)
+        snapshot["dialogue"]=self.state.get("dialogue",[])   # what was said in this conversation only
         snapshot["cities"]=self.options["cities"]
-        context={"snapshot":snapshot,"provider":self.structured_plan if configured() and not turn.workflow_action else None}
+        from .brain_tools import planner_view
+        context={"snapshot":snapshot,"provider":self.structured_plan if configured() and not turn.workflow_action else None,
+                 "planner_view":planner_view(snapshot,dict(question=self.state.get("question"),review_open=bool(pending)))}
         plan=self.semantic=await brain.plan_turn(turn.text,self.memory,context)
         self.unavailable=context.get("unavailable",False)
+        self.model_planned=not context.get("offline")
+        log.info("genie_plan model=%s actions=%s",self.model_planned,[a.kind for a in plan.actions])
+        if defer:
+            if self.model_planned and all(isinstance(a,brain.CartAction) and a.operation in ("confirm","preview") for a in plan.actions):
+                # "Place my order" or "pay by card" while the review is already open: keep that same review.
+                self.state["pending"]=pending
+                self.executed=list(plan.actions)
+                mode=next((a.payment_mode for a in plan.actions if a.payment_mode),None)
+                for event in self.open_cart(mode):
+                    yield event
+                yield self.say((f"Payment mode set to {mode.upper()} (simulated). " if mode else "")+
+                               f"Your order review is open: total ₹{pending['cart']['total']}. Nothing is placed until you approve it.")
+                yield frame("review",**{k:v for k,v in pending.items() if k!="sealed"})
+                return
+            if self.model_planned and brain.read_only(plan):
+                self.state["pending"]=pending
+            else:
+                async for event in decline_open():
+                    yield event
         if plan.intent_domain=="unclear_audio":
             plan.actions=[brain.Clarify(question="Could you repeat that or type what you need?")]
         for action in plan.actions:
             domain,query=brain.entity_scope(action)
-            if query:
+            # A first name that only one saved person has is not ambiguous; do not stop to ask.
+            if query and not (domain=="recipient" and brain.find_person(query,snapshot["saved_recipients"])):
                 check=await geo_spatial.disambiguate_voice_query(user.id,cart["city"],query,domain=domain)
                 if check["status"]=="confirm":
                     yield frame("voice_confirmation",**check)
@@ -1554,6 +1670,46 @@ def install(app,client):
                 "translation":{"configured":bhashini_configured(),"provider":"bhashini","languages":LANGUAGES},
                 "review":{k:v for k,v in pending.items() if k!="sealed"} if pending else None}
 
+    @app.get("/api/genie/conversations")
+    def conversations(request:Request):
+        """The signed-in user's own chats, newest first, titled by their first message."""
+        user=auth.owner(request)
+        with transaction() as db:
+            rows=db.execute(select(turns.c.conversation,turns.c.text,turns.c.created).where(turns.c.user_id==user.id)
+                            .order_by(turns.c.created)).all()
+            alive=set(db.scalars(select(chats.c.conversation).where(chats.c.user_id==user.id)))
+        found={}
+        for name,text,created in rows:
+            if name not in alive:
+                continue
+            item=found.setdefault(name,dict(id=name,title="",started=created,updated=created,messages=0))
+            item["updated"]=created
+            if text.strip():
+                item["messages"]+=1
+                item["title"]=item["title"] or text.strip()[:60]
+        return {"conversations":sorted(found.values(),key=lambda c:-c["updated"])}
+
+    @app.delete("/api/genie/conversations/{conversation}")
+    def forget(request:Request,conversation:str):
+        """Delete one chat: its messages, its open review and what Genie remembered from it. Orders are kept."""
+        user=auth.owner(request)
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",conversation):
+            raise HTTPException(422,"Unknown chat.")
+        with transaction() as db:
+            db.execute(select(users.c.id).where(users.c.id==user.id).with_for_update())
+            row=db.execute(select(chats.c.state,chats.c.busy_until).where(where(user.id,conversation))).first()
+            if row and row.busy_until>time.time():
+                raise HTTPException(409,"Genie is still answering in this chat. Try again in a moment.")
+            if row and (row.state or {}).get("pending"):
+                invalidate_reviews(db,user.id)   # an open review in a deleted chat can no longer be approved
+            db.execute(chats.delete().where(where(user.id,conversation)))
+            db.execute(turns.delete().where(turns.c.user_id==user.id,turns.c.conversation==conversation))
+            state=brain.load_memory(db,user.id)
+            state.update(last_suggestions=[],last_turns=[])
+            state.pop("last_search",None)
+            brain.save_memory(db,user.id,state)
+        return {"ok":True}
+
     @app.post("/api/preview")
     async def preview_api(request:Request):
         return await respond(request,Turn(action="review",request_id=uuid.uuid4()))
@@ -1584,7 +1740,8 @@ def install(app,client):
                     if blocked:
                         session.plan=critic.plan_for("clarify",{})
                         session.warnings=["Blocked instructions in untrusted text. Review group preferences in Squad Feast."]
-                        replies.append(session.say(session.warnings[0]))
+                        replies.append(session.say("I did not act on that message because it reads like pasted instructions, not "
+                                                   "your own request. Tell me in your own words what you would like to eat or change."))
                     else:
                         async for event in session.process(turn,user,request):
                             if await request.is_disconnected():
@@ -1593,6 +1750,7 @@ def install(app,client):
                                 replies.append(event)
                             else:
                                 yield event
+                        replies=await session.narrate(turn,replies)
                     plan=session.plan or critic.plan_for("checkout",session.cart)
                     verdict=session.verdict or critic.audit(session.cart,plan,session.trace,
                         warnings=session.warnings,
@@ -1618,9 +1776,12 @@ def install(app,client):
                     if not blocked and (session.reply or (turn.text and session.usage)):
                         history=state.get("history",[])+([{"role":"user","content":turn.text}] if turn.text else [])
                         if session.reply:
-                            history.append({"role":"assistant","content":session.reply})
-                        state["history"]=history[-10:]
-            except Exception:
+                            history.append({"role":"assistant","content":session.reply,
+                                            "steps":[{k:t.get(k) for k in ("name","code","ms")} for t in session.trace]})
+                        state["history"]=history[-40:]
+            except Exception as exc:
+                # The user sees a recoverable error; the cause must still reach the server log.
+                log.exception("chat_turn_failed type=%s",type(exc).__name__)
                 state["pending"]=None
                 failed=critic.audit({},critic.plan_for("clarify",{}),session.trace if session else [],gate=False)
                 verdict=failed
@@ -1635,6 +1796,10 @@ def install(app,client):
                     memory["last_turns"]=(memory["last_turns"]+[
                         dict(role="user",summary=", ".join(a.kind for a in session.semantic.actions),intent_domain=domain,ts=int(time.time())),
                         dict(role="assistant",summary=session.reply[:160],intent_domain=domain,ts=int(time.time()))])[-8:]
+                if session and not blocked and turn.text and session.said:
+                    from .brain_tools import mask
+                    state["dialogue"]=(state.get("dialogue",[])+[dict(role="user",text=mask(turn.text)),
+                        dict(role="assistant",text=mask(" ".join(session.said),700))])[-12:]
                 persist(user.id,turn,state,summary,memory)
                 lat_ms=(time.perf_counter()-turn_t0)*1000.0
                 llm_n=len(session.usage) if session else 0

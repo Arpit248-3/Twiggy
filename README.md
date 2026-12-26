@@ -4,6 +4,23 @@ MCP-native AI food-ordering application with per-user isolated accounts, server-
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, schema, state machines, and trade-offs. See [docs/LIVE_E2E_REPORT.md](docs/LIVE_E2E_REPORT.md), [docs/BENCHMARK_SCORECARD.md](docs/BENCHMARK_SCORECARD.md), and [docs/PRODUCTION-AUDIT.md](docs/PRODUCTION-AUDIT.md) for the latest verification proofs.
 
+## Genie brain v2, voice mode, languages (26 Dec 2026)
+
+| What | Where | Read |
+|---|---|---|
+| The model proposes function calls; the server validates, executes with the real MCP tools and writes the reply. No `place_order` function exists for the model. | `app/brain_tools.py`, `app/semantic_brain.py`, `app/genie.py` | `docs/GENIE_BRAIN_V2.md` |
+| Genie can change your profile, limits, recipient, payment mode and the screen on request. Loosening a safeguard (looser diet, higher saved budget, removing an allergy, emptying another city's basket) waits for your yes. | `semantic_brain.apply_update`, `confirm_workflow` | same |
+| Replies in your language without Bhashini: translate-only, checked in code (no new numbers, no lost prices, no order claims). | `brain_tools.narration_problem` | same |
+| Voice: whole sentences, context for short answers, "place my order" opens the cart, payment mode by voice, spoken yes on the review. | `app/voice_intent.py`, `web/src/voiceAgentCore.js` | `docs/VOICE_OS_ARCHITECTURE.md` |
+| Full-screen voice mode: blurred page, Genie rising from the lamp, mic-driven waves, live steps, voice focus (loudness gate). | `web/src/GenieStage.tsx`, `VoiceOrb.tsx`, `voiceFocus.js` | same, section 7 |
+| Order tracking map with a moving scooter. Route, payment and delivery are simulated and labelled. | `app/orders.py`, `web/src/OrderTrackMap.tsx` | `ARCHITECTURE.md` |
+| Interface in 11 languages (English, Hindi, Hinglish complete; 8 regional languages cover the most visible text). | `web/src/i18n/`, `LanguageSwitch.tsx` | `web/src/i18n/INVENTORY.md` |
+| Chats: list, reopen, start new, delete. Each reply keeps "What Genie did". | `GET/DELETE /api/genie/conversations`, `Checkout.tsx` | |
+| `/api/eval/token` accepts everyday profile spellings (`"peanuts"`, `"vegetarian"`, string budget, unknown allergy kept as a custom exclusion). | `app/data.py::lenient_profile` | `tests/test_eval_contract.py` |
+
+Run it on Windows: `docs/WINDOWS_INSTALL_AND_RUN.md`. Push and deploy: `docs/GITHUB_AND_RENDER.md`.
+Payment, delivery and the courier route are simulations and say so on screen.
+
 ## Top-0.5% Differentiator Sprint (`app/ml_eta.py`, `app/ops.py`, `app/reorder_memory.py`, `app/solvers.py`)
 
 Verified across **86/86 tests on SQLite (`168.819s`)**, **86/86 tests on PostgreSQL 17 (`185.985s`)**, **59/59 Deadline Guardian cases**, **48/48 Adversarial Agent Benchmark (`100.0%`)**, **21/21 MCP checks** (`audit.py --require-eight`), **independent SDK checkout**, and **50/50 Playwright scenarios** (`7.0m` across `laptop` `1366×900` and `phone` `390×844` on all 5 themes), with live isolated Uvicorn `rss_mb=170.36 MB (< 220 MB)`, `ZERO_DICT_HITS=0`, `SECRET_HITS=0`, and `NATIVE_SELECT_HITS=0`:
