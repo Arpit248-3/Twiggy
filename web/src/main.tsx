@@ -1,5 +1,5 @@
-import {CityKitchensMap} from "./CityKitchensMap";
 import {Tradeoffs,type Trade} from "./Decisions";
+import {CityKitchensMap} from "./lazyParts";
 import {EtaBandBadge,type EtaBand} from "./EtaBadge";
 import { api, Add, ShopBar, useShop, type AreaFence } from "./Shop";
 import { CorridorPanel } from "./CorridorPanel";
@@ -36,7 +36,8 @@ import { tiltEvents } from "./interactions";
 import { FoodImage, Kitchen } from "./Kitchen";
 import { ThemedSelect } from "./ThemedSelect";
 import { AnimatedScooter } from "./ThemeAccents";
-import { HowItWorks } from "./HowItWorks";
+import { HowItWorks } from "./lazyParts";
+import "./howItWorks.css";
 import { tr, useT } from "./i18n";
 import "./style.css";
 import "./gallery.css";

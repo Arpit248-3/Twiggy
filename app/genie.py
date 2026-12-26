@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 import httpx
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -342,6 +342,25 @@ class Session:
         self.halted=False
         self.mode=None
         self.model_planned=False
+
+    def unseal(self,pending):
+        """The review's secret, or None when it cannot be opened.
+
+        A review is sealed with the session that made it (codec). After a new sign-in the same person
+        holds a different session, so an old review can never be approved: it is simply expired."""
+        try:
+            return json.loads(self.codec.decrypt(pending["sealed"]))
+        except (InvalidToken,ValueError,KeyError,TypeError):
+            return None
+
+    async def expire_unreadable(self,user):
+        """Close every open review of this user (the unreadable one included) and say so. Nothing is ordered."""
+        def close():
+            with transaction() as db:
+                invalidate_reviews(db,user.id)
+        await run_in_threadpool(close)
+        yield frame("notice",message="An order review from an earlier sign-in had expired, so I closed it. Nothing was ordered. "
+                                     "Ask me to review the order again when you are ready.")
 
     def open_cart(self,mode=None):
         """Frames that open the cart and, when a simulated payment mode was named, select it."""
@@ -728,7 +747,11 @@ class Session:
             if pending["expires"]<=time.time():
                 yield frame("notice",message="Preview expired. Review again.")
                 return
-            secret=json.loads(self.codec.decrypt(pending["sealed"]))
+            secret=self.unseal(pending)
+            if secret is None:
+                async for event in self.expire_unreadable(user):
+                    yield event
+                return
             if pending["kind"]=="swap":
                 tool_name=secret.get("_tool","edit_cart")
                 tool_args={k:v for k,v in secret.items() if k!="_tool"}
@@ -761,7 +784,11 @@ class Session:
         defer=bool(pending and pending["kind"]!="swap" and not refusing and turn.action=="message"
                    and configured() and not turn.workflow_action)
         async def decline_open():
-            secret=json.loads(self.codec.decrypt(pending["sealed"]))
+            secret=self.unseal(pending)
+            if secret is None:
+                async for event in self.expire_unreadable(user):
+                    yield event
+                return
             async for event in self.invoke("decline_order",{"confirmation_id":secret["confirmation_id"]}):
                 yield event
         if pending and pending["kind"]!="swap" and not defer:

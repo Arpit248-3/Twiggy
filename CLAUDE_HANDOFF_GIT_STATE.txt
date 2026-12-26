@@ -1,0 +1,48 @@
+﻿=== GIT BRANCH & LOG ===
+feat/production-brain-voice-os
+4f1900e WIP checkpoint before Claude MacBook resume
+4bc6697 Add conformal ETA bands, AgentOps probes, beat-last memory, UPI split-bill, and 48-case benchmark
+57ed710 Add zero-dictionary geo-spatial, multi-branch, corridor & voice rescue system
+72d5d93 Record read-only Render verification for 3336ec5
+3336ec5 Add audited MCP meal planning, personal ranking and shared basket solvers
+725cfad Add zero-dictionary ML+Geo city resolver, Leaflet map picker, and unseen-dish generalization
+7ec66cc Add zero-dictionary 3-layer ML allergen engine, toggleable dislikes, 4x habit promotion, and recipient mode
+9d713be Redesign 5-theme UI with ThemedSelect, animated assets, custom allergens, and expired-deadline reset
+8a19932 Finalize README and LIVE_E2E_REPORT with verified counts and live 0f1ac7d audit
+0f1ac7d Add Hinglish/Gen-Z constraint sync, voice correction chips, ASGI stream fix, and Playbook audit
+
+=== DIFF STAT FROM BASELINE 4bc6697 ===
+ app/auth.py                              |  30 +-
+ app/catalogue.py                         |   8 +
+ app/critic.py                            |  23 ++
+ app/entity_repair.py                     |  91 +++++
+ app/genie.py                             | 190 ++++++---
+ app/geo_spatial.py                       | 102 +++--
+ app/intent.py                            |   6 +
+ app/kitchens.py                          |  80 ++++
+ app/main.py                              |  42 +-
+ app/migrations.py                        |  17 +
+ app/ops.py                               |   4 +-
+ app/planner.py                           |  15 +
+ app/preferences.py                       |  39 +-
+ app/semantic_brain.py                    | 664 +++++++++++++++++++++++++++++++
+ docs/AI-USAGE.md                         |   2 +
+ docs/BENCHMARK_SCORECARD.md              | 102 ++---
+ docs/DEEP_AUDIT_FINDINGS.md              |  48 +++
+ docs/PRODUCTION_BRAIN_ARCHITECTURE.md    |  76 ++++
+ docs/STRESS_TEST_5000_REPORT.md          |  41 ++
+ evidence/agent_benchmark.json            | 122 +++---
+ evidence/stress_test_5000.json           |  23 ++
+ scripts/stress_test_5000.py              | 278 +++++++++++++
+ scripts/verify_local.py                  |  67 ++++
+ tests/test_production_brain.py           | 155 ++++++++
+ web/e2e/phase11-production-brain.spec.ts |  57 +++
+ web/src/Checkout.tsx                     |  51 ++-
+ web/src/CityKitchensMap.tsx              |  77 ++++
+ web/src/MapLocationPicker.tsx            |  11 +-
+ web/src/Shop.tsx                         |  26 +-
+ web/src/StreetLayer.tsx                  |  34 ++
+ web/src/main.tsx                         |  38 +-
+ web/src/shop.css                         |  27 ++
+ web/src/voiceNormalize.ts                |  76 +---
+ 33 files changed, 2298 insertions(+), 324 deletions(-)

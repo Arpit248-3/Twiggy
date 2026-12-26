@@ -130,7 +130,7 @@ test("aborting SSE stream reconnects with Last-Event-ID and zero duplicate order
   const firstEventId=String(initialOrders[0].events[0].id);
   const firstEventPayload=JSON.stringify(initialOrders[0].events[0]);
 
-  await page.getByLabel("Close panel").click();
+  await page.getByLabel(/Minimise panel|Close panel/).click();
   const cdp=await page.context().newCDPSession(page);
   await cdp.send("Network.enable");
   const wireLastIds:string[]=[];
@@ -293,7 +293,7 @@ test("hero Ask Genie opens Genie and pre-cart constraint chips fit cleanly acros
   await expect(bar.locator('[data-chip="budget"]')).toContainText("₹300");
 
   // Close and re-open directly via Hero Ask Genie while signed in
-  await page.getByLabel("Close panel").click();
+  await page.getByLabel(/Minimise panel|Close panel/).click();
   await page.getByLabel("Hero Ask Genie prompt").fill("south indian breakfast");
   await page.getByRole("button",{name:/Ask Genie/}).click();
   await expect(sheet.getByRole("heading",{name:"Genie"})).toBeVisible();

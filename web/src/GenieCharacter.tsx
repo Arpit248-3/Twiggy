@@ -1,6 +1,7 @@
 // Genie, drawn: a friendly turbaned djinn whose smoke tail rises out of a small oil lamp.
-// An original SVG for this app; every colour comes from the active theme's CSS variables, and all
-// movement is CSS (no canvas, no timers), so it follows the page's motion switch.
+// An original SVG for this app. Each state has its own body colour (the same family as the 3D
+// character in Genie3D.tsx); gold, ink and the face tint come from the active theme's CSS
+// variables. All movement is CSS (no canvas, no timers), so it follows the page's motion switch.
 //
 // Props in, picture out: it knows nothing about the shop or the voice agent.
 //   state  what Genie is doing (see the looks below)
@@ -12,9 +13,10 @@
 //   title  accessible name. Pass "" when a parent button already names it (it is then hidden
 //          from assistive tech).
 //
-// Looks: dormant = asleep inside the lamp; listening_wake = peeking over the rim; awake = fully
-// out, ring reacting to the voice; thinking = eyes up, orbiting dots and sparkles; speaking =
-// mouth moving, gentle bob; shield = eyes shut, padlock, red aura (microphone paused).
+// Looks: dormant = asleep inside the lamp, grey-violet; listening_wake = peeking over the rim,
+// indigo; awake = fully out, teal, ring reacting to the voice; thinking = amber, eyes up, orbiting
+// dots and sparkles; speaking = coral, mouth moving, gentle bob; shield = grey, eyes shut, padlock,
+// red aura (microphone paused).
 import { useId, type CSSProperties } from "react";
 import { useT } from "./i18n";
 
@@ -80,6 +82,16 @@ const CSS = `
 .gc--thinking .gc-look{transform:translate(1.4px,-2.6px)}
 .gc--thinking .gc-brows{transform:translateY(-2px)}
 .gc--thinking{--gc-aura:var(--gc-gold)}
+/* one colour theme per state, the same family as the 3D character (Genie3D.tsx) */
+.gc--dormant{--gc-body:#6f6a92;--gc-aura:#9a90d6}
+.gc--listening_wake{--gc-body:#4253dc;--gc-aura:#8c9bff}
+.gc--awake{--gc-body:#06a59f;--gc-aura:#66f2e6}
+.gc--thinking{--gc-body:#f0a202;--gc-aura:#ffd76a}
+.gc--speaking{--gc-body:#ee3f70;--gc-aura:#ff9d7c}
+.gc--shield{--gc-body:#82848e}
+.gc-body,.gc-face,.gc-dark,.gc-arm,.gc-armEdge{transition:fill .4s,stroke .4s}
+.gc--dormant .gc-eyesOpen{opacity:0}
+.gc--dormant .gc-eyesShut{opacity:1}
 .gc--awake .gc-sparkles{opacity:.7}
 .gc--speaking .gc-smile{opacity:0}
 .gc--speaking .gc-mouthOpen{opacity:1;transform:scaleY(calc(.22 + var(--gc-level) * .9))}
@@ -106,7 +118,9 @@ const CSS = `
 .gc--listening_wake .gc-ring1{animation:gcPulse 2.8s ease-in-out infinite}
 .gc--speaking .gc-ring2,.gc--thinking .gc-ring2{animation:gcPulse 1.9s ease-in-out infinite}
 .gc--thinking .gc-orbit{animation:gcSpin 2.6s linear infinite}
-.gc--auto.gc--speaking .gc-mouthOpen{animation:gcTalk 1.45s ease-in-out infinite}
+.gc--auto.gc--speaking .gc-mouthOpen{animation:gcTalk 1.9s ease-in-out infinite}
+.gc--compact.gc--speaking .gc-mouthOpen{transform:scale(1.5,calc(.3 + var(--gc-level) * 1.1))}
+.gc--compact.gc--auto.gc--speaking .gc-mouthOpen{animation-name:gcTalkBig}
 .gc-spark{animation:gcTwinkle 2.2s ease-in-out infinite}
 .gc-spark2{animation-delay:-.7s}
 .gc-spark3{animation-delay:-1.4s}
@@ -120,8 +134,12 @@ const CSS = `
 @keyframes gcGlance{0%,40%,100%{transform:translateX(0)}50%,62%{transform:translateX(-2.2px)}74%,88%{transform:translateX(2.2px)}}
 @keyframes gcPulse{0%,100%{opacity:.35;transform:scale(1)}50%{opacity:.75;transform:scale(1.07)}}
 @keyframes gcSpin{to{transform:rotate(360deg)}}
-@keyframes gcTalk{0%,100%{transform:scaleY(.25)}12%{transform:scaleY(1)}24%{transform:scaleY(.4)}38%{transform:scaleY(.95)}
-  52%{transform:scaleY(.2)}64%{transform:scaleY(.8)}78%{transform:scaleY(.5)}90%{transform:scaleY(1.05)}}
+@keyframes gcTalk{0%,100%{transform:scaleY(.15)}7%{transform:scaleY(1.05)}14%{transform:scaleY(.35)}21%{transform:scaleY(.9)}
+  29%{transform:scaleY(.12)}37%{transform:scaleY(.12)}45%{transform:scaleY(.95)}52%{transform:scaleY(.4)}60%{transform:scaleY(1.1)}
+  68%{transform:scaleY(.3)}75%{transform:scaleY(.75)}83%{transform:scaleY(.12)}91%{transform:scaleY(.9)}}
+@keyframes gcTalkBig{0%,100%{transform:scale(1.5,.2)}7%{transform:scale(1.5,1.4)}14%{transform:scale(1.5,.5)}21%{transform:scale(1.5,1.2)}
+  29%{transform:scale(1.5,.18)}37%{transform:scale(1.5,.18)}45%{transform:scale(1.5,1.3)}52%{transform:scale(1.5,.55)}60%{transform:scale(1.5,1.45)}
+  68%{transform:scale(1.5,.4)}75%{transform:scale(1.5,1)}83%{transform:scale(1.5,.18)}91%{transform:scale(1.5,1.2)}}
 @keyframes gcTwinkle{0%,100%{opacity:.15;transform:scale(.55)}50%{opacity:1;transform:scale(1)}}
 @keyframes gcBreathe{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
 @keyframes gcZz{0%{opacity:0;transform:translate(-4px,6px) scale(.7)}35%{opacity:.9}100%{opacity:0;transform:translate(6px,-12px) scale(1.05)}}

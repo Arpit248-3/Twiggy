@@ -104,7 +104,7 @@ test("incognito auth, Dr. AIT pin, bina soya persistence across checkout, and Ed
   await expect(sheet).toHaveCount(0,{timeout:15000});
   await page.getByRole("button",{name:"Profile"}).click();
   await expect(sheet.getByLabel("Latitude")).toHaveValue("12.963");
-  await page.getByLabel("Close panel").click();
+  await page.getByLabel(/Minimise panel|Close panel/).click();
 
   await page.locator(".shopBar").getByRole("button",{name:"Genie"}).click();
   await sheet.getByLabel("Ask Genie").fill("bina soya");
@@ -132,7 +132,7 @@ test("incognito auth, Dr. AIT pin, bina soya persistence across checkout, and Ed
   await sheet.getByRole("button",{name:/Cancel simulated/}).click();
   await expect(sheet.locator(".timeline")).toContainText("cancelled");
 
-  await page.getByLabel("Close panel").click();
+  await page.getByLabel(/Minimise panel|Close panel/).click();
   await page.locator(".shopBar").getByRole("button",{name:"Genie"}).click();
   await expect(sheet.locator('[data-chip="allergens"]')).toContainText("soy");
   await sheet.getByRole("button",{name:"Edit targets"}).click();

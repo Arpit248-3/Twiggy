@@ -25,6 +25,8 @@ export function looksHinglish(text: string): boolean;
 /** BCP-47 voice locale for a text: its script, else hi-IN for Hinglish, else the fallback. */
 export function speechLocaleFor(text: string, fallback?: string): string;
 /** The installed voice for a locale (exact tag, then same language), or null. */
+/** A reply cut into short pieces (sentence ends first) that a browser voice reads reliably. */
+export function speechChunks(text: string, max?: number): string[];
 export function pickVoice<T extends { lang: string }>(voices: ArrayLike<T> | null | undefined, lang: string): T | null;
 
 export const VOICE_STATES: VoiceState[];
@@ -81,6 +83,12 @@ export interface VoiceHost {
    * what is heard then is ignored. A loudness gate, not speaker identification.
    */
   near?(): boolean;
+  /**
+   * The app may hold a second reader of the microphone (the wave meter). When speech recognition
+   * cannot hear (see `why`: "audio-capture", "mic_restarts", "no_words"), the agent asks the app
+   * to close it. Return true only if a reader was open and is now closed.
+   */
+  releaseMic?(why: string): boolean;
 }
 
 export interface VoiceSnapshot {
@@ -126,6 +134,15 @@ export interface VoiceAgent {
   setShield(on: boolean): void;
   setLang(lang: string): void;
   hear(text: string): void;
+  /** From the app's microphone meter, a few times a second: is there a voice-level sound right now? */
+  noteSound(loud: boolean): void;
+  /** Close the recogniser and open a fresh one. */
+  resetMic(): void;
+  /** What the microphone and the server last did. Nothing here is sent anywhere. */
+  diagnostics(): {
+    state: string; micOpen: boolean; results: number; msSinceResult: number | null; lastError: string;
+    lastServer: { path: string; ok: boolean; ms: number } | null;
+  };
   destroy(): void;
 }
 

@@ -51,7 +51,7 @@ test("the four cards use real filtered rows and keep price and time together", a
     );
     await expect(page.locator("dialog .dish.chosen")).toHaveCount(1);
     await page.keyboard.press("Escape");
-    await expect(page.locator("dialog")).not.toBeVisible();
+    await expect(page.locator("dialog.infoDialog")).not.toBeVisible();
     await expect(rows.first()).toBeFocused();
   }
   await metrics.nth(0).click();

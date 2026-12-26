@@ -28,7 +28,7 @@ git status
 Commit or stash anything of your own first, then:
 
 ```powershell
-Expand-Archive -Path "$HOME\Downloads\twiggy_genie_brain_v2_full.zip" -DestinationPath . -Force
+Expand-Archive -Path "$HOME\Downloads\twiggy_genie_v3_full.zip" -DestinationPath . -Force
 ```
 
 ```powershell
@@ -59,8 +59,9 @@ To run only the new tests:
 
 ## 3. Build the web app (required after every update)
 
-The server serves `web\dist`, so new screens do nothing until you rebuild. This update adds **no new
-npm package**.
+The server serves `web\dist`, so new screens do nothing until you rebuild. The 27 Dec update adds
+**one npm package, `three`** (the 3D genie), so `npm.cmd ci` below is required this time: without it
+`npm.cmd run check` fails with "Cannot find module 'three'". It needs the internet once (about 30 MB).
 
 ```powershell
 Set-Location web
@@ -134,6 +135,7 @@ Sign in, then in the **Ask Genie** box (type first, then repeat by voice):
 | # | Do | What must happen |
 |---|---|---|
 | V1 | Tap the Genie orb (bottom right), allow the microphone | The orb shows the genie; status "Say Hey Genie" |
+| V1b | Look at the genie in each state | Standby: indigo, arms folded. Listening: teal, hand to the ear. Thinking: amber, a "Thinking" cloud and the step under it. Speaking: coral, mouth moving |
 | V2 | Say "Hey Genie" (or just "hello") | The page blurs, Genie rises from the lamp, waves move with your voice |
 | V3 | Say a whole sentence with pauses: "mujhe kuch chatpata chahiye ... 300 ke andar" | It waits about a second after you stop, then one request is sent; "What Genie is doing" lists the steps |
 | V4 | "add the first one" then "place my order" | Voice mode steps aside and the Cart opens with the review |
@@ -142,6 +144,8 @@ Sign in, then in the **Ask Genie** box (type first, then repeat by voice):
 | V7 | "open my profile", "make it full screen", "minimise" | The page opens / the panel grows / it closes |
 | V8 | "switch to Hindi" | The interface and the listening language change |
 | V9 | Tap **Voice focus** in voice mode, then let someone talk from across the room | Their words are ignored; yours, close to the mic, are heard |
+| V10 | "call me Captain", then "hello" | "Got it. I will call you Captain." then a greeting with the name |
+| V11 | "call this place pg", then "show me something near pg" | A spot named pg is saved (see it in the location picker); the search is limited to 2.5 km around it and says so if nothing matches |
 
 V9 is a loudness gate, not voice recognition: someone as close and as loud as you is still heard.
 If the waves do not react to your voice, your browser refused the second microphone reader; voice
@@ -161,5 +165,26 @@ Things that are simulated and say so on screen: payment, delivery, the courier r
 | `planner_failed type=HTTPStatusError` | The model provider refused (bad key, quota, 429). The offline brain answered instead |
 | `narration_rejected reason=...` | Normal. The translated reply failed a safety check, so the English reply was shown |
 | Voice does nothing | Use Chrome or Edge, allow the microphone, and check the orb is not muted |
+| Voice wakes on "Hey Genie" but then hears nothing | Wait 2 to 3 seconds: the app detects that the wave meter blocked the recogniser, switches the meter off ("Live voice waves are off on this device so I can hear you") and listens again. If it still hears nothing: close other apps using the mic (Teams, Zoom, OBS), check Windows Settings → Privacy → Microphone, then press F12 → Console, run `window.__genieVoice.diagnostics()` and keep the line it prints |
+| Genie takes 8 to 14 s to answer by voice | Normal on a free model key: two model calls and a translation. The cloud shows "Still working on it · n s". A paid or faster model key is the only real fix |
+| Genie is a flat drawing, not 3D | The browser has no WebGL2 (old GPU driver or hardware acceleration off). Chrome → Settings → System → turn on graphics acceleration. The drawing works the same |
+| `Cannot find module 'three'` | Run `npm.cmd ci` in `web` (section 3) |
 | `npm.cmd ci` fails | Delete `web\node_modules`, run it again. Check `node --version` is 22 or 24 |
 | Port 8000 busy | `Get-NetTCPConnection -LocalPort 8000` then stop that process |
+
+## 8. Keys and accounts you need (nothing new on 27 Dec)
+
+Nothing was added to `.env` in this update. For reference, what the app uses:
+
+| Key | Needed for | Get it |
+|---|---|---|
+| `MODEL_API_KEY` (+ `MODEL_BASE_URL`, `MODEL_NAME`) | Genie understanding free sentences, Hindi and Hinglish | aistudio.google.com → Get API key (free tier works) |
+| `FALLBACK_MODEL_API_KEY` (+ base URL, name) | Answers when the first provider is busy | console.groq.com → API Keys |
+| `SESSION_SECRET`, `PREVIEW_SECRET` | Sign-in and order review | any long random string; keep them stable |
+| `DATABASE_URL` | Only on Render | neon.tech connection string. Locally leave it unset: SQLite `local.db` is used |
+| `BHASHINI_*`, `SARVAM_API_KEY` | Nothing you need | leave empty |
+
+No Blender, no 3D model file, no paid service: the 3D genie is drawn by code in the browser.
+Without a model key the app still runs; Genie then understands only plain English commands.
+
+**Rotate the two model keys after the contest.** They were inside the ZIP you shared for this work.

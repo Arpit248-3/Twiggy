@@ -1995,3 +1995,32 @@ dialog::backdrop {
   backdrop-filter: blur(7px);
 }
 
+
+/* Responsive audit: at 375px the header tools ran 16px past the page gutter
+   (pause button ended at the screen edge) and the wordmark touched the language
+   button. Trim the wordmark and the city button so the row fits its gutters. */
+@media (max-width: 390px) {
+  header .brand {
+    font-size: 16px;
+    gap: 6px;
+  }
+  header .brand .logo {
+    width: 24px;
+  }
+  header .city .tSelectBtn {
+    padding: 0 9px;
+    gap: 5px;
+  }
+  header .city .tSelectCaret {
+    display: none;
+  }
+}
+
+/* Responsive audit: on laptop widths the page-centred nav ran under the header
+   tools ("How it works" overlapped the language button at 1280px). In this range
+   centre the nav in the free space between the wordmark and the tools instead. */
+@media (min-width: 1061px) and (max-width: 1360px) {
+  header nav {
+    left: calc(50% - 131px);
+  }
+}

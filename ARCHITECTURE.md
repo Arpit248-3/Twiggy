@@ -121,7 +121,7 @@ Supersedes the single strict-JSON planner described above for chat turns; the ei
 review seal and the order transaction are unchanged. Full description with the test that pins each
 rule: `docs/GENIE_BRAIN_V2.md`.
 
-1. **Propose.** `genie.Session.structured_plan` sends the model the 17 Genie functions
+1. **Propose.** `genie.Session.structured_plan` sends the model the 18 Genie functions
    (`brain_tools.TOOLS`) with `tool_choice: required` and an address-free view of the session
    (`brain_tools.planner_view`). There is no order-placing function.
 2. **Validate.** `brain_tools.calls_to_plan` turns the calls into a typed `SemanticTurnPlan`.

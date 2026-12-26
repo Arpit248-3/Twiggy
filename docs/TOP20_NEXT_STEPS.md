@@ -36,6 +36,24 @@ tasks). The voice and visual work helps Agent 20, Engineering 10 and the +30 bon
 - **Scheduled order**: "at 8 pm" with the Deadline Guardian checking it is still possible.
 - **Allergy card on the order**: a printable line the kitchen sees. Cheap, and it shows care.
 
+## Practical ideas, for users and for a delivery company (brainstorm, 27 Dec)
+
+None of these is built. Each uses data the app already has, so none needs a new key.
+
+| Idea | Who gains | What it would use | Size |
+|---|---|---|---|
+| "The usual": one sentence reorders the last order for this place nickname ("the usual at pg") | user: 5 s orders | `reorder_memory` + saved spots | 2 to 3 h |
+| Split the bill: Genie says each person's share in a group order | user | group workflow lines already carry the recipient | 2 h |
+| Late-order promise: if the simulator passes the ETA band, Genie tells you first and offers cancel | user trust; company: fewer support calls | `track_order` events + Deadline Guardian | 3 h |
+| "Why not this one?": ask why a dish was excluded and hear the rule | user; shows the guardrails to a judge | `excluded[].restrictions` is already returned | 1 h |
+| Budget for the week: "keep me under ₹2000 this week" with a running total | user | orders table | 3 h |
+| Kitchen load view: orders per kitchen per 15 min, to delay offers to a busy kitchen | company | orders + prep minutes | 4 h |
+| Missed-demand report: searches that found nothing, by area and hour ("desserts near Koramangala, 11 pm") | company: where to open or onboard | turns + area fence | 3 h |
+| Allergy-safe badge audit: dishes whose description mentions an allergen the tags lack | company: liability | the injection/allergen scanner already reads descriptions | 2 h |
+| Voice order receipt read back with a one-word undo inside 60 s | user | `cancel_order` | 2 h |
+
+Pick by what you can explain in the walkthrough, not by count.
+
 ## UI refinements worth an hour
 
 - Dish cards inside voice mode (name, price, photo) instead of a long spoken list.

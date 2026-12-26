@@ -345,3 +345,38 @@ steps, the cart hand-over, the spoken payment choice and the spoken yes were wat
 with scripted speech recognition against the real server and model. How the loudness gate feels with
 real voices, and whether Chrome on your laptop allows the second microphone reader, must be checked
 on Windows (see `docs/WINDOWS_INSTALL_AND_RUN.md`, section 6).
+
+## Added 27 Dec 2026: self-repair, speech in pieces, the 3D genie
+
+**Why.** On the deployed app the owner saw "voice wakes, then no answer". The server side was
+measured and works, so the fault is in the browser between waking and the first result. It could
+not be reproduced without a microphone; these are the two faults that fit, each now handled.
+
+**Mic clash** (`voiceAgentCore.js`, `MIC_DEAF_MS`, `MIC_QUICK_ENDS`, `releaseShared`). The wave meter
+is a second reader of the microphone and starts exactly when the voice screen opens. `VoiceOrb.tsx`
+tells the agent every 120 ms whether the meter hears sound (`noteSound`). If there is sound for 2 s
+and the recogniser produces no words, or the recogniser ends three times quickly without words, or
+it reports `audio-capture`, the agent asks the host to stop the meter (`host.releaseMic`), starts a
+fresh recogniser and shows "Live voice waves are off on this device so I can hear you. Please say that again." The choice is kept for the tab
+(`sessionStorage`, `twiggy.micMeterOff`); turning Voice focus on asks for the meter again.
+Before this, `audio-capture` switched the whole agent off.
+
+**Speech in pieces** (`useVoiceGenie.ts`, `speechChunks` in the core). Chrome can stop a long
+utterance after about 15 s and never report the end, and can drop the end event of an utterance
+nothing refers to. Replies are now spoken in sentences of at most 170 characters, each with a time
+limit of 4 s plus 110 ms per character, and the utterance is held in a variable. The mic reopens
+when the last piece ends or its limit passes.
+
+**Diagnostics.** `window.__genieVoice.diagnostics()` returns the state, whether the mic is open, the
+number of recogniser results, milliseconds since the last one, the last recogniser error and the
+last server call (path, ok, milliseconds). No words and no tokens are in it.
+
+**The 3D genie** (`Genie3D.tsx`, loaded by `GenieStage.tsx` on first open). Built from three.js
+shapes in code: no model file. It takes the same `state` the stage already had and changes colour,
+pose and motion with it; `read()` (the mic level) drives the mouth while speaking. The thought
+cloud is plain HTML over the canvas so screen readers get the text. WebGL2 missing or lost → the
+SVG genie.
+
+**Tests.** `web/e2e/voiceAgentCore.test.js`: "mic clash" ×3, "diagnostics", "speech: a long reply is
+read in short pieces". **Not verified:** any of this with a real microphone, speaker or Windows
+audio driver.

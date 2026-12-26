@@ -1830,3 +1830,42 @@ html[data-motion="off"] :is(.beatLastCard,.splitBillCard,.agentOpsDialog,.etaBan
 .shop .payModes label.on {border-color:var(--brand);background:color-mix(in srgb,var(--brand) 16%,transparent);font-weight:650}
 .shop .payModes input {accent-color:var(--brand);width:16px;height:16px;min-width:0;flex:none;margin:0;padding:0}
 .shop .payModes label {white-space:nowrap}
+
+/* ── Responsive audit fixes ──────────────────────────────────────────────────
+   1. `.shop article` above (specificity 0,1,1) outranks the single-class card
+      rules, so every card rendered as an <article> lost its side padding and its
+      own bottom border: text and buttons sat flush against the card edge at every
+      width. Restore each card's own values. */
+.shop article.cartLineCard {padding:13px;margin-bottom:12px;border-bottom:var(--borderEffect,1px solid var(--line))}
+.shop article:is(.orderCard,.profileCard) {padding:14px;border-bottom:var(--borderEffect,1px solid var(--line))}
+.shop article.reviewCard {padding:14px;border-bottom:1.5px solid var(--brand)}
+.shop article:is(.preferencePromptCard,.recipientSwitchCard) {padding:14px;border-bottom:1.5px solid var(--gold)}
+.shop article:is(.branchDisambigCard,.wrongLocalityCard) {padding:14px;border-bottom:var(--borderEffect,1px solid color-mix(in oklab,var(--brand) 36%,var(--line)))}
+.shop article.beatLastCard {padding:14px}
+.shop article.deadlineRiskCard {padding:13px}
+.shop article:is(.corridorStopCard,.opsProbeCard) {padding:12px}
+.shop article.opsGuestCard {padding:16px}
+
+/* 2. "Add exclusion" / "Save spot" / "Add dislike" broke mid-word beside their
+      input on phones. Keep the label on one line; if both no longer fit, the
+      button drops below the input instead of splitting a word. */
+.shop .drawer .customTagRow {flex-wrap:wrap}
+.shop .drawer .customTagRow input {flex:1 1 150px;min-width:0}
+.shop .drawer .customTagRow button {flex:none;white-space:nowrap;max-width:100%}
+
+/* 3. Kitchen card locality line: the map pin was stranded alone on its own row
+      when the text was wider than the card. Flow pin, text and ETA pill inline. */
+.cityLabel {display:block}
+.cityLabel > svg {vertical-align:-2px;margin-right:6px}
+.cityLabel > .etaBandPill {margin-left:6px;vertical-align:middle}
+
+/* 4. Touch widths: lift the small chips and checkbox rows to a usable tap size,
+      and keep the panel title on one row with its buttons and the docked orb. */
+@media (max-width:760px) {
+  .shop .chipBtn,
+  .shop .chipEditBtn {min-height:38px}
+  .shop fieldset:not(.payModes) label {min-height:36px}
+}
+@media (max-width:420px) {
+  .shop .drawerHead h2 {font-size:1.45rem;min-width:0}
+}

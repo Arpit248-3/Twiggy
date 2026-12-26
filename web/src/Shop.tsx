@@ -1,6 +1,6 @@
 import {TasteDNA} from "./Decisions";
 import {Checkout,Live,Usual} from "./Checkout";
-import {AgentOpsDrawer} from "./AgentOpsDrawer";
+import {AgentOpsDrawer} from "./lazyParts";
 import {BeatLastButton,BeatLastCard,type BeatLastOrderResult} from "./BeatLastCard";
 import {EtaBandBadge,type EtaBand} from "./EtaBadge";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -10,7 +10,7 @@ import type { Theme } from "./themes";
 import { ThemedSelect } from "./ThemedSelect";
 import { AnimatedScooter } from "./ThemeAccents";
 import { FoodImage } from "./Kitchen";
-import { MapLocationPicker } from "./MapLocationPicker";
+import { MapLocationPicker } from "./lazyParts";
 import type { VoiceActionHandlers, Panel } from "./voiceActions";
 import { LANGS, setLang, tr, useT, type Lang } from "./i18n";
 // Display-only helpers: panel names and the "Session expired" error stay English in state and logic.

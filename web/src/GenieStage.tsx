@@ -6,7 +6,7 @@
 // nothing about the shop or the voice agent. It is a modal <dialog> (showModal), so it sits above
 // an already-open drawer, traps focus natively, and Esc or a click on the blurred margin asks the
 // owner to minimise. It renders into document.body, so it can be mounted from anywhere.
-import { Children, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Children, lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   AudioLines, Bike, Check, CircleAlert, CreditCard, Heart, Languages, MapPin, Minimize2, Power, ReceiptText,
@@ -17,6 +17,74 @@ import { VoiceWaves, type VoiceWavesMode } from "./VoiceWaves";
 import { useT } from "./i18n";
 import { loudness } from "./voiceFocus";
 import "./genieStage.css";
+
+// The 3D character brings three.js with it, so it is fetched only when voice mode first opens.
+// Until it has loaded, and wherever WebGL2 is missing, the SVG character stands in.
+const Genie3D = lazy(() => import("./Genie3D"));
+
+let webgl2: boolean | null = null;
+function canUse3D(): boolean {
+  if (webgl2 !== null) return webgl2;
+  try {
+    const probe = document.createElement("canvas");
+    const gl = probe.getContext("webgl2");
+    webgl2 = gl !== null;
+    gl?.getExtension("WEBGL_lose_context")?.loseContext(); // do not hold a context for the probe
+  } catch {
+    webgl2 = false;
+  }
+  return webgl2;
+}
+
+// Styles for the parts added with the 3D character: its box, the per-state tint and the thought
+// cloud. Kept here (not in genieStage.css) so they travel with this file.
+const STAGE_3D_CSS = `
+dialog.genieStage[data-genie-stage]{--gs-state:#8c9bff}
+dialog.genieStage[data-genie-stage][data-state="dormant"]{--gs-state:#9a90d6}
+dialog.genieStage[data-genie-stage][data-state="awake"]{--gs-state:#3fd9cf}
+dialog.genieStage[data-genie-stage][data-state="thinking"]{--gs-state:#f2b53a}
+dialog.genieStage[data-genie-stage][data-state="speaking"]{--gs-state:#f76d8c}
+dialog.genieStage[data-genie-stage][data-state="shield"]{--gs-state:#a2a6b0}
+dialog.genieStage .gs-orbWrap{position:relative;display:grid;place-items:center}
+dialog.genieStage .gs-orbWrap::before{content:"";position:absolute;inset:6% 4% 2%;border-radius:50%;pointer-events:none;
+  background:radial-gradient(closest-side,color-mix(in srgb,var(--gs-state) 34%,transparent),transparent);
+  transition:background .5s}
+dialog.genieStage .gs-orb{position:relative}
+dialog.genieStage .gs-orb .g3d.g3d{display:block;position:relative;aspect-ratio:1;width:clamp(160px,30vh,300px)}
+dialog.genieStage.gs--side .gs-orb .g3d.g3d{width:clamp(140px,25vh,220px)}
+dialog.genieStage .gs-orb .g3d.g3d svg{width:100%;height:100%}
+@media (max-width:520px){
+  dialog.genieStage .gs-orb .g3d.g3d{width:clamp(156px,29vh,230px)}
+  dialog.genieStage.gs--side .gs-orb .g3d.g3d{width:clamp(108px,17vh,156px)}
+}
+@media (max-height:560px){
+  dialog.genieStage .gs-orb .g3d.g3d,dialog.genieStage.gs--side .gs-orb .g3d.g3d{width:104px}
+}
+dialog.genieStage .gs-cloud{position:absolute;z-index:2;left:68%;bottom:66%;box-sizing:border-box;
+  max-width:min(210px,calc(50vw - 18% - 16px));padding:9px 15px 10px;border-radius:24px;pointer-events:none;
+  background:color-mix(in srgb,var(--gs-state) 16%,#fffdf8);color:#2a1b2e;text-align:left;
+  font:700 .92rem/1.25 DM,system-ui,sans-serif;filter:drop-shadow(0 6px 14px #0005);
+  transform-origin:0 100%;animation:gsCloudIn .32s cubic-bezier(.3,1.4,.5,1)}
+dialog.genieStage .gs-cloud::before,dialog.genieStage .gs-cloud::after{content:"";position:absolute;z-index:-1;
+  border-radius:50%;background:inherit}
+dialog.genieStage .gs-cloud::before{left:12px;top:-9px;width:36px;height:28px}
+dialog.genieStage .gs-cloud::after{left:38px;top:-15px;width:46px;height:36px}
+dialog.genieStage .gs-cloudTail,dialog.genieStage .gs-cloudTail::after{position:absolute;border-radius:50%;
+  background:color-mix(in srgb,var(--gs-state) 16%,#fffdf8)}
+dialog.genieStage .gs-cloudTail{left:-3px;bottom:-9px;width:13px;height:13px}
+dialog.genieStage .gs-cloudTail::after{content:"";left:-10px;bottom:-9px;width:7px;height:7px}
+dialog.genieStage .gs-cloudLine{position:relative;display:flex;align-items:baseline;gap:5px;white-space:nowrap}
+dialog.genieStage .gs-cloudDots{display:inline-flex;gap:3px}
+dialog.genieStage .gs-cloudDots i{width:5px;height:5px;border-radius:50%;background:currentColor;
+  animation:gsCloudDot 1.2s ease-in-out infinite}
+dialog.genieStage .gs-cloudDots i:nth-child(2){animation-delay:.16s}
+dialog.genieStage .gs-cloudDots i:nth-child(3){animation-delay:.32s}
+dialog.genieStage .gs-cloudStep{position:relative;display:-webkit-box;margin-top:2px;overflow:hidden;
+  -webkit-line-clamp:2;-webkit-box-orient:vertical;font-weight:500;font-size:.74rem;line-height:1.25;
+  overflow-wrap:anywhere;opacity:.82}
+@keyframes gsCloudIn{from{opacity:0;transform:scale(.6)}}
+@keyframes gsCloudDot{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-4px);opacity:1}}
+`;
 
 export type StageState = "dormant" | "listening_wake" | "awake" | "thinking" | "speaking" | "shield";
 
@@ -132,6 +200,12 @@ export function GenieStage(props: GenieStageProps) {
     }
   }, [open]);
 
+  // On a short screen the captions sit below the fold of the scrolling body: bring new words into view.
+  const captionsRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (open && (heard !== "" || reply !== "")) captionsRef.current?.scrollIntoView({ block: "nearest" });
+  }, [open, heard, reply]);
+
   // Lift the stage above a dialog that opened after it: closing and reopening moves it to the top.
   const firstStack = useRef(true);
   useEffect(() => {
@@ -214,6 +288,24 @@ export function GenieStage(props: GenieStageProps) {
   const hasRich = Children.toArray(children).length > 0;
   const hasSide = hasRich || shownSteps.length > 0;
 
+  // The 3D character reads the microphone level itself, once per frame it draws.
+  const getLevel = useCallback(() => {
+    const reader = latest.current.read;
+    try {
+      return reader ? loudness(reader().level) : 0;
+    } catch {
+      return 0;
+    }
+  }, []);
+  const svgGenie = <GenieCharacter state={state} size={220} title="" />;
+  let runningStep = "";
+  for (let i = steps.length - 1; i >= 0; i--) {
+    if (steps[i].status === "running") {
+      runningStep = steps[i].label;
+      break;
+    }
+  }
+
   const submitTyped = (event: FormEvent) => {
     event.preventDefault();
     const text = typed.trim();
@@ -268,14 +360,32 @@ export function GenieStage(props: GenieStageProps) {
 
           <div className="gs-body">
             <div className="gs-hero">
-              <button ref={orbRef} type="button" className="gs-orb" onClick={onOrb}
-                aria-label={status[state].replace(/[.\u2026]+$/, "") + ". " + orbAction[state]} title={orbAction[state]}>
-                <GenieCharacter state={state} size={220} title="" />
-              </button>
+              <div className="gs-orbWrap">
+                <style href="twiggy-genie-stage-3d" precedence="medium">{STAGE_3D_CSS}</style>
+                <button ref={orbRef} type="button" className="gs-orb" onClick={onOrb}
+                  aria-label={status[state].replace(/[.\u2026]+$/, "") + ". " + orbAction[state]} title={orbAction[state]}>
+                  {canUse3D() ? (
+                    <Suspense fallback={<span className="g3d">{svgGenie}</span>}>
+                      <Genie3D state={state} size={220} title="" getLevel={follows ? getLevel : null} />
+                    </Suspense>
+                  ) : svgGenie}
+                </button>
+                {/* The status line below already announces "Thinking"; the cloud is for the eye. */}
+                {state === "thinking" && (
+                  <div className="gs-cloud" aria-hidden="true">
+                    <span className="gs-cloudTail" />
+                    <span className="gs-cloudLine">
+                      {t("stage.cloud.thinking", "Thinking")}
+                      <span className="gs-cloudDots"><i /><i /><i /></span>
+                    </span>
+                    {runningStep !== "" && <span className="gs-cloudStep">{runningStep}</span>}
+                  </div>
+                )}
+              </div>
               <p className="gs-status" role="status">{status[state]}</p>
               <p className="gs-hint">{orbAction[state]}</p>
               <VoiceWaves className="gs-waves" read={state === "shield" ? null : read} mode={WAVES[state]} height={112} />
-              <div className="gs-captions" aria-live="polite">
+              <div className="gs-captions" aria-live="polite" ref={captionsRef}>
                 {/* Your own words are not announced back to you; Genie's reply is. */}
                 {heard !== "" && (
                   <p className="gs-heard" aria-live="off">
