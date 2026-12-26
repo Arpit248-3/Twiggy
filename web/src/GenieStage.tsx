@@ -46,9 +46,6 @@ dialog.genieStage[data-genie-stage][data-state="thinking"]{--gs-state:#f2b53a}
 dialog.genieStage[data-genie-stage][data-state="speaking"]{--gs-state:#f76d8c}
 dialog.genieStage[data-genie-stage][data-state="shield"]{--gs-state:#a2a6b0}
 dialog.genieStage .gs-orbWrap{position:relative;display:grid;place-items:center}
-dialog.genieStage .gs-orbWrap::before{content:"";position:absolute;inset:6% 4% 2%;border-radius:50%;pointer-events:none;
-  background:radial-gradient(closest-side,color-mix(in srgb,var(--gs-state) 34%,transparent),transparent);
-  transition:background .5s}
 dialog.genieStage .gs-orb{position:relative}
 dialog.genieStage .gs-orb .g3d.g3d{display:block;position:relative;aspect-ratio:1;width:clamp(160px,30vh,300px)}
 dialog.genieStage.gs--side .gs-orb .g3d.g3d{width:clamp(140px,25vh,220px)}
@@ -366,11 +363,7 @@ export function GenieStage(props: GenieStageProps) {
                 <style href="twiggy-genie-stage-3d" precedence="medium">{STAGE_3D_CSS}</style>
                 <button ref={orbRef} type="button" className="gs-orb" onClick={onOrb}
                   aria-label={status[state].replace(/[.\u2026]+$/, "") + ". " + orbAction[state]} title={orbAction[state]}>
-                  {canUse3D() ? (
-                    <Suspense fallback={<span className="g3d">{svgGenie}</span>}>
-                      <Genie3D state={state} size={220} title="" getLevel={follows ? getLevel : null} />
-                    </Suspense>
-                  ) : svgGenie}
+                  {svgGenie}
                 </button>
                 {/* The status line below already announces "Thinking"; the cloud is for the eye. */}
                 {state === "thinking" && (

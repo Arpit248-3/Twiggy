@@ -82,13 +82,6 @@ const CSS = `
 .gc--thinking .gc-look{transform:translate(1.4px,-2.6px)}
 .gc--thinking .gc-brows{transform:translateY(-2px)}
 .gc--thinking{--gc-aura:var(--gc-gold)}
-/* one colour theme per state, the same family as the 3D character (Genie3D.tsx) */
-.gc--dormant{--gc-body:#6f6a92;--gc-aura:#9a90d6}
-.gc--listening_wake{--gc-body:#4253dc;--gc-aura:#8c9bff}
-.gc--awake{--gc-body:#06a59f;--gc-aura:#66f2e6}
-.gc--thinking{--gc-body:#f0a202;--gc-aura:#ffd76a}
-.gc--speaking{--gc-body:#ee3f70;--gc-aura:#ff9d7c}
-.gc--shield{--gc-body:#82848e}
 .gc-body,.gc-face,.gc-dark,.gc-arm,.gc-armEdge{transition:fill .4s,stroke .4s}
 .gc--dormant .gc-eyesOpen{opacity:0}
 .gc--dormant .gc-eyesShut{opacity:1}
