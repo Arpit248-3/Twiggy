@@ -11,9 +11,10 @@ type Fake = { emit(text: string): void; ready(): boolean; lang(): string };
 // A scriptable SpeechRecognition and an instant speechSynthesis, installed before the app loads.
 async function installFakeVoice(page: Page) {
   await page.addInitScript(() => {
-    const live: Array<{ lang: string; onresult: ((e: unknown) => void) | null }> = [];
+    const live: Array<{ lang: string; seen: unknown[]; onresult: ((e: unknown) => void) | null }> = [];
     class FakeRecognition {
       lang = "en-IN";
+      seen: unknown[] = [];
       continuous = false;
       interimResults = false;
       maxAlternatives = 1;
@@ -33,7 +34,8 @@ async function installFakeVoice(page: Page) {
       emit(text: string) {
         const rec = live[live.length - 1];
         if (!rec || !rec.onresult) throw new Error("microphone is not open");
-        rec.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal: true })] });
+        rec.seen.push(Object.assign([{ transcript: text }], { isFinal: true }));
+        rec.onresult({ resultIndex: rec.seen.length - 1, results: rec.seen });
       },
     };
     // Speak instantly so the test does not wait for a real voice.
@@ -88,7 +90,7 @@ test("voice intent API: sign-in gating, navigation and Genie hand-off", async ({
   expect(task.task_text).toBe("add two masala dosa to my cart");
   expect(task.voice_meta.spoken_reply).toBe("");            // only Genie may answer a task
   // An order is never approved by a loose "yes": only the exact phrase with a review on screen.
-  expect((await ask("yes go ahead", { review: "quote" })).route).not.toBe("approve");
+  expect((await ask("yes go ahead", { review: "second" })).route).not.toBe("approve");
   expect((await ask("confirm order")).route).not.toBe("approve");
   expect((await ask("confirm order", { review: "quote" })).route).toBe("approve");
 
@@ -132,11 +134,11 @@ test("voice orb: wake word opens real screens, hands food requests to Genie, and
   // Listening language: switch to Hindi, give a Hindi-script command, switch back.
   await say(page, "close this panel");
   await expect(page.locator("dialog.drawer")).toHaveCount(0);
-  await page.getByRole("button", { name: "Assistant hears English. Switch to Hindi" }).click();
-  await expect(page.getByRole("button", { name: "Assistant hears Hindi. Switch to English" })).toBeVisible();
+  await page.getByRole("button", { name: /Assistant listens in English/i }).click();
+  await expect(page.locator("[data-voice-orb] button", { hasText: "\u0939\u093f\u0928\u094d\u0926\u0940" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __fakeVoice: Fake }).__fakeVoice.lang())).toBe("hi-IN");
   await say(page, "\u091c\u0940\u0928\u0940, \u092e\u0947\u0930\u093e \u0915\u093e\u0930\u094d\u091f \u0916\u094b\u0932\u094b");   // "Genie, open my cart"
-  await expect(page.locator("dialog.drawer .drawerHead h2")).toHaveText("Cart");
+  await expect(page.locator("dialog.drawer .drawerHead h2")).toHaveText(/Cart|\u0915\u093e\u0930\u094d\u091f/);
   await expect(page.locator("[data-voice-orb]")).toHaveAttribute("data-state", "awake");
 
   // Privacy shield: focusing any password field closes the microphone.

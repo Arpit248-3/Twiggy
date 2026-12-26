@@ -1,6 +1,7 @@
 """Twiggy Genie. Website calls the same MCP tools as a real client."""
 
 import os
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -368,7 +369,8 @@ def history(request: Request):
 
 @app.get("/")
 def home():
-    return FileResponse(web / "index.html")
+    # Always re-checked, so a new deploy is picked up at once; the files it names are cached below.
+    return FileResponse(web / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/lunch.webp")
@@ -376,8 +378,24 @@ def artwork():
     return FileResponse(web / "lunch.webp")
 
 
-app.mount("/fonts", StaticFiles(directory=web / "fonts", check_dir=False))
-app.mount("/assets", StaticFiles(directory=web / "assets", check_dir=False))
+class CachedStatic(StaticFiles):
+    """Built web files with a cache lifetime, so a return visit does not download the app again.
+
+    Vite puts a content hash in the name of every script and stylesheet it emits (name-HASH.js): a
+    changed file gets a new name, so those are kept for a year. Everything else (pictures and fonts
+    copied from web/public, whose names do not change) is kept for a day."""
+    HASHED = re.compile(r"-[A-Za-z0-9_-]{8}\.(?:js|css)$")
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = ("public, max-age=31536000, immutable" if self.HASHED.search(path)
+                                                 else "public, max-age=86400")
+        return response
+
+
+app.mount("/fonts", CachedStatic(directory=web / "fonts", check_dir=False))
+app.mount("/assets", CachedStatic(directory=web / "assets", check_dir=False))
 
 
 async def gated_mcp(scope, receive, send):

@@ -13,7 +13,7 @@ import {AnimatedScooter,ChefSteam,GenieAvatar,ThemeAmbience,VoiceEqualizer} from
 import {FoodImage} from "./Kitchen";
 import {useVoiceGenie} from "./useVoiceGenie";
 import {analyzeTranscript,applyCorrection,extractVoiceGeoCandidates,type TranscriptCorrection} from "./voiceNormalize";
-import {MapLocationPicker} from "./MapLocationPicker";
+import {MapLocationPicker} from "./lazyParts";
 import {CorridorPanel} from "./CorridorPanel";
 import {tr,useLang,useT,useTNode} from "./i18n";
 
@@ -35,7 +35,7 @@ function storedConversation(){try{return window.localStorage.getItem("twiggy.con
 type TranslationInfo={configured:boolean,provider:string,languages:Record<string,string>};
 type Workflow={id:string,kind:string,expected_count?:number,collected_items:{recipient_name:string,nickname?:string}[],missing_fields:string[],repair_notes:{from:string,to:string}[],draft_payload:{remove?:string[],diet?:string,diet_from?:string,budget?:number,budget_from?:number,target_city?:string,current_city?:string}};
 type Status={pending_workflow?:Workflow|null,glass_box_trace?:Trace,language?:string,configured:boolean,review:Review|null,history:Chat[],translation?:TranslationInfo,active_area_fence?:AreaFence|null,selected_outlet?:SelectedOutlet|null,voice_retry_count?:number};
-import {OrderRouteDisclosure,OrderTrackMap,type OrderRoute} from "./OrderTrackMap";
+import {OrderRouteDisclosure,OrderTrackMap} from "./lazyParts";import type {OrderRoute} from "./OrderTrackMap";
 // route: simulated courier trip saved by the server at placement (absent on older orders). received: client clock when the payload arrived.
 type Order={order_id:string,status:string,created:number,cart:Cart,can_cancel:boolean,
   recipient_name?:string|null,recipient_label?:string|null,delivery_city?:string|null,delivery_address?:string|null,

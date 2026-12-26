@@ -128,6 +128,23 @@ class Say(Strict):
     text: str = Field("",max_length=300)
 
 
+class Remember(Strict):
+    """A short name the user asked Genie to remember: for themself, a saved person, or the place they order to."""
+    kind: Literal["remember_name"] = "remember_name"
+    what: Literal["me","place","person"]
+    nickname: str = Field(min_length=1,max_length=40)
+    person: str = Field("",max_length=80)
+
+
+# A name is letters in any script with spaces, dots, apostrophes or hyphens, at most four words.
+# Digits, prices and sentences are not names, so pasted instructions cannot be stored as one.
+NAME_WORDS = 4
+def name_ok(text):
+    words = text.split()
+    return bool(words) and len(words) <= NAME_WORDS and all(
+        w.replace(".","").replace("'","").replace("-","").isalpha() for w in words)
+
+
 class Ui(Strict):
     kind: Literal["ui_command"] = "ui_command"
     command: Literal["open_cart","open_profile","open_orders","open_explore","open_recipients","open_how_it_works",
@@ -154,7 +171,7 @@ class Clarify(Strict):
     question: str = Field(min_length=1,max_length=180)
 
 
-Action = Annotated[Update|Manage|Distance|Search|Status|Compare|CartAction|Delegate|Clarify|MealPlan|Say|Ui|Answer,
+Action = Annotated[Update|Manage|Distance|Search|Status|Compare|CartAction|Delegate|Clarify|MealPlan|Say|Ui|Answer|Remember,
                    Field(discriminator="kind")]
 
 # Reading or talking never touches the basket, so an open order review survives these.
@@ -858,6 +875,7 @@ async def execute(session,plan,ctx,request,turn):
             for key in action.clear:
                 if key=="spice":
                     limits.update(spice_min=0,spice_max=5)
+                    state.pop("search_spice",None)
                 else:
                     limits["max_eta_min" if key=="max_eta" else key]=None
             if action.clear:
@@ -874,6 +892,7 @@ async def execute(session,plan,ctx,request,turn):
                 limits["deadline"]=int(time.time())+60*action.session_deadline_minutes
                 notes.append(f"Deadline set: {action.session_deadline_minutes} minutes from now.")
             if action.spice_level is not None:
+                state.pop("search_spice",None)     # a standing rule: later searches keep it
                 limits.update(spice_min=action.spice_level,spice_max=action.spice_level)
                 notes.append(f"Spice level set to {action.spice_level} of 5.")
             async for event in set_limits(limits):
@@ -972,6 +991,12 @@ async def execute(session,plan,ctx,request,turn):
                 low=action.min_spice if action.min_spice is not None else 0
                 high=action.max_spice if action.max_spice is not None else 5
                 limits.update(spice_min=min(low,high),spice_max=max(low,high))
+                state["search_spice"]=True
+            elif state.get("search_spice") and (action.queries or action.cuisine):
+                # "Something spicy" described that search. A new dish or cuisine starts from the full
+                # range again, or a later "show me desserts" would be searched at spice 4 to 5.
+                limits.update(spice_min=0,spice_max=5)
+                state.pop("search_spice",None)
             if action.diet_override:
                 limits["diet"]=max(limits.get("diet") or profile["diet"],action.diet_override,key=DIETS.index)
             if action.deadline_minutes:
@@ -992,6 +1017,11 @@ async def execute(session,plan,ctx,request,turn):
             label=" or ".join(action.queries or ([action.query] if action.query else []))+(" "+action.cuisine if action.cuisine else "")
             label=(label.strip()+(" without "+", ".join(action.exclude_terms) if action.exclude_terms else "")).strip()
             body=listing(picks[:shown],label)+f' ({limits_line(session.cart)})' if picks else why_empty(session.found,session.cart,label)
+            fence=session.active_area_fence
+            if not picks and fence and fence.get("city")==session.cart["city"]:
+                # The search was limited to an area; without this line the reply reads as if the whole city was searched.
+                body+=(f' I only looked within {fence["radius_km"]:g} km near {fence["label"]}. '
+                       f'Say "clear the area" to search all of {session.cart["city"]}.')
             yield session.say(" ".join(notes+[body]))
         elif isinstance(action,MealPlan):
             profile=current_profile(uid)
@@ -1049,7 +1079,41 @@ async def execute(session,plan,ctx,request,turn):
             else:
                 # Small talk carries no food facts: digits, prices and pasted instructions are not allowed in it.
                 clean=action.text and critic.safe_text(action.text)
-                yield session.say(action.text if clean else "Hi! Tell me what you feel like eating and I will find it.")
+                hello=f'Hi {state["call_me"]}!' if state.get("call_me") else "Hi!"
+                yield session.say(action.text if clean else hello+" Tell me what you feel like eating and I will find it.")
+        elif isinstance(action,Remember):
+            nick=" ".join(action.nickname.split())
+            if not name_ok(nick):
+                yield session.say("That does not look like a name I can remember. Give me a short name of up to four words.")
+            elif action.what=="me":
+                state["call_me"]=nick      # kept with the person, not with one chat; see docs/GENIE_BRAIN_V2.md
+                yield session.say(f"Got it. I will call you {nick}.")
+            elif action.what=="place":
+                active=next((r for r in ctx["saved_recipients"] if r["id"]==state.get("active_recipient_id")),None)
+                place=active or current_profile(uid)
+                if place.get("lat") is None or place.get("lng") is None:
+                    yield session.say("I do not have a delivery pin for you yet. Set your address in Profile, then name it.")
+                else:
+                    spot,again=await run_in_threadpool(geo_spatial.remember_spot,uid,nick,place["city"],
+                                                       place.get("address") or "",place["lat"],place["lng"])
+                    where=spot["address"] or "your delivery pin"
+                    yield session.say((f'"{spot["nickname"]}" now points to {where} in {spot["city"]}. ' if again else
+                                       f'Saved "{spot["nickname"]}" as a name for {where} in {spot["city"]}. ')+
+                                      f'Say "near {spot["nickname"]}" and I will search around it. It is in your saved spots.')
+            else:
+                people=ctx["saved_recipients"]
+                found=resolve_reference(action.person,people) if action.person else None
+                if not found:
+                    names=", ".join(r["recipient_name"] for r in people[:6])
+                    yield session.say((f"I do not have {action.person or 'that person'} saved. Saved people: {names}. " if names else
+                                       "You have no saved people yet. ")+"Add them in Recipients, then tell me the nickname.")
+                else:
+                    def rename():
+                        with transaction() as db:
+                            db.execute(saved_recipients.update().where(saved_recipients.c.id==found["id"],
+                                       saved_recipients.c.user_id==uid).values(nickname=nick))
+                    await run_in_threadpool(rename)
+                    yield session.say(f'Done. I will know {found["recipient_name"]} as {nick}.')
         elif isinstance(action,Ui):
             if action.command=="set_language":
                 state["language"]=action.value

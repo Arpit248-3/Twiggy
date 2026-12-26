@@ -116,6 +116,11 @@ TOOLS = [
     _fn("app_control", "Operate the app itself: open a page, resize or close Genie, change language, pick the "
         "simulated payment mode, start a new chat.",
         command=_s("Command", enum=list(UI_COMMANDS)), value=_s("Language code or payment mode when needed.")),
+    _fn("remember_name", "Remember a short name the user gives: what to call the user, a nickname for a saved "
+        "person, or a name (home, pg, office) for the place they are ordering to now.",
+        what=_s("Whose name it is", enum=["me", "person", "place"]),
+        nickname=_s("The name exactly as the user said it."),
+        person=_s("For what=person: the saved person's current name.")),
     _fn("reply", "Talk without doing anything: greeting, thanks, what can you do, repeat what you said, explain "
         "the suggestions in more detail, or a question that is not about food ordering.",
         topic=_s("Kind of reply", enum=["repeat", "explain", "greeting", "help", "other"]),
@@ -232,6 +237,7 @@ def planner_view(snapshot, state):
         saved_people=[dict(name=r["recipient_name"], nickname=r.get("nickname"), city=r["city"])
                       for r in snapshot.get("saved_recipients", [])],
         saved_spots=[r.get("nickname") for r in snapshot.get("saved_spots", [])],
+        call_me=snapshot.get("call_me"),   # the name the user asked to be called; None until they say one
         last_order=dict(order_id=order["order_id"], status=order["status"]) if order else None,
         pending_question=state.get("question"),
         pending_change=dict(kind=pending["kind"], details=details) if pending else None,
@@ -362,6 +368,10 @@ def _convert(name, a):
         if a.get("command") not in UI_COMMANDS:
             return []
         return [dict(kind="ui_command", command=a["command"], value=(_text(a.get("value"), 16) or "").casefold())]
+    if name == "remember_name":
+        what = a.get("what") if a.get("what") in ("me", "person", "place") else None
+        nickname = _text(a.get("nickname"), 40)
+        return [dict(kind="remember_name", what=what, nickname=nickname, person=_text(a.get("person"), 80))] if what and nickname else []
     if name == "reply":
         topic = a.get("topic") if a.get("topic") in ("repeat", "explain", "greeting", "help", "other") else "other"
         return [dict(kind="say", topic=topic, text=_text(a.get("text"), 300) or "")]
@@ -373,7 +383,7 @@ def _convert(name, a):
 _DOMAIN = {"search_recommend": "search", "plan_meal": "search", "cart_action": "cart_checkout",
            "update_profile_or_targets": "profile_edit", "manage_recipients": "recipient_mgmt", "order_status": "order_status",
            "compare_or_clarify": "compare_explain", "say": "compare_explain", "delegate_feature": "squad",
-           "ui_command": "workflow_control", "answer_pending": "workflow_control", "clarify_user": "clarify"}
+           "ui_command": "workflow_control", "remember_name": "profile_edit", "answer_pending": "workflow_control", "clarify_user": "clarify"}
 
 
 def calls_to_plan(calls, user_text):

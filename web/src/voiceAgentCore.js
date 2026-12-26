@@ -111,6 +111,34 @@ export function speechLocaleFor(text, fallback) {
 
 // The installed voice for a locale: exact tag first ("hi-IN", also written "hi_IN"), then the same
 // language in another region. null when the browser has none (it then uses its default voice).
+/**
+ * Cut a reply into pieces a browser voice can read reliably. Chrome stops a long utterance after
+ * about fifteen seconds and then never reports that it ended; short pieces avoid that. Cuts fall
+ * at sentence ends where possible, else at a comma, else at a space. No word is dropped.
+ */
+export function speechChunks(text, max) {
+  const limit = Math.max(40, Number(max) || 160);
+  const words = String(text || "").replace(/\s+/g, " ").trim();
+  if (!words) return [];
+  const out = [];
+  let rest = words;
+  while (rest.length > limit) {
+    const window_ = rest.slice(0, limit + 1);
+    let cut = -1;
+    for (const ends of [/[.!?;:\u0964](?=\s)/g, /,(?=\s)/g]) {
+      let m, last = -1;
+      while ((m = ends.exec(window_)) !== null) if (m.index < limit) last = m.index + 1;
+      if (last >= Math.min(40, limit / 2)) { cut = last; break; }
+    }
+    if (cut < 0) cut = window_.lastIndexOf(" ", limit);
+    if (cut <= 0) cut = limit;
+    out.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
 export function pickVoice(voices, lang) {
   const tag = (v) => String((v && v.lang) || "").toLowerCase().replace("_", "-");
   const want = String(lang || "en-IN").toLowerCase();
@@ -219,6 +247,8 @@ const POST_SPEECH_MS = 350;    // let the speaker's tail die before the mic reop
 const AFTER_ABORT_MS = 150;    // a recognizer needs a beat after abort() before a new one starts
 const GENIE_SPEECH_MAX_MS = 60000; // some voices never report the end of a long reply: stop waiting
 const BACKOFF_MS = [250, 1000, 2000];
+const MIC_DEAF_MS = 2000;      // sound at the mic this long with no recognised word: suspect a mic clash
+const MIC_QUICK_ENDS = 3;      // this many recogniser sessions in a row that died within 4 s, wordless
 // End of turn: the user has finished speaking when nothing new (not even an interim word) arrived for
 // EOT_MS. The browser's own "final" results end at every short pause, so they are only pieces.
 const EOT_MS = 1200;
@@ -303,6 +333,14 @@ export function createVoiceAgent(env) {
   let task = null, settleTimer = null, taskStartTimer = null, idleTimer = null, genieSpeechTimer = null;
   let buf = null, eotTimer = null;        // the turn being heard: { text, interim, since }
   let thinkTimer = null;
+  // What the microphone and the server last did (diagnostics()), and the signs of a mic clash:
+  // the app may hold a second reader of the microphone (the wave meter). On some devices the
+  // speech recogniser then hears nothing. Three signs, each handled by asking the host to let go
+  // of its reader (host.releaseMic): an "audio-capture" error, sessions that die at once again
+  // and again, and sound at the microphone for two seconds without a single recognised word.
+  const stats = { results: 0, lastResultAt: null, lastError: "", lastServer: null };
+  let quickEnds = 0, loudMs = 0, lastSoundAt = null;
+  let liveUtterance = null;
   // Listening-language offer: asked at most once per page load.
   let langSeen = { code: null, count: 0 }, langOffer = null, langAsked = false, question = null;
 
@@ -335,8 +373,36 @@ export function createVoiceAgent(env) {
     }, delay);
   }
 
+  function releaseShared(why) {
+    if (typeof host.releaseMic !== "function") return false;
+    let let_go = false;
+    try { let_go = host.releaseMic(why) === true; } catch (e) { let_go = false; }
+    if (let_go) { quickEnds = 0; loudMs = 0; set({ note: "mic_shared_off" }); }
+    return let_go;
+  }
+
+  function resetMic() {
+    stopRec();
+    syncMic();
+  }
+
+  // The host's meter reports, a few times a second, whether it hears a voice-level sound.
+  function noteSound(loud) {
+    const now = clock();
+    const dt = lastSoundAt === null ? 0 : Math.min(now - lastSoundAt, 250);
+    lastSoundAt = now;
+    if (!rec || !micWanted()) { loudMs = 0; return; }
+    if (!loud) { loudMs = Math.max(0, loudMs - dt / 2); return; }
+    loudMs += dt;
+    if (loudMs >= MIC_DEAF_MS && (stats.lastResultAt === null || now - stats.lastResultAt >= MIC_DEAF_MS)) {
+      loudMs = 0;
+      if (releaseShared("no_words")) resetMic();
+    }
+  }
+
   function startRec() {
     let r;
+    let gotResult = false;
     // No speech service at all: switch off cleanly (a note explains why) instead of looking alive.
     try { r = new env.Recognition(); } catch (e) { deactivate("stt_unavailable"); return; }
     let finalsSeen = 0;           // results of THIS session already taken as final (never taken twice)
@@ -346,6 +412,11 @@ export function createVoiceAgent(env) {
     r.maxAlternatives = 1;
     r.onresult = (e) => {
       if (rec !== r) return;
+      gotResult = true;
+      stats.results += 1;
+      stats.lastResultAt = clock();
+      quickEnds = 0;
+      loudMs = 0;
       const results = (e && e.results) || [];
       let finals = "", interim = "";
       for (let i = Math.max(0, (e && e.resultIndex) || 0); i < results.length; i++) {
@@ -364,6 +435,8 @@ export function createVoiceAgent(env) {
       // The session closed with words it never finalised: keep them, the sentence may continue.
       if (buf && buf.interim) { buf.text = joinText(buf.text, buf.interim); buf.interim = ""; }
       if (clock() - recStartedAt > 4000) backoff = 0;   // it ran fine; this is a routine timeout
+      quickEnds = !gotResult && clock() - recStartedAt <= 4000 ? quickEnds + 1 : 0;
+      if (quickEnds >= MIC_QUICK_ENDS) { quickEnds = 0; releaseShared("mic_restarts"); }
       if (micWanted()) scheduleRec(nextBackoff());
     };
     rec = r;
@@ -397,8 +470,11 @@ export function createVoiceAgent(env) {
   }
 
   function onRecError(code) {
+    if (code && code !== "no-speech" && code !== "aborted") stats.lastError = String(code);
     if (code === "not-allowed" || code === "service-not-allowed") deactivate("mic_denied");
-    else if (code === "audio-capture") deactivate("no_mic");
+    // The microphone could not be opened. If the app holds a second reader, that may be why:
+    // let go of it and try again before deciding there is no microphone.
+    else if (code === "audio-capture") { if (!releaseShared("audio-capture")) deactivate("no_mic"); }
     else if (code === "network") { backoff = BACKOFF_MS.length - 1; set({ note: "stt_network" }); }
     // The browser cannot recognise this language: listen in English instead, and say so.
     else if (code === "language-not-supported" && snap.lang !== "en-IN") set({ lang: "en-IN", note: "stt_lang_fallback" });
@@ -411,7 +487,7 @@ export function createVoiceAgent(env) {
     // close to the microphone (another person across the room, a TV) are not taken as a request.
     if (typeof host.near === "function" && host.near() === false) return;
     backoff = 0;
-    if (snap.note) set({ note: "" });
+    if (snap.note && snap.note !== "mic_shared_off") set({ note: "" });
     take(finals, interim);
   }
 
@@ -541,11 +617,13 @@ export function createVoiceAgent(env) {
   function callServer(path, body) {
     return new Promise((resolve, reject) => {
       let open = true;
-      const timer = later(() => { if (open) { open = false; reject(new Error("timeout")); } }, SERVER_TIMEOUT_MS);
-      const done = (fn) => (value) => { if (!open) return; open = false; cancel(timer); fn(value); };
+      const began = clock();
+      const record = (ok) => { stats.lastServer = { path, ok, ms: clock() - began }; };
+      const timer = later(() => { if (open) { open = false; record(false); reject(new Error("timeout")); } }, SERVER_TIMEOUT_MS);
+      const done = (fn, ok) => (value) => { if (!open) return; open = false; cancel(timer); record(ok); fn(value); };
       let pending;
       try { pending = Promise.resolve(env.fetchJson(path, body)); } catch (e) { pending = Promise.reject(e); }
-      pending.then(done(resolve), done(reject));
+      pending.then(done(resolve, true), done(reject, false));
     });
   }
 
@@ -752,6 +830,7 @@ export function createVoiceAgent(env) {
       if (voice) u.voice = voice;
       u.onend = finish;
       u.onerror = finish;
+      liveUtterance = u;       // held on purpose: a garbage-collected utterance may never report its end
       env.synth.cancel();
       env.synth.speak(u);
     } catch (e) { finish(); }
@@ -922,6 +1001,12 @@ export function createVoiceAgent(env) {
     getState: () => snap,
     subscribe: (fn) => { subs.add(fn); return () => { subs.delete(fn); }; },
     setHost, start, stop: () => deactivate(""), toggle, wakeNow, interrupt,
-    setMuted, setShield, setLang, hear, destroy,
+    setMuted, setShield, setLang, hear, destroy, noteSound, resetMic,
+    // For a status line and for support: nothing here is sent anywhere.
+    diagnostics: () => ({
+      state: snap.state, micOpen: !!rec, results: stats.results,
+      msSinceResult: stats.lastResultAt === null ? null : clock() - stats.lastResultAt,
+      lastError: stats.lastError, lastServer: stats.lastServer,
+    }),
   };
 }

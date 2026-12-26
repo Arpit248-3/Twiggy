@@ -1,5 +1,91 @@
 # Current checkpoint
 
+## 27 December 2026 (early morning) · "Genie does not respond on Render", 3D genie, nicknames (Claude Code)
+
+Working tree only. **Nothing committed or pushed.** Same setup as the section below (Mac, scratch
+Python 3.12 venv, scratch Node, scratch SQLite). The owner's `.env` is not in the delivered ZIP.
+ZIP: `twiggy_genie_v3_full.zip`. Apply it with `docs/WINDOWS_INSTALL_AND_RUN.md`.
+
+### What the owner reported, and what was found
+
+"After merging and deploying, Genie is not responding" (voice wakes, then no answer).
+
+| Checked | Result |
+|---|---|
+| Render serves the new build, `/health`, `/api/chat` auth | Yes, 200, 401 without a session (correct) |
+| Database shape | This update added no column or table, so nothing to migrate on Neon |
+| One throwaway eval user on Render (owner's permission), intent + chat + a simulated order | Works. Intent 2 to 4 s, chat 4 to 8.5 s, each tool 0.5 to 0.8 s. A spoken turn is 8 to 14 s end to end |
+| New code against a scratch **copy** of the owner's old `local.db` (accounts with saved state) | One real failure, row 1 below |
+| The voice screen with a real microphone | **Could not be run here.** Rows 3 and 4 are fixes for the two faults that fit the symptom; they are not confirmed as the cause |
+
+### Bug → cause → fix
+
+| # | Symptom | Cause | Fix | Test |
+|---|---|---|---|---|
+| 1 | First message after signing in again fails with "Genie could not finish" | An order review left open in an earlier sign-in is sealed with that sign-in's key; `decline_open` raised `InvalidToken` | `Session.unseal` + `Session.expire_unreadable` in `app/genie.py`: the review is closed, the user is told nothing was ordered | `test_a_review_left_open_before_signing_in_again_does_not_break_the_next_message` |
+| 2 | "Something spicy", then "show me desserts" finds nothing | The heat range of one search stayed on the cart for every later search | `search_spice` marker in the person's memory (`app/semantic_brain.py`): a new dish or cuisine starts from the full range; "keep everything at spice 2" is a standing rule and survives | `test_a_heat_word_belongs_to_that_search_not_to_the_next_one`, `..._does_not_follow_me_into_a_new_chat`, `..._standing_rule_survives_a_new_search` |
+| 3 | Voice wakes, then hears nothing | The wave meter opens a second microphone reader exactly when the voice screen opens. On some Windows audio drivers the speech recogniser then goes deaf or ends with `audio-capture` (which used to switch the whole agent off) | `voiceAgentCore.js`: sound without words for 2 s, three quick wordless sessions, or `audio-capture` now release the meter (`host.releaseMic`) and restart the recogniser; the screen says so (`voice.error.mic_shared_off`) and remembers it for the tab | three "mic clash" tests in `web/e2e/voiceAgentCore.test.js` |
+| 4 | Genie answers once, then never listens again | Chrome stops a long spoken reply after about 15 s without reporting the end; the mic stayed closed for up to 60 s | `useVoiceGenie.speak` reads in pieces of at most 170 characters, each with its own time limit, and keeps a reference to the utterance | "speech: a long reply is read in short pieces" |
+| 5 | Nothing on screen while the model works | No progress shown for 8 to 14 s | Thought cloud over the genie, the running step under it, and "Still working on it · n s" after 3 s | seen in the browser |
+| 6 | "Near pg" search that finds nothing reads as "not on the city menu" | The reply did not say the search was limited to an area | The empty reply names the area and how to clear it | `test_an_empty_search_near_a_named_place_says_it_only_looked_there` |
+| 7 | Reply clipped by the typing box on a 768 px high screen | The 3D genie box was taller than the old drawing | Smaller box on short screens; new words scroll into view (`GenieStage.tsx`) | seen in the browser |
+
+If voice still fails on Windows, open the browser console (F12) and run
+`window.__genieVoice.diagnostics()`. It reports the state, whether the mic is open, how many results
+the recogniser has produced, the last recogniser error and the last server call. Send that line.
+
+### New in this update
+
+- **3D genie** (`web/src/Genie3D.tsx`, three.js, no model file): lamp, smoke tail, arms, turban,
+  blinking eyes, talking mouth. One look per state: standby indigo with folded arms, listening teal
+  with a hand to the ear, thinking amber with a thought cloud, speaking coral with a moving mouth,
+  paused grey. Loaded only when voice mode first opens (its own 148 kB gzip chunk). Falls back to
+  the SVG genie when WebGL2 is missing or the context is lost. **No Blender asset**: it is built from
+  code, so there is nothing to download or license.
+- **Nicknames** (`remember_name`, the 18th Genie function): "call me Captain" (used in greetings),
+  "call this place pg" (saved as a Spot, the same row the location picker's saved-spots list shows; "near pg" then
+  searches around it), "call Priya chhoti" (the saved person's nickname, the same column Genie's group-order form
+  writes). A name is letters only, at most four words; anything else is refused.
+- **Faster reloads**: `app/main.py` `CachedStatic` gives hashed scripts and styles a one-year cache
+  and the page itself `no-cache`, so a redeploy is picked up at once (`tests/test_static_cache.py`).
+- **Lazy screens** (`web/src/lazyParts.tsx`): How it works, the Inspect drawer and the three maps
+  load when opened. Layout fixes for phones and narrow laptops in `shop.css`, `themes.css`,
+  `gallery.css`, `style.css`.
+
+### Files
+
+New: `web/src/Genie3D.tsx`, `web/src/lazyParts.tsx`, `tests/test_static_cache.py`.
+Changed (backend): `app/genie.py`, `app/semantic_brain.py`, `app/brain_tools.py`,
+`app/geo_spatial.py`, `app/main.py`.
+Changed (web): `GenieStage.tsx`, `GenieCharacter.tsx`, `VoiceOrb.tsx`, `useVoiceGenie.ts`,
+`voiceAgentCore.js`, `voiceAgentCore.d.ts`, `Shop.tsx`, `Checkout.tsx`, `CorridorPanel.tsx`,
+`main.tsx`, the four style sheets above, `i18n/en.ts`, `i18n/hi.ts`, `i18n/hinglish.ts`,
+`package.json`, `package-lock.json` (adds `three`, `@types/three`).
+Tests: `tests/test_brain_v2.py` (+10), `web/e2e/voiceAgentCore.test.js` (+5).
+No file was renamed or deleted.
+
+### What was run (on the Mac), and the result
+
+- `python -m unittest discover -s tests -t .`: see the count in `docs/AI-USAGE.md` (top entry). The
+  only failures are the three that read process memory in a Mac-only unit (`tests/test_audit.py` ×2,
+  `tests/test_top05_features.py` ×1); they failed the same way before any change.
+- `npm run check` clean, `npm run build` clean, `npm run test:unit` 134 of 134.
+- `audit.py --require-eight` against the local server: all eight tools and typed schemas pass.
+- Browser, scripted speech (no microphone in that browser): all four genie looks, the thought cloud,
+  the step list, "call me Captain" by voice then "hello" typed → "Hello Captain!", "is jagah ko pg
+  bolo" → a Spot named pg, phone width 375 px with no sideways scroll.
+
+### Not run, not built (say this if asked)
+
+- **No real microphone or speaker, no Windows machine, no Playwright suite.** Rows 3 and 4 above are
+  unit-tested logic only.
+- Speed is bound by the model: two model calls per spoken turn plus a translation. Not changed.
+- The 3D genie is stylised (mitten hands, simple arms). Its reaction to mic level was not seen.
+- A place nickname is a search anchor ("near pg"), not a delivery-address switch.
+- Still not built: undo of a chat action, editing a saved person's address by chat, Google Maps
+  links, speaker identification (voice focus is a loudness gate).
+- An English sentence can be answered in Hinglish when the previous turn was Hinglish.
+
 ## 26 December 2026 (evening) · Genie brain v2, voice ordering, voice mode, languages (Claude Code)
 
 Working tree only. **Nothing committed or pushed.** Built from the owner's full project ZIP

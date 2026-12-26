@@ -1818,6 +1818,27 @@ def list_spots(request: Request):
     return {"spots": [_spot_row_to_dict(r) for r in rows]}
 
 
+def remember_spot(uid: str, nickname: str, city: str, address: str, lat: float, lng: float) -> tuple[dict, bool]:
+    """Save a named spot for Genie ("call this place pg"). Returns (row, already_existed).
+
+    The row is the same one the manual Spots list reads and deletes. A name the user already has
+    is moved to the new pin instead of being saved twice."""
+    nick = " ".join(nickname.strip().split())
+    nick_norm = _norm_ascii(nick) or "".join(c for c in nick.casefold() if c.isalnum())
+    svc = ml_location.resolve_city_from_coordinates(lat, lng)
+    values = {"nickname": nick, "nickname_norm": nick_norm, "city": svc.get("canonical_city") or city,
+              "address": (address or "").strip(), "lat": round(float(lat), 6), "lng": round(float(lng), 6)}
+    with transaction() as conn:
+        old = conn.execute(select(saved_spot_nicknames.c.id).where(
+            saved_spot_nicknames.c.user_id == uid, saved_spot_nicknames.c.nickname_norm == nick_norm)).first()
+        if old:
+            conn.execute(saved_spot_nicknames.update().where(saved_spot_nicknames.c.id == old.id).values(**values))
+            return {"id": old.id, "user_id": uid, **values}, True
+        row = {"id": uuid.uuid4().hex, "user_id": uid, "created_at": datetime.now(timezone.utc).isoformat(), **values}
+        conn.execute(saved_spot_nicknames.insert().values(**row))
+        return row, False
+
+
 @router.post("/api/spots")
 async def create_spot(request: Request, body: dict):
     from .entity_repair import repair_fields

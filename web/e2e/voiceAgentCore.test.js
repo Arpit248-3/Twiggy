@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  createVoiceAgent, detectWake, isGreetingOnly, isWakeToken, consonantSkeleton, latinise, speechLocaleFor,
+  createVoiceAgent, speechChunks, detectWake, isGreetingOnly, isWakeToken, consonantSkeleton, latinise, speechLocaleFor,
   looksHinglish, pickVoice,
 } from "../src/voiceAgentCore.js";
 
@@ -200,6 +200,90 @@ test("voice focus: a host without a loudness gate hears everything", async () =>
   t.mic().say("show my orders");
   await t.advance(3000);
   assert.equal(t.calls.filter((c) => c.path === "voice/intent").length, 1);
+});
+
+// ───────── reading a long reply aloud ─────────
+test("speech: a long reply is read in short pieces, cut at sentence ends, losing no words", () => {
+  const reply = "Found 5 options for paneer: #1 Kadai Paneer (Regular) from Tadka Cafe 73 · ₹272 · 20–36 min · ★4.5; "
+    + "#2 Mysore Masala Dosa (Regular) from Sweet Corner 85 · ₹272 · 14–26 min · ★4.7; #3 Schezwan Fried Rice from Royal Co 19 · ₹228. "
+    + "Kya main pehla wala add kar doon? यह बहुत स्वादिष्ट है। Tell me which one you would like and I will add it to your cart right away.";
+  const parts = speechChunks(reply, 160);
+  assert.ok(parts.length >= 3);
+  assert.ok(parts.every((p) => p.length <= 160 && p.trim() === p && p), JSON.stringify(parts));
+  assert.equal(parts.join(" ").replace(/\s+/g, " "), reply.replace(/\s+/g, " "));
+  assert.match(parts[0], /[;.:?!]$/);                  // a pause the listener expects, not mid-phrase
+  assert.deepEqual(speechChunks("Opening your cart.", 160), ["Opening your cart."]);
+  assert.deepEqual(speechChunks("   ", 160), []);
+  // One unbroken run longer than the limit is still cut (at a space), never dropped.
+  const long = Array.from({ length: 60 }, (_, i) => "word" + i).join(" ");
+  const cut = speechChunks(long, 80);
+  assert.ok(cut.every((p) => p.length <= 80));
+  assert.equal(cut.join(" "), long);
+});
+
+// ───────── a second microphone reader (the wave meter) must never cost the user their voice ─────────
+test("mic clash: 'audio-capture' while the app holds a second mic reader releases it and keeps listening", async () => {
+  let readers = 1;
+  const released = [];
+  const t = await awakeAgent({}, { releaseMic: (why) => { if (!readers) return false; readers = 0; released.push(why); return true; } });
+  t.mic().fail("audio-capture");
+  await t.advance(1500);
+  assert.deepEqual(released, ["audio-capture"]);
+  assert.equal(t.agent.getState().active, true);
+  assert.ok(t.mic(), "the microphone is listening again");
+  assert.equal(t.agent.getState().note, "mic_shared_off");
+  // Nothing left to release: a second failure means there really is no microphone.
+  t.mic().fail("audio-capture");
+  await t.advance(1500);
+  assert.deepEqual([t.agent.getState().active, t.agent.getState().note], [false, "no_mic"]);
+});
+
+test("mic clash: recogniser sessions that die at once, again and again, release the second reader", async () => {
+  const released = [];
+  const t = await awakeAgent({}, { releaseMic: (why) => { released.push(why); return true; } });
+  for (let i = 0; i < 3; i++) { t.mic().end(); await t.advance(2500); }
+  assert.deepEqual(released, ["mic_restarts"]);
+  assert.ok(t.mic());
+  // A session that ran for a while before its routine timeout is not a clash.
+  const calm = await awakeAgent({}, { releaseMic: (why) => { released.push("calm:" + why); return true; } });
+  for (let i = 0; i < 4; i++) { await calm.advance(5000); calm.mic().end(); await calm.advance(2500); }
+  assert.deepEqual(released, ["mic_restarts"]);
+});
+
+test("mic clash: sound at the microphone but no words from the recogniser releases the second reader", async () => {
+  const released = [];
+  const t = await awakeAgent({}, { releaseMic: (why) => { released.push(why); return true; } });
+  const first = t.mic();
+  // Someone is talking (the meter hears it) and words arrive: all is well.
+  for (let i = 0; i < 30; i++) { t.agent.noteSound(true); if (i % 5 === 0) t.mic().hearing("show me " + i); await t.advance(100); }
+  assert.deepEqual(released, []);
+  await t.advance(TURN + 200);          // that turn ends and is sent; back to listening
+  t.agent.interrupt();
+  await t.advance(400);
+  // Now the meter hears a voice for two seconds and the recogniser gives nothing at all.
+  const before = t.mic();
+  for (let i = 0; i < 25; i++) { t.agent.noteSound(true); await t.advance(100); }
+  assert.deepEqual(released, ["no_words"]);
+  assert.ok(t.mic() && t.mic() !== before, "a fresh recogniser was opened");
+  assert.equal(t.agent.getState().note, "mic_shared_off");
+  assert.ok(first);
+  // Quiet room: silence is not a clash.
+  const quiet = await awakeAgent({}, { releaseMic: (why) => { released.push("quiet:" + why); return true; } });
+  for (let i = 0; i < 40; i++) { quiet.agent.noteSound(false); await quiet.advance(100); }
+  assert.deepEqual(released, ["no_words"]);
+});
+
+test("diagnostics: what the microphone and the server last did, for a status line", async () => {
+  const t = await awakeAgent({ "voice/intent": NAV_ORDERS });
+  assert.equal(t.agent.diagnostics().results, 0);
+  t.mic().say("show my orders");
+  await t.advance(TURN);
+  const d = t.agent.diagnostics();
+  assert.equal(d.results, 1);
+  assert.equal(d.micOpen, false);                       // Genie is answering
+  assert.deepEqual([d.lastServer.path, d.lastServer.ok], ["voice/intent", true]);
+  assert.equal(typeof d.lastServer.ms, "number");
+  assert.equal(d.lastError, "");
 });
 
 // ───────── state machine ─────────

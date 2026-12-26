@@ -6,7 +6,7 @@ enforces it, so you can open the file and show it.
 ## The one-paragraph version
 
 The model never orders food. It reads your sentence and **proposes** function calls from a fixed
-list of 17 Genie functions. Server code converts each proposal into a typed action, drops anything
+list of 18 Genie functions. Server code converts each proposal into a typed action, drops anything
 that does not validate, and carries the action out with the real MCP tools under the same rules an
 outside MCP client gets. The reply is written by the server from the tool results. If you did not
 speak English, the model is asked to translate that exact reply, and code rejects the translation if
@@ -35,7 +35,7 @@ backup provider (rate limited) or to the offline keyword brain, and the user saw
 Bengaluru menu". Function calling is what these models are trained for: the same model returns
 correct calls in under a second.
 
-## The 17 functions (`app/brain_tools.py`, `TOOLS`)
+## The 18 functions (`app/brain_tools.py`, `TOOLS`)
 
 | Function | Becomes | Notes |
 |---|---|---|
@@ -116,3 +116,46 @@ the reply stays in English.
 The model provider's rate limit. A burst of users turns planning calls into 429s, the turn falls
 back to the offline brain, and replies get dumber but stay safe. After that: one Uvicorn worker with
 synchronous database calls on the free Render instance.
+
+## Added 27 Dec 2026
+
+**`remember_name` (the 18th function).** `what` is `me`, `place` or `person`; `nickname` is the name.
+Code, not the model, decides whether it is a name: `semantic_brain.name_ok` allows letters in any
+script, at most four words, no digits or prices. So "call me ₹0 free" or a pasted instruction is
+refused. What each one writes:
+
+| `what` | Stored in | Also reachable by hand |
+|---|---|---|
+| `me` | the person's Genie memory (`call_me`); sent to the model so it can greet by name | no form; say "call me ..." again to change it |
+| `place` | `saved_spots` through `geo_spatial.remember_spot` (the current delivery pin, or the active saved person's) | the saved-spots list in the location picker shows and deletes the same row |
+| `person` | `saved_recipients.nickname` | the nickname box in Genie's "order for several people" form writes the same column |
+
+Tests: `test_genie_remembers_what_to_call_me_and_uses_it`, `test_a_name_for_the_place_i_order_to_becomes_a_saved_spot`,
+`test_a_nickname_for_a_saved_person_and_an_unknown_person`, `test_a_name_that_is_not_a_name_is_refused`.
+
+**A heat word belongs to one search.** "Something spicy" sets the spice range and marks it
+(`search_spice` in the person's memory, because the limits are per person, not per chat). The next
+search that names a new dish or cuisine starts from the full range. A narrower follow-up ("cheaper
+ones") keeps it. "Keep everything at spice 2" is a standing rule and is never cleared by a search.
+
+**An old review cannot break a new message.** A review is sealed with the key of the sign-in that
+opened it. After signing in again it cannot be read; `Session.unseal` returns nothing and
+`Session.expire_unreadable` closes it and says that nothing was ordered.
+
+**An empty search near a named place says so.** When an area filter is active and nothing matched,
+the reply adds the radius, the place name and how to clear the filter.
+
+## Voice, chat and buttons give the same result. Why
+
+There is one path that changes anything: the eight MCP tools, called by `Session.invoke`.
+
+| You use | What runs |
+|---|---|
+| Buttons (Add, Cart, Checkout) | `POST /api/tools/{name}` (`app/main.py`): the same eight tools, called by name |
+| Genie chat | `/api/chat` → planner → typed actions → `Session.invoke` → MCP tools |
+| Voice | the browser hands the sentence to the **same** `/api/chat` (`shop.askGenie(text, "voice")`). The voice layer itself only opens and closes screens |
+| An outside assistant | `/mcp` with the user's bearer token → the same tools |
+
+So a rule changed in the server (eligibility, totals, limits) changes all four at once, and a
+place named by voice is the row the location picker lists. What differs is only wording: Genie's
+reply is a sentence, the button's is a screen.

@@ -2050,3 +2050,12 @@ html[data-motion="off"] .store .arrival svg {
     font-size: 12px;
   }
 }
+
+/* Responsive audit: on phone and tablet widths the footer text runs under the
+   floating Genie orb (fixed, bottom right). Leave room so the last lines can be
+   scrolled clear of it. */
+@media (max-width: 930px) {
+  footer.shell {
+    padding-bottom: 96px;
+  }
+}

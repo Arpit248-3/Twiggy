@@ -35,7 +35,12 @@ const NOTE: Record<string, string> = {
   heard_trimmed: "That was long, so I kept the first part.",
   thinking_timeout: "That took too long. Please say it again.",
   intent_unreachable: "I could not check that. Use the Approve or Decline button.",
+  mic_shared_off: "Live voice waves are off on this device so I can hear you. Please say that again.",
 };
+// A voice-level sound at the microphone (speech close to it is roughly 0.05 to 0.3).
+const VOICE_LEVEL = 0.06;
+// After this long in "thinking" the status line starts counting, so a slow answer never looks dead.
+const SLOW_AFTER_S = 3;
 
 // Voice focus: how long after the last close-to-the-mic sound a recognised sentence still counts.
 // Speech recognition delivers words a moment after they were spoken, so this must cover that delay.
@@ -44,6 +49,14 @@ const SILENT = { level: 0, bands: [] as number[] };
 function storedFocus(): boolean {
   try { return window.localStorage.getItem("twiggy.voiceFocus") === "1"; } catch { return false; }
 }
+// The wave meter is a second reader of the microphone. If it ever stopped speech recognition from
+// hearing on this device, it stays off until the tab is closed (or voice focus is turned on by hand).
+function storedMeterOff(): boolean {
+  try { return window.sessionStorage.getItem("twiggy.micMeterOff") === "1"; } catch { return false; }
+}
+function rememberMeterOff(off: boolean) {
+  try { if (off) window.sessionStorage.setItem("twiggy.micMeterOff", "1"); else window.sessionStorage.removeItem("twiggy.micMeterOff"); } catch { /* not remembered */ }
+}
 
 const CSS = `
 .vo{position:fixed;right:18px;bottom:18px;z-index:60;display:flex;flex-direction:column;align-items:flex-end;gap:8px;
@@ -51,7 +64,7 @@ const CSS = `
 .vo>*{pointer-events:auto}
 .vo-docked{position:static;flex-direction:row;align-items:center}
 .voiceOrbSlot{display:flex;align-items:center;margin-inline:auto 8px;order:1}
-.drawerHead>button[aria-label="Close panel"]{order:2}
+.drawerHead>button:not(.drawerSizeBtn){order:2}
 .vo-row{display:flex;align-items:center;gap:6px}
 .vo-orb{--ring:#8a8f9c;width:58px;height:58px;border-radius:50%;border:3px solid var(--ring);padding:0;cursor:pointer;
   display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,var(--surface,#231d2a),var(--bg,#100d16));
@@ -90,11 +103,13 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
   const [focusOn, setFocusOn] = useState(storedFocus);
   const meter = useRef<MicMeter | null>(null);
   const [meterOn, setMeterOn] = useState(false);   // false: no mic reading, the waves move on their own
+  const [meterOff, setMeterOff] = useState(storedMeterOff);
   const lastNear = useRef(0);
   const focusRef = useRef(focusOn);
   focusRef.current = focusOn;
   function chooseFocus(on: boolean) {
     setFocusOn(on);
+    if (on) { setMeterOff(false); rememberMeterOff(false); }   // asked for by hand: try the meter again
     try { window.localStorage.setItem("twiggy.voiceFocus", on ? "1" : "0"); } catch { /* not remembered */ }
   }
   // ── voice host: everything the agent knows about, and may do in, the app ──
@@ -118,6 +133,17 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
     near: () => {
       const m = meter.current;
       return !focusRef.current || !m || !m.running || performance.now() - lastNear.current < NEAR_WINDOW_MS;
+    },
+    // The recogniser cannot hear while the meter also reads the microphone: close the meter for good.
+    releaseMic: () => {
+      const m = meter.current;
+      if (!m || !m.running) return false;
+      m.stop();
+      meter.current = null;
+      setMeterOn(false);
+      setMeterOff(true);
+      rememberMeterOff(true);
+      return true;
     },
     runTask: (text) => shop.askGenie(text, "voice"),
     interrupt: () => shop.interruptGenie(),
@@ -154,7 +180,7 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
   }, [page]);
 
   // The meter runs only while it is needed: for the waves in voice mode, or for voice focus.
-  const wantMeter = snap.active && !snap.shield && (stage || focusOn);
+  const wantMeter = snap.active && !snap.shield && !meterOff && (stage || focusOn);
   useEffect(() => {
     if (!wantMeter) return;
     const m = createMicMeter();
@@ -162,14 +188,17 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
     lastNear.current = performance.now();
     void m.start().then((ok) => { if (meter.current === m) setMeterOn(ok); });
     const tick = window.setInterval(() => {
-      if (m.running && m.read().near) lastNear.current = performance.now();
+      if (!m.running) return;
+      const heard = m.read();
+      if (heard.near) lastNear.current = performance.now();
+      agent.noteSound(heard.level >= VOICE_LEVEL);   // lets the agent notice "sound but no words"
     }, 120);
     return () => {
       window.clearInterval(tick);
       m.stop();
       if (meter.current === m) { meter.current = null; setMeterOn(false); }
     };
-  }, [wantMeter]);
+  }, [agent, wantMeter]);
   useEffect(() => {
     meter.current?.setFocus(focusOn);
   }, [focusOn, wantMeter]);
@@ -184,6 +213,16 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
     else if (shop.genieCommand.cmd === "stop_listening") agent.stop();
     else if (shop.genieCommand.cmd === "start_listening") agent.start();
   }, [agent, shop.genieCommand.seq]);
+
+  // Seconds spent in "thinking": a slow server must look busy, not dead.
+  const [thinkingFor, setThinkingFor] = useState(0);
+  useEffect(() => {
+    setThinkingFor(0);
+    if (snap.state !== "thinking") return;
+    const began = performance.now();
+    const tick = window.setInterval(() => setThinkingFor(Math.round((performance.now() - began) / 1000)), 1000);
+    return () => window.clearInterval(tick);
+  }, [snap.state]);
 
   // What Genie last said: its own short lines (greetings, "opening your cart") or the chat's reply.
   const [said, setSaid] = useState("");
@@ -218,7 +257,11 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
   const langNext = LANGS[(langAt + 1) % LANGS.length];
   const switchLang = () => shop.uiCommand("set_language", langNext.code);
   // LABEL and NOTE hold the English text; they are translated here, at render, by state / note code.
-  const noteText = snap.note && NOTE[snap.note] ? t("voice.error." + snap.note, NOTE[snap.note]) : "";
+  const noteText = snap.note && NOTE[snap.note]
+    ? t("voice.error." + snap.note, NOTE[snap.note])
+    : snap.state === "thinking" && thinkingFor >= SLOW_AFTER_S
+      ? t("voice.note.working", "Still working on it \u00b7 {n} s", { n: thinkingFor })
+      : "";
   const status = snap.shield
     ? t("voice.shield_status", "Privacy shield \u00b7 mic paused")
     : noteText || t("voice.status." + snap.state, LABEL[snap.state]);

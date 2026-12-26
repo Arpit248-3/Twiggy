@@ -64,7 +64,9 @@ Your Render web service builds from the `Dockerfile` on the branch it watches (n
 
 1. Open the Render dashboard → your web service → **Events**. A new deploy starts within a minute of
    the push. If auto-deploy is off: **Manual Deploy → Deploy latest commit**.
-2. The build runs `npm ci` + `npm run build` for `web/`, then installs `requirements.txt`. No new
+2. The build runs `npm ci` + `npm run build` for `web/`, then installs `requirements.txt`. The
+   27 Dec update adds one npm package (`three`); it is in `package-lock.json`, so Render installs it
+   by itself. Commit **both** `web/package.json` and `web/package-lock.json`. Before that update: no new
    packages were added in this update, so the build time is unchanged.
 3. Wait for **Live**. Free instances sleep; the first request after a sleep takes about a minute.
 
@@ -131,3 +133,15 @@ within quota for a demo; watch for 429s in the Render logs under load.
 | Health is fine but Genie is "offline" | `MODEL_API_KEY` missing or wrong; check **Logs** for `planner_failed` |
 | 400 "Invalid host header" | add the exact hostname to `PUBLIC_HOSTS` (comma separated, no `https://`) |
 | Old page still shown | hard-refresh; Render serves the new `web/dist` only after the deploy is **Live** |
+
+## 6. The 27 Dec update on Render: what to expect
+
+- **No new environment variable. No database change.** Push, wait for Live, hard-refresh (Ctrl+F5).
+- Scripts and styles are now cached for a year by file name and the page itself is always
+  re-checked, so after a deploy one normal refresh shows the new version.
+- Check it is the new build: open the site, press F12 → Console, run
+  `typeof window.__genieVoice.diagnostics`. It must print `"function"`.
+- One throwaway eval user was created on your Render app on 26 Dec (with your permission) to measure
+  it: voice intent 2 to 4 s, chat 4 to 8.5 s, each tool call 0.5 to 0.8 s. It placed one simulated
+  order. Nothing else was touched.
+- Free Render instances sleep. Open the site a few minutes before a judge might, and keep the tab.

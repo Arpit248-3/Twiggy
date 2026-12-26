@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Compass, Crosshair, MapPin, Navigation, Route, Star, UtensilsCrossed } from "lucide-react";
 import { api, type CorridorSearchResult, type Shop } from "./Shop";
 import { ThemedSelect } from "./ThemedSelect";
-import { MapLocationPicker } from "./MapLocationPicker";
+import { MapLocationPicker } from "./lazyParts";
 import { tr, useT, useTNode } from "./i18n";
 
 interface CorridorPanelProps {

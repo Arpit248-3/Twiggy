@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./Shop";
 import { reportVoiceActivity } from "./voiceActivity";
-import { pickVoice, speechLocaleFor } from "./voiceAgentCore.js";
+import { pickVoice, speechChunks, speechLocaleFor } from "./voiceAgentCore.js";
 
 export const SPEECH_LOCALES: Record<string, string> = {
   auto: "en-IN",
@@ -169,6 +169,12 @@ export function useVoiceGenie({
     }
   }, []);
 
+  // The reply being read aloud: its token (a newer reply or a stop replaces it), the current
+  // piece's time limit, and the utterance itself.
+  const speakToken = useRef<object | null>(null);
+  const speakLimit = useRef<number | null>(null);
+  const liveUtterance = useRef<SpeechSynthesisUtterance | null>(null);
+
   const clearVoiceState = useCallback(() => {
     fromVoiceRef.current = false;
     lastTranscriptRef.current = "";
@@ -178,6 +184,10 @@ export function useVoiceGenie({
   }, []);
 
   const stopSpeaking = useCallback(() => {
+    speakToken.current = null;
+    if (speakLimit.current !== null) window.clearTimeout(speakLimit.current);
+    speakLimit.current = null;
+    liveUtterance.current = null;
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
@@ -358,24 +368,54 @@ export function useVoiceGenie({
         typeof SpeechSynthesisUtterance !== "undefined"
       ) {
         try {
-          const utter = new SpeechSynthesisUtterance(cleaned);
-          utter.lang = locale;
+          // Read in short pieces. Chrome stops a long utterance after about fifteen seconds and then
+          // never says it ended, which would leave "speaking" on and the orb's microphone closed.
+          // Every piece also has a time limit of its own, so one silent failure cannot strand it.
+          const parts = speechChunks(cleaned, 170);
+          const voices = window.speechSynthesis.getVoices();
           // `lang` alone is only a hint and many browsers ignore it: pick the installed voice.
-          const matching = pickVoice(window.speechSynthesis.getVoices(), locale);
-          if (matching) utter.voice = matching;
-          utter.onstart = () => setSpeaking(true);
-          utter.onend = () => {
+          const matching = pickVoice(voices, locale);
+          const token = {};
+          speakToken.current = token;
+          const finish = () => {
+            if (speakToken.current !== token) return;
+            speakToken.current = null;
+            liveUtterance.current = null;
             ownSpeechRef.current = false;
             setSpeaking(false);
           };
-          utter.onerror = () => {
-            ownSpeechRef.current = false;
-            setSpeaking(false);
+          let at = 0;
+          const next = () => {
+            if (speakToken.current !== token) return;      // stopped, or a newer reply took over
+            if (at >= parts.length || mutedRef.current) { finish(); return; }
+            const part = parts[at++];
+            const utter = new SpeechSynthesisUtterance(part);
+            utter.lang = locale;
+            if (matching) utter.voice = matching;
+            let settled = false;
+            const step = () => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(limit);
+              next();
+            };
+            utter.onend = step;
+            utter.onerror = step;
+            const limit = window.setTimeout(() => {
+              if (settled || speakToken.current !== token) return;
+              try { window.speechSynthesis.cancel(); } catch { /* nothing was playing */ }
+              step();
+            }, 4000 + part.length * 110);
+            speakLimit.current = limit;
+            liveUtterance.current = utter;   // held on purpose: a collected utterance may never report its end
+            window.speechSynthesis.speak(utter);
           };
           ownSpeechRef.current = true;
-          window.speechSynthesis.speak(utter);
+          setSpeaking(true);                 // at once, so the orb closes its microphone before the first word
+          next();
           return;
         } catch {
+          speakToken.current = null;
           ownSpeechRef.current = false;
           setSpeaking(false);
         }
