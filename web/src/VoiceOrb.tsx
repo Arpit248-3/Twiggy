@@ -167,7 +167,7 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
 
   // Voice mode opens when Genie is woken ("Hey Genie", "hello", or a tap) and nothing needs to be
   // looked at; it steps aside when a page (cart, orders, profile, sign-in) opens, so that page is visible.
-  const page = shop.panel !== "" && shop.panel !== "Genie";
+  const page = shop.panel !== "";
   const before = useRef(snap.state);
   useEffect(() => {
     const was = before.current;

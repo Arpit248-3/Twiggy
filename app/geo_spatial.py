@@ -736,6 +736,7 @@ async def _osm_city_bounded_lookup(
                 timeout=3.0,
             )
             if r.status_code == 200:
+                landmark_fallback = None
                 for feat in (r.json() or {}).get("features") or []:
                     coords = (feat.get("geometry") or {}).get("coordinates") or []
                     if len(coords) < 2:
@@ -745,10 +746,8 @@ async def _osm_city_bounded_lookup(
                         continue
                     props = feat.get("properties") or {}
                     ptype = _classify_osm_place_type(props, is_landmark_hint)
-                    if not is_landmark_hint and ptype == "landmark":
-                        continue
                     label = str(props.get("name") or props.get("district") or props.get("locality") or query).strip()
-                    return {
+                    hit = {
                         "label": label,
                         "display_name": ", ".join(
                             str(x) for x in (props.get("name"), props.get("street"), props.get("city")) if x
@@ -760,6 +759,12 @@ async def _osm_city_bounded_lookup(
                         "relation": "in_city_landmark" if ptype == "landmark" else "in_city_locality",
                         "source": "photon",
                     }
+                    if not is_landmark_hint and ptype == "landmark":
+                        landmark_fallback = landmark_fallback or hit
+                        continue
+                    return hit
+                if landmark_fallback:
+                    return landmark_fallback
         except Exception:
             pass
 
@@ -780,6 +785,7 @@ async def _osm_city_bounded_lookup(
                 timeout=3.0,
             )
             if r.status_code == 200:
+                landmark_fallback = None
                 for item in r.json() or []:
                     if "lat" not in item or "lon" not in item:
                         continue
@@ -787,11 +793,9 @@ async def _osm_city_bounded_lookup(
                     if not _in_city_bbox(lat, lng, active_city, bbox):
                         continue
                     ptype = _classify_osm_place_type(item, is_landmark_hint)
-                    if not is_landmark_hint and ptype == "landmark":
-                        continue
                     disp = str(item.get("display_name") or query)
                     short = str(item.get("name") or disp.split(",")[0]).strip() or query
-                    return {
+                    hit = {
                         "label": short,
                         "display_name": disp,
                         "lat": round(lat, 6),
@@ -801,6 +805,12 @@ async def _osm_city_bounded_lookup(
                         "relation": "in_city_landmark" if ptype == "landmark" else "in_city_locality",
                         "source": "nominatim",
                     }
+                    if not is_landmark_hint and ptype == "landmark":
+                        landmark_fallback = landmark_fallback or hit
+                        continue
+                    return hit
+                if landmark_fallback:
+                    return landmark_fallback
         except Exception:
             pass
     return None

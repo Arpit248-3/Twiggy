@@ -316,6 +316,7 @@ const langFamily = (code) => (code === "hinglish" ? "hi" : code);
 export function createVoiceAgent(env) {
   const supported = !!(env && env.Recognition);
   const tapToTalk = !!(env && env.tapToTalk);
+  const keepAwake = !!(env && env.keepAwake);
   const idleState = () => (tapToTalk ? "listening_wake" : "awake");
   const later = (fn, ms) => env.setTimeout(fn, ms);
   const cancel = (id) => { if (id !== null && id !== undefined) env.clearTimeout(id); };
@@ -508,6 +509,7 @@ export function createVoiceAgent(env) {
 
   function armIdle() {
     clearIdle();
+    if (keepAwake && !tapToTalk) return;
     idleTimer = later(() => {
       idleTimer = null;
       if (snap.active && snap.state === "awake" && !task) go("listening_wake");

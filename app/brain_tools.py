@@ -98,8 +98,11 @@ TOOLS = [
                      "not saved, save_details to add people to the address book",
                      enum=["list", "select", "back_to_me", "new_place", "save_details"]),
         name=_s("Person's name or nickname exactly as the user said it."),
+        nickname=_s("Optional short nickname to remember for this person across logins."),
         city=_s("City, one of vocabulary.cities if it matches."),
-        area=_s("Locality, address or landmark the user said."),
+        area=_s("Locality, address or famous landmark the user said."),
+        diet=_s("Recipient diet if mentioned", enum=["veg", "nonveg", "eggetarian", "jain", "vegan"]),
+        allergens=_l("Recipient allergies if mentioned."),
         phone=_s("Phone number the user gave.")),
     _fn("group_order", "Several people each with their own needs. One entry per person.",
         diners=dict(type="array", description="One per person", items=dict(type="object", properties=dict(
@@ -144,7 +147,11 @@ PLANNER_PROMPT = (
     "budget N) is update_profile. Wanting to order, place, confirm or pay is checkout; 'add X and order it' is "
     "cart add followed by checkout in the same answer. Another person or another "
     "city is recipient first, then the food. If the person is not in saved_people, use recipient new_place with "
-    "what was said. Several people with different needs is group_order. If the user only says a category (combo, "
+    "their name, nickname, city, landmark/area, diet and allergens. When ordering for a new friend or colleague "
+    "whose diet, allergies, max price or max ETA have not been stated yet, call recipient first and then ask_user "
+    "for their diet, allergies, budget cap and max ETA before suggesting dishes. Never suggest non-veg food for a "
+    "veg or jain diner; for non-veg diners prioritize non-veg first and suggest veg only if no non-veg fits. "
+    "Several people with different needs is group_order. If the user only says a category (combo, "
     "meal, something) still call plan_meal or find_food rather than asking. Use ask_user only when you cannot act. "
     "Never invent dishes, prices, places or approval. Set lang on every call: en, hi (Hindi in Devanagari), "
     "hinglish (Hindi in Latin letters), or the matching Indian language code."
@@ -326,8 +333,16 @@ def _convert(name, a):
         return [out] if any(v not in (None, []) for k, v in out.items() if k != "kind") else []
     if name == "recipient":
         op = a.get("operation")
-        who, city, area, phone = _text(a.get("name")), _text(a.get("city")), _text(a.get("area"), 240), _text(a.get("phone"), 20)
-        person = {k: v for k, v in dict(recipient_name=who, city=city, address=area, phone=phone).items() if v}
+        who, nick, city, area, phone = (
+            _text(a.get("name")), _text(a.get("nickname"), 60), _text(a.get("city")),
+            _text(a.get("area"), 240), _text(a.get("phone"), 20),
+        )
+        rdiet = _diet(a.get("diet"))
+        rallerg = _terms(a.get("allergens"), 12)
+        person = {k: v for k, v in dict(
+            recipient_name=who, nickname=nick, city=city, address=area, phone=phone,
+            diet=rdiet, allergens=rallerg or None,
+        ).items() if v}
         if op == "list":
             return [dict(kind="manage_recipients", operation="list")]
         if op == "back_to_me":

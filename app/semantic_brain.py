@@ -712,7 +712,7 @@ def why_empty(results,cart,label):
     return f'I could not find {what} on the {cart["city"]} menu ({limits_line(cart)}). Try another dish or cuisine?'
 
 
-def remember_search(results,uid,sort="relevance",exclude=()):
+def remember_search(results,uid,sort="relevance",exclude=(),prefer_diet=None):
     from .ml_bandit import Bandit
     from itertools import zip_longest
     with engine.connect() as db:
@@ -731,6 +731,9 @@ def remember_search(results,uid,sort="relevance",exclude=()):
     if sort != "relevance":
         rows.sort(key=lambda pair: {"cheapest":pair[1]["price"],"top_rated":-pair[1]["rating"],
                                     "fastest_eta":pair[1]["eta_min"]}[sort])
+    if prefer_diet == "nonveg":
+        # Asymmetric diet ranking: non-veg diners see non-veg options first; veg/egg serve only as fallback.
+        rows.sort(key=lambda pair: 0 if pair[1].get("veg_type") == "nonveg" else 1)
     saved=[]
     cities=geo_spatial.ensure_spatial_index()
     for menu,d in rows[:5]:
@@ -740,7 +743,7 @@ def remember_search(results,uid,sort="relevance",exclude=()):
         saved.append(dict(index=len(saved)+1,dish_id=d["id"],restaurant_id=rid,restaurant_name=menu["name"],
             locality_label=geo_spatial.format_coord_fallback(menu["city"],store["lat"],store["lng"]),
             on_time_prob=(d.get("eta_band") or {}).get("on_time_prob"),taste_dna_reason=reason,
-            **{k:d[k] for k in ("name","price","rating","spice_level","eta_min","eta_band")}))
+            **{k:d[k] for k in ("name","price","rating","spice_level","eta_min","eta_band","veg_type")}))
     return saved
 
 
@@ -792,7 +795,9 @@ async def execute(session,plan,ctx,request,turn):
             ids={s["id"] for s in geo_spatial.match_brand_or_shop(session.cart["city"],action.shop_name)["stores"]}
             results=[{**r,"restaurants":[m for m in r["restaurants"] if m["restaurant_id"] in ids]} for r in results]
         session.found=results
-        state["last_suggestions"]=remember_search(results,uid,action.sort_by,action.exclude_terms)
+        eff_diet=session.cart.get("diet")
+        prefer_diet="nonveg" if (eff_diet=="nonveg" and not action.diet_override) else None
+        state["last_suggestions"]=remember_search(results,uid,action.sort_by,action.exclude_terms,prefer_diet=prefer_diet)
         state["last_search"]=action.model_dump(exclude={"max_budget","deadline_minutes","recipient_hint","area_query","area_mode"})
 
     async def switch_recipient(body,label,resume_payload):
@@ -939,23 +944,45 @@ async def execute(session,plan,ctx,request,turn):
                         return
                     spot=None
                     if city and given.address:
-                        found=await geo_spatial.resolve_locality_in_city(given.address,city,uid=uid,allow_cross_city_fallback=False)
+                        found=await geo_spatial.resolve_locality_in_city(
+                            given.address,city,uid=uid,is_landmark_hint=True,allow_cross_city_fallback=False)
                         if found.get("lat") is not None and found.get("relation") not in ("unresolved","unsupported"):
                             spot=found
                     if spot:
-                        one=dict(label=who[:40],recipient_name=who,city=city,address=str(spot.get("label") or given.address)[:240],
-                                 lat=float(spot["lat"]),lng=float(spot["lng"]))
-                        async for event in switch_recipient(preferences.SessionRecipientRequest(
-                                mode="one_time",recipient=preferences.RecipientCreate(**one)),who,
-                                dict(request=dict(mode="one_time",recipient=one))):
-                            yield event
+                        has_pref=bool(given.diet or given.allergens)
+                        one=dict(label=(given.nickname or who)[:40],recipient_name=who,nickname=given.nickname,
+                                 landmark_hint=given.address[:120] if given.address else None,
+                                 city=city,address=str(spot.get("label") or given.address)[:240],
+                                 lat=float(spot["lat"]),lng=float(spot["lng"]),
+                                 diet=given.diet,allergens=list(given.allergens or []),
+                                 override_preferences=has_pref)
+                        if given.nickname:
+                            try:
+                                saved_res=await preferences.create_recipient(request,one)
+                                saved_id=saved_res["recipient"]["id"]
+                                async for event in switch_recipient(preferences.SessionRecipientRequest(
+                                        mode="saved",recipient_id=saved_id),f"{who} ({given.nickname})",
+                                        dict(request=dict(mode="saved",recipient_id=saved_id))):
+                                    yield event
+                            except Exception:
+                                async for event in switch_recipient(preferences.SessionRecipientRequest(
+                                        mode="one_time",recipient=preferences.RecipientCreate(**one)),who,
+                                        dict(request=dict(mode="one_time",recipient=one))):
+                                    yield event
+                        else:
+                            async for event in switch_recipient(preferences.SessionRecipientRequest(
+                                    mode="one_time",recipient=preferences.RecipientCreate(**one)),who,
+                                    dict(request=dict(mode="one_time",recipient=one))):
+                                yield event
+                        if not session.halted and not has_pref and not any(isinstance(a,Search) for a in plan.actions):
+                            yield session.say(f"Before I suggest food for {who}, what is their diet (veg/non-veg), any allergies, and max budget or delivery time?")
                     else:
-                        yield frame("recipient_prompt",name=who,city=city,area=given.address,
-                                    saved=[dict(id=p["id"],name=p["recipient_name"],city=p["city"]) for p in people])
+                        yield frame("recipient_prompt",name=who,nickname=given.nickname or "",city=city,area=given.address,
+                                    diet=given.diet or "",allergens=list(given.allergens or []),
+                                    saved=[dict(id=p["id"],name=p["recipient_name"],nickname=p.get("nickname"),city=p["city"]) for p in people])
                         where=f'Where in {city} should it go?' if city else f'Which city and area is {who} in?'
                         known=f' I do not have {who} saved'+(f' (saved: {names})' if people else '')+'.' if action.operation=="select_for_order" else ""
-                        yield session.say((known+" "+where+" Tell me the area or a landmark. If I cannot place it, drop a pin on "
-                                           "the map or paste a Google Maps link in Recipients.").strip())
+                        yield session.say((known+" "+where+" Tell me a famous landmark or area ? you can also set their nickname, diet and allergies right on screen, or drop a pin on the map.").strip())
                         return
             else:
                 yield session.say(manage(state,action))
@@ -1016,6 +1043,8 @@ async def execute(session,plan,ctx,request,turn):
             picks=state["last_suggestions"]
             label=" or ".join(action.queries or ([action.query] if action.query else []))+(" "+action.cuisine if action.cuisine else "")
             label=(label.strip()+(" without "+", ".join(action.exclude_terms) if action.exclude_terms else "")).strip()
+            if picks and session.cart.get("diet")=="nonveg" and not action.diet_override and not any(p.get("veg_type")=="nonveg" for p in picks):
+                notes.append("No non-veg options matched those limits, so here are the best veg/egg picks within your budget and ETA.")
             body=listing(picks[:shown],label)+f' ({limits_line(session.cart)})' if picks else why_empty(session.found,session.cart,label)
             fence=session.active_area_fence
             if not picks and fence and fence.get("city")==session.cart["city"]:

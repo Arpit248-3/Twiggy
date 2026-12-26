@@ -208,6 +208,8 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   const [recipientPrompt,setRecipientPrompt]=useState<RecipientSwitchPrompt|null>(null);
   const [showOneTimeForm,setShowOneTimeForm]=useState(false);
   const [recipName,setRecipName]=useState("");
+  const [recipNickname,setRecipNickname]=useState("");
+  const [recipSavePermanent,setRecipSavePermanent]=useState(true);
   const [recipLabel,setRecipLabel]=useState("Friend");
   const [recipAddress,setRecipAddress]=useState("");
   const [recipLat,setRecipLat]=useState("18.5204");
@@ -351,7 +353,10 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
                   saved_matches:(event.saved||[]).map((p:{id:string,name:string,city:string})=>({id:p.id,label:p.name,recipient_name:p.name,city:p.city}))});
                 setShowOneTimeForm((event.saved||[]).length===0);
                 if(event.name&&event.name!=="them")setRecipName(event.name);
+                if(event.nickname)setRecipNickname(event.nickname);
                 if(event.area)setRecipAddress(event.area);
+                if(event.diet){setRecipDiet(event.diet);setRecipOverridePref(true);}
+                if(Array.isArray(event.allergens)&&event.allergens.length){setRecipAllergens(event.allergens);setRecipOverridePref(true);}
                 setRecipClearCart((cart?.lines.length||0)>0);
                 {
                   const pin=cityPins[event.city];
@@ -1048,25 +1053,32 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
       {showOneTimeForm&&<form className="recipientForm" onSubmit={e=>{
         e.preventDefault();
         const reqCity=recipientPrompt.requested_city;
-        void shop.switchRecipient({
-          mode:"one_time",
-          clear_cross_city_cart:recipClearCart,
-          recipient:{
-            recipient_name:recipName.trim(),
-            label:recipLabel,
-            city:reqCity,
-            address:recipAddress.trim(),
-            lat:Number(recipLat),
-            lng:Number(recipLng),
-            diet:recipOverridePref?(recipDiet||null):null,
-            allergens:recipOverridePref?recipAllergens:[],
-            custom_allergens:[],
-            override_preferences:recipOverridePref,
-          },
-        }).then(()=>{setRecipientPrompt(null);setShowOneTimeForm(false);setNotice(tr("switch.done","Switched delivery to {name} in {city}. Home profile untouched.",{name:recipName.trim(),city:reqCity}))});
+        const payload={
+          recipient_name:recipName.trim(),
+          nickname:recipNickname.trim()||null,
+          landmark_hint:recipAddress.trim()||null,
+          label:recipLabel,
+          city:reqCity,
+          address:recipAddress.trim(),
+          lat:Number(recipLat),
+          lng:Number(recipLng),
+          diet:recipOverridePref?(recipDiet||null):null,
+          allergens:recipOverridePref?recipAllergens:[],
+          custom_allergens:[],
+          override_preferences:recipOverridePref,
+        };
+        const finish=()=>{
+          setRecipientPrompt(null);setShowOneTimeForm(false);
+          setNotice(tr("switch.done","Switched delivery to {name} in {city}. Home profile untouched.",{name:recipNickname.trim()||recipName.trim(),city:reqCity}));
+        };
+        const saveFirst=recipSavePermanent||Boolean(recipNickname.trim());
+        void (saveFirst?shop.createRecipient(payload).catch(()=>{}):Promise.resolve())
+          .then(()=>shop.switchRecipient({mode:"one_time",clear_cross_city_cart:recipClearCart,recipient:payload}))
+          .then(finish);
       }}>
         <div className="pair">
           <label>{t("switch.name","Name")}<input required value={recipName} onChange={e=>setRecipName(e.target.value)} maxLength={80} placeholder={t("switch.name_placeholder","e.g. Aarav")}/></label>
+          <label>{t("switch.nickname","Nickname (remembered)")}<input value={recipNickname} onChange={e=>setRecipNickname(e.target.value)} maxLength={60} placeholder={t("switch.nickname_placeholder","e.g. Chhotu, Bro")}/></label>
           <label>{t("switch.tag","Tag")}
             <ThemedSelect label={t("switch.rel_aria","Recipient relationship")} value={recipLabel} onChange={setRecipLabel}
               options={["Friend","Family","Colleague","Partner","Other"].map(x=>({value:x,label:t("rel."+x.toLowerCase(),x)}))}/>
@@ -1091,6 +1103,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
           <label>{t("common.lat","Lat")}<input type="number" step="any" required value={recipLat} onChange={e=>{setRecipLat(e.target.value);setRecipServiceable(true)}}/></label>
           <label>{t("common.lng","Lng")}<input type="number" step="any" required value={recipLng} onChange={e=>{setRecipLng(e.target.value);setRecipServiceable(true)}}/></label>
         </div>
+        <label className="checkInline"><input type="checkbox" checked={recipSavePermanent} onChange={e=>setRecipSavePermanent(e.target.checked)}/> {t("switch.save_recipient","Save friend & nickname to my account for future logins")}</label>
         <label className="checkInline"><input type="checkbox" checked={recipOverridePref} onChange={e=>setRecipOverridePref(e.target.checked)}/> {t("switch.use_recipient_prefs","Use recipient diet and additional allergies")}</label>
         {recipOverridePref&&<>
           <label>{t("switch.recipient_diet","Recipient diet")}

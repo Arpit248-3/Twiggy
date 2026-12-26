@@ -57,9 +57,10 @@ function browserEnv(): VoiceEnv {
       }
     },
     lang: voiceLangFor(getLang()),
-    eotMs: 800,
-    eotShortMs: 450,
+    eotMs: 1800,
+    eotShortMs: 900,
     tapToTalk: IS_MOBILE_BROWSER,
+    keepAwake: true,
     setTimeout: (fn: () => void, ms: number) => window.setTimeout(fn, ms),
     clearTimeout: (id: unknown) => window.clearTimeout(id as number),
     playAudio: (base64: string, codec: string) =>
