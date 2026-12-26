@@ -26,6 +26,7 @@ import binascii
 import json
 import os
 from collections.abc import Mapping
+from contextlib import asynccontextmanager
 from typing import Literal
 
 import httpx
@@ -98,6 +99,40 @@ def plan_meta(transcript, pending_workflow=None):
     return lang, tone, intent
 
 
+# --- Shared HTTP client pool (mock-safe for tests, closed on FastAPI shutdown) -------------
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+_HTTP_POOLS: dict[tuple[int, float], httpx.AsyncClient] = {}
+
+
+@asynccontextmanager
+async def _http_client(timeout: float):
+    if httpx.AsyncClient is not _REAL_ASYNC_CLIENT:
+        async with httpx.AsyncClient(timeout=timeout, trust_env=False) as http:
+            yield http
+        return
+    loop = asyncio.get_running_loop()
+    key = (id(loop), float(timeout))
+    client = _HTTP_POOLS.get(key)
+    if client is None or client.is_closed:
+        client = _REAL_ASYNC_CLIENT(
+            timeout=timeout, trust_env=False,
+            limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+        )
+        _HTTP_POOLS[key] = client
+    yield client
+
+
+async def close_http_clients() -> None:
+    clients = list(_HTTP_POOLS.values())
+    _HTTP_POOLS.clear()
+    for client in clients:
+        if not client.is_closed:
+            try:
+                await client.aclose()
+            except Exception:
+                pass
+
+
 # --- LLM: one small structured call ----------------------------------------------------------
 async def _llm_json(system: str, payload: dict, max_tokens: int = INTENT_MAX_TOKENS) -> dict | None:
     """Ask the configured model for one JSON object. Returns None on any failure (caller falls back),
@@ -117,7 +152,7 @@ async def _llm_json_providers(genie, system: str, payload: dict, max_tokens: int
     if fallback:
         providers.append(fallback)
     user = json.dumps(payload, ensure_ascii=False)
-    async with httpx.AsyncClient(timeout=LLM_TIMEOUT_S, trust_env=False) as http:
+    async with _http_client(LLM_TIMEOUT_S) as http:
         for prov in providers:
             headers = {"Authorization": "Bearer " + prov["api_key"]}
             try:
@@ -125,6 +160,8 @@ async def _llm_json_providers(genie, system: str, payload: dict, max_tokens: int
                     body = {"model": prov["model"], "max_tokens": max_tokens, "temperature": 0,
                             "messages": [{"role": "system", "content": system},
                                          {"role": "user", "content": user}]}
+                    if os.getenv("MODEL_REASONING_EFFORT") and prov["name"] == "primary":
+                        body["reasoning_effort"] = os.environ["MODEL_REASONING_EFFORT"]
                     resp = await http.post(prov["base_url"] + "/chat/completions", headers=headers, json=body)
                     resp.raise_for_status()
                     raw = resp.json()["choices"][0]["message"].get("content") or ""
@@ -387,8 +424,8 @@ async def voice_wake(request: Request, body: WakeRequest):
     lang = (body.current_lang and next((c for c in LANG_ROOT if LANG_ROOT[c] == body.current_lang), None)) \
         or detect_language(heard)
     greeting, tone = GREETINGS.get(lang, GREETINGS["en-IN"]), "friendly"
-    if heard and not planner.hostile_message(heard):
-        # With a model key the greeting mirrors the user's own language and mood.
+    if heard and os.getenv("VOICE_LLM_WAKE", "0") == "1" and not planner.hostile_message(heard):
+        # Instant localized greeting by default; set VOICE_LLM_WAKE=1 to rephrase via LLM.
         obj = await _llm_json(vi.LLM_SYSTEM, vi.llm_user_payload(heard, False, "none"),
                               max_tokens=WAKE_MAX_TOKENS)
         decision = vi.parse_llm_decision(obj) if obj is not None else None

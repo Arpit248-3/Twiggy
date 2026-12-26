@@ -318,6 +318,8 @@ export function createVoiceAgent(env) {
   const later = (fn, ms) => env.setTimeout(fn, ms);
   const cancel = (id) => { if (id !== null && id !== undefined) env.clearTimeout(id); };
   const clock = () => (env.now ? env.now() : Date.now());
+  const eotMs = (env && typeof env.eotMs === "number" && env.eotMs > 0) ? env.eotMs : EOT_MS;
+  const eotShortMs = (env && typeof env.eotShortMs === "number" && env.eotShortMs > 0) ? env.eotShortMs : EOT_SHORT_MS;
 
   let host = NO_HOST;
   let snap = {
@@ -573,12 +575,12 @@ export function createVoiceAgent(env) {
       }
       if (buf.since === null) buf.since = clock();
       set({ heard, reply: "" });
-      armEot(w.wakeOnly ? EOT_SHORT_MS : EOT_MS);
+      armEot(w.wakeOnly ? eotShortMs : eotMs);
     } else {
       if (buf.since === null) buf.since = clock();
       clearIdle();                                     // mid-sentence is not "quiet"
       set({ heard });
-      armEot(shortAnswer(heard) ? EOT_SHORT_MS : EOT_MS);
+      armEot(shortAnswer(heard) ? eotShortMs : eotMs);
     }
     if (heard.length >= TURN_MAX_CHARS || clock() - buf.since >= TURN_MAX_MS) endTurn(true);
   }

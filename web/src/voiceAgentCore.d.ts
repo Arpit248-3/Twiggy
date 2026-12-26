@@ -116,6 +116,8 @@ export interface VoiceEnv {
   clearTimeout(id: unknown): void;
   now?: () => number;
   lang?: string;
+  eotMs?: number;
+  eotShortMs?: number;
   playAudio?: (base64: string, codec: string) => Promise<void>;
   stopAudio?: () => void;
 }

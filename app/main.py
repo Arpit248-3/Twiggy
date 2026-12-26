@@ -139,6 +139,9 @@ async def lifespan(app):
     finally:
         task.cancel()
         await asyncio.gather(task,return_exceptions=True)
+        from . import genie as _genie_mod
+        await voice_os.close_http_clients()
+        await _genie_mod.close_http_clients()
 
 
 app = FastAPI(lifespan=lifespan)

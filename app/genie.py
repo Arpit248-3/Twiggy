@@ -8,6 +8,7 @@ import os
 import re
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
@@ -32,6 +33,37 @@ from . import semantic_brain as brain
 PROMPT_VERSION = "twiggy-v3"
 IST = timezone(timedelta(hours=5,minutes=30))
 log = logging.getLogger("twiggy.genie")
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+_HTTP_POOLS: dict[tuple[int, float], httpx.AsyncClient] = {}
+
+
+@asynccontextmanager
+async def _http_client(timeout: float):
+    if httpx.AsyncClient is not _REAL_ASYNC_CLIENT:
+        async with httpx.AsyncClient(timeout=timeout, trust_env=False) as http:
+            yield http
+        return
+    loop = asyncio.get_running_loop()
+    key = (id(loop), float(timeout))
+    client = _HTTP_POOLS.get(key)
+    if client is None or client.is_closed:
+        client = _REAL_ASYNC_CLIENT(
+            timeout=timeout, trust_env=False,
+            limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+        )
+        _HTTP_POOLS[key] = client
+    yield client
+
+
+async def close_http_clients() -> None:
+    clients = list(_HTTP_POOLS.values())
+    _HTTP_POOLS.clear()
+    for client in clients:
+        if not client.is_closed:
+            try:
+                await client.aclose()
+            except Exception:
+                pass
 MAX_TOOL_CALLS = 24  # one turn may carry several actions (profile, recipient, several searches, cart)
 YES_WORDS = {"yes","confirm","approve","haan","ha","haa","han"}
 NO_WORDS = {"no","wait","not yet","nahi","ruko","mat karo"}
@@ -575,7 +607,7 @@ class Session:
         if fb:
             providers.append(fb)
         msgs = [{"role": "system", "content": prompt}, {"role": "user", "content": text}]
-        async with httpx.AsyncClient(timeout=6, trust_env=False) as http:
+        async with _http_client(6) as http:
             for idx, prov in enumerate(providers):
                 headers = {"Authorization": "Bearer " + prov["api_key"]}
                 base = prov["base_url"]
@@ -584,6 +616,8 @@ class Session:
                     try:
                         if prov["format"] == "chat_completions":
                             payload = {"model": model, "messages": msgs, "max_tokens": 160, "temperature": 0}
+                            if os.getenv("MODEL_REASONING_EFFORT") and prov["name"] == "primary":
+                                payload["reasoning_effort"] = os.environ["MODEL_REASONING_EFFORT"]
                             resp = await http.post(base + "/chat/completions", headers=headers, json=payload)
                             resp.raise_for_status()
                             self.usage.append(tokens(resp.json(),prov))
@@ -650,7 +684,7 @@ class Session:
         messages=[{"role":"developer","content":prompt},{"role":"developer","content":json.dumps(snapshot,ensure_ascii=False)},
                   {"role":"user","content":raw}]
         tools=[dict(type="function",strict=False,**t) for t in TOOLS]
-        async with httpx.AsyncClient(timeout=8,trust_env=False) as http:
+        async with _http_client(8) as http:
             self.mode="plan"
             try:
                 step=await self._llm_step(http,messages,tools,True)
@@ -693,7 +727,7 @@ class Session:
                   {"role":"user","content":"Target language: "+LANG_NAMES[tag]+"\nAssistant message:\n"+result}]
         template=self.reply
         try:
-            async with httpx.AsyncClient(timeout=6,trust_env=False) as http:
+            async with _http_client(6) as http:
                 self.mode="narrate"
                 await self._llm_step(http,messages,[],True)
         except Exception as exc:
@@ -1530,7 +1564,7 @@ class Session:
         tools=[dict(type="function",name=t.name,description=t.description,parameters=t.inputSchema,strict=False)
                for t in self.registry.values() if t.name in ALLOWED]
         defer_text=reply_lang!="en" and bhashini_configured()
-        async with httpx.AsyncClient(timeout=15,trust_env=False) as http:
+        async with _http_client(15) as http:
             for step in range(8):
                 if step==0 and self.compat_step:
                     (calls,assistant_msg,streamed),messages=self.compat_step
