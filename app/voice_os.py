@@ -147,7 +147,11 @@ async def _llm_json(system: str, payload: dict, max_tokens: int = INTENT_MAX_TOK
 
 
 async def _llm_json_providers(genie, system: str, payload: dict, max_tokens: int) -> dict | None:
-    providers = [genie._primary_provider()]
+    providers = []
+    fast = genie._fast_provider()
+    if fast:
+        providers.append(fast)
+    providers.append(genie._primary_provider())
     fallback = genie._fallback_provider()
     if fallback:
         providers.append(fallback)
@@ -160,7 +164,8 @@ async def _llm_json_providers(genie, system: str, payload: dict, max_tokens: int
                     body = {"model": prov["model"], "max_tokens": max_tokens, "temperature": 0,
                             "messages": [{"role": "system", "content": system},
                                          {"role": "user", "content": user}]}
-                    if os.getenv("MODEL_REASONING_EFFORT") and prov["name"] == "primary":
+                    if os.getenv("MODEL_REASONING_EFFORT") and (
+                            prov["name"] == "primary" or prov["model"].casefold().startswith("gemini-")):
                         body["reasoning_effort"] = os.environ["MODEL_REASONING_EFFORT"]
                     resp = await http.post(prov["base_url"] + "/chat/completions", headers=headers, json=body)
                     resp.raise_for_status()
@@ -207,7 +212,7 @@ async def transcribe(audio_base64: str, mime: str, source_lang: str = "hi",
     groq_key = os.getenv("GROQ_API_KEY")
     if groq_key:
         try:
-            async with httpx.AsyncClient(timeout=STT_TIMEOUT_S, trust_env=False) as http:
+            async with _http_client(STT_TIMEOUT_S) as http:
                 resp = await http.post(
                     GROQ_STT_URL,
                     headers={"Authorization": "Bearer " + groq_key},
@@ -237,7 +242,7 @@ async def synthesize(text: str, language: str = "en-IN", gender: str = "female")
     sarvam_key = os.getenv("SARVAM_API_KEY")
     if sarvam_key:
         try:
-            async with httpx.AsyncClient(timeout=TTS_TIMEOUT_S, trust_env=False) as http:
+            async with _http_client(TTS_TIMEOUT_S) as http:
                 resp = await http.post(
                     SARVAM_TTS_URL,
                     headers={"api-subscription-key": sarvam_key},

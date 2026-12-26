@@ -217,6 +217,30 @@ def _fallback_provider()->dict|None:
     return {"name":"fallback","api_key":key,"model":model,"base_url":base,"format":"chat_completions"}
 
 
+def _fast_provider()->dict|None:
+    model=os.getenv("VOICE_INTENT_MODEL","").strip()
+    if not model:
+        return None
+    explicit_key=os.getenv("VOICE_INTENT_API_KEY","").strip()
+    explicit_base=os.getenv("VOICE_INTENT_BASE_URL","").strip().rstrip("/")
+    if explicit_key:
+        default_base=("https://generativelanguage.googleapis.com/v1beta/openai"
+                      if model.casefold().startswith("gemini-") else "https://api.openai.com/v1")
+        base=explicit_base or default_base
+        return {"name":"fast","api_key":explicit_key,"model":model,"base_url":base,"format":api_format(base)}
+    groq_key=os.getenv("GROQ_API_KEY","").strip()
+    if groq_key and not model.casefold().startswith(("gemini-","gpt-")):
+        base=explicit_base or "https://api.groq.com/openai/v1"
+        return {"name":"fast","api_key":groq_key,"model":model,"base_url":base,"format":"chat_completions"}
+    primary_key=os.getenv("MODEL_API_KEY","").strip()
+    if not primary_key:
+        return None
+    default_base=("https://generativelanguage.googleapis.com/v1beta/openai"
+                  if model.casefold().startswith("gemini-") else _primary_provider()["base_url"])
+    base=explicit_base or default_base
+    return {"name":"fast","api_key":primary_key,"model":model,"base_url":base,"format":api_format(base)}
+
+
 def fallback_configured()->bool:
     return _fallback_provider() is not None
 
@@ -541,7 +565,8 @@ class Session:
                     payload["response_format"]={"type":"json_object"}
             elif self.mode=="narrate":
                 payload.update(temperature=0,max_tokens=500)
-            if self.mode and os.getenv("MODEL_REASONING_EFFORT") and provider["name"]=="primary":
+            if self.mode and os.getenv("MODEL_REASONING_EFFORT") and (
+                    provider["name"]=="primary" or provider["model"].casefold().startswith("gemini-")):
                 payload["reasoning_effort"]=os.environ["MODEL_REASONING_EFFORT"]
             resp=await http.post(base+"/chat/completions",headers=headers,json=payload)
             resp.raise_for_status()
@@ -726,15 +751,25 @@ class Session:
         messages=[{"role":"developer","content":NARRATOR_PROMPT},
                   {"role":"user","content":"Target language: "+LANG_NAMES[tag]+"\nAssistant message:\n"+result}]
         template=self.reply
+        prev_provider=self.provider
+        fast=_fast_provider()
         try:
             async with _http_client(6) as http:
                 self.mode="narrate"
-                await self._llm_step(http,messages,[],True)
+                if fast:
+                    try:
+                        await self._call_provider(http,fast,messages,[],True)
+                    except Exception:
+                        self.reply=template
+                        await self._llm_step(http,messages,[],True)
+                else:
+                    await self._llm_step(http,messages,[],True)
         except Exception as exc:
             log.warning("narration_failed type=%s",type(exc).__name__)
             self.reply=template
             return replies
         finally:
+            self.provider=prev_provider
             self.mode=None
         text,self.reply=" ".join(self.reply.replace("*","").split()),template
         problem=narration_problem(text,result)
