@@ -118,6 +118,7 @@ export interface VoiceEnv {
   lang?: string;
   eotMs?: number;
   eotShortMs?: number;
+  tapToTalk?: boolean;
   playAudio?: (base64: string, codec: string) => Promise<void>;
   stopAudio?: () => void;
 }

@@ -315,6 +315,8 @@ const langFamily = (code) => (code === "hinglish" ? "hi" : code);
 
 export function createVoiceAgent(env) {
   const supported = !!(env && env.Recognition);
+  const tapToTalk = !!(env && env.tapToTalk);
+  const idleState = () => (tapToTalk ? "listening_wake" : "awake");
   const later = (fn, ms) => env.setTimeout(fn, ms);
   const cancel = (id) => { if (id !== null && id !== undefined) env.clearTimeout(id); };
   const clock = () => (env.now ? env.now() : Date.now());
@@ -358,7 +360,7 @@ export function createVoiceAgent(env) {
   function micWanted() {
     return snap.active && !destroyed && !snap.shield && !ownSpeaking
       && !host.genieSpeaking && !host.genieMic
-      && (snap.state === "listening_wake" || snap.state === "awake");
+      && (tapToTalk ? snap.state === "awake" : (snap.state === "listening_wake" || snap.state === "awake"));
   }
 
   function nextBackoff() {
@@ -409,7 +411,7 @@ export function createVoiceAgent(env) {
     try { r = new env.Recognition(); } catch (e) { deactivate("stt_unavailable"); return; }
     let finalsSeen = 0;           // results of THIS session already taken as final (never taken twice)
     r.lang = snap.lang;
-    r.continuous = true;
+    r.continuous = !tapToTalk;
     r.interimResults = true;      // interim words tell us the user is still talking (end-of-turn detection)
     r.maxAlternatives = 1;
     r.onresult = (e) => {
@@ -438,6 +440,12 @@ export function createVoiceAgent(env) {
       if (buf && buf.interim) { buf.text = joinText(buf.text, buf.interim); buf.interim = ""; }
       if (clock() - recStartedAt > 4000) backoff = 0;   // it ran fine; this is a routine timeout
       quickEnds = !gotResult && clock() - recStartedAt <= 4000 ? quickEnds + 1 : 0;
+      if (tapToTalk) {
+        const captured = buf ? joinText(buf.text, buf.interim) : "";
+        if (captured) { endTurn(false); return; }
+        if (snap.active && snap.state === "awake") go("listening_wake");
+        return;
+      }
       if (quickEnds >= MIC_QUICK_ENDS) { quickEnds = 0; releaseShared("mic_restarts"); }
       if (micWanted()) scheduleRec(nextBackoff());
     };
@@ -459,7 +467,7 @@ export function createVoiceAgent(env) {
     try { r.onresult = null; r.onerror = null; r.onend = null; r.abort(); } catch (e) { /* already stopped */ }
   }
 
-  function syncMic() {
+  function syncMic(immediate) {
     if (!micWanted()) {
       // The mic is being closed under the user (Genie started speaking, its own mic button, the
       // privacy shield ...): whatever was half heard is dropped, never sent later.
@@ -468,7 +476,9 @@ export function createVoiceAgent(env) {
       return;
     }
     if (rec || restartTimer !== null) return;
-    scheduleRec(Math.max(0, AFTER_ABORT_MS - (clock() - lastAbortAt)));
+    const wait = Math.max(0, AFTER_ABORT_MS - (clock() - lastAbortAt));
+    if (immediate && wait === 0) startRec();
+    else scheduleRec(wait);
   }
 
   function onRecError(code) {
@@ -504,7 +514,7 @@ export function createVoiceAgent(env) {
     }, AWAKE_IDLE_MS);
   }
 
-  function go(state) {
+  function go(state, immediate) {
     if (state !== snap.state) dropTurn();
     if (state === "awake") armIdle(); else clearIdle();
     // "thinking" is always bounded: a request that is never answered, or an app that stays busy
@@ -517,12 +527,12 @@ export function createVoiceAgent(env) {
         turn += 1;
         stopTask();
         set({ note: "thinking_timeout" });
-        go(snap.active ? "awake" : "dormant");
+        go(snap.active ? idleState() : "dormant");
       }, THINKING_MAX_MS);
     }
-    if (state === "listening_wake" || state === "dormant") question = null;
+    if (state === "dormant" || (!tapToTalk && state === "listening_wake")) question = null;
     set({ state });
-    syncMic();
+    syncMic(!!immediate);
   }
 
   function deactivate(note) {
@@ -759,7 +769,7 @@ export function createVoiceAgent(env) {
         return;
       }
     }
-    go("awake");
+    go(idleState());
   }
 
   function answerQuestion(text) {
@@ -793,10 +803,10 @@ export function createVoiceAgent(env) {
     task = { sawBusy: false, sawSpeech: false };
     cancel(thinkTimer); thinkTimer = null;          // Genie's own work gets a full allowance
     go("thinking");
-    try { run(); } catch (e) { stopTask(); go("awake"); return; }
+    try { run(); } catch (e) { stopTask(); go(idleState()); return; }
     taskStartTimer = later(() => {
       taskStartTimer = null;
-      if (task && !task.sawBusy) { stopTask(); if (snap.active) go("awake"); }
+      if (task && !task.sawBusy) { stopTask(); if (snap.active) go(idleState()); }
     }, TASK_START_MS);
     watchTask();
   }
@@ -856,7 +866,8 @@ export function createVoiceAgent(env) {
     const proceed = () => {
       if (my !== turn) return;
       if (afterwards) afterwards();
-      if (nextState === "awake" && !afterwards) turnDone(my); else go(snap.active ? nextState : "dormant");
+      if (nextState === "awake" && !afterwards) turnDone(my);
+      else go(snap.active ? (tapToTalk && nextState === "awake" ? "listening_wake" : nextState) : "dormant");
     };
     set({ reply: text || "" });
     if (!text || snap.muted) { proceed(); return; }
@@ -903,7 +914,7 @@ export function createVoiceAgent(env) {
     if (!supported) { set({ note: "unsupported" }); return; }
     backoff = 0;
     set({ active: true, note: "", heard: "", reply: "" });
-    go("listening_wake");
+    go(tapToTalk ? "awake" : "listening_wake", tapToTalk);
   }
 
   function interrupt() {
@@ -911,16 +922,17 @@ export function createVoiceAgent(env) {
     cancelSpeech();
     stopTask();
     try { host.interrupt(); } catch (e) { /* host problem: stay usable */ }
-    if (snap.active) go("awake");
+    if (snap.active) go("awake", tapToTalk);
   }
 
   function wakeNow() {
     if (!snap.active) start();
     if (!snap.active) return;
+    if (tapToTalk && snap.state === "awake") return;
     turn += 1;
     cancelSpeech();
     stopTask();
-    go("awake");
+    go("awake", tapToTalk);
   }
 
   function toggle() {

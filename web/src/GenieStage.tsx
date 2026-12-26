@@ -132,6 +132,8 @@ export interface GenieStageProps {
    * Optional. Change this value to lift the stage back above a dialog that opened after it
    * (dialogs stack in the order they were opened). Pass, for example, the open panel's name.
    */
+  /** Mobile Chrome tap-to-talk mode: standby waits for a tap rather than a wake word. */
+  tapToTalk?: boolean;
   stackKey?: unknown;
 }
 
@@ -173,7 +175,7 @@ function motionOff(): boolean {
 export function GenieStage(props: GenieStageProps) {
   const {
     open, state, heard, reply, note, steps, read, muted, focusOn, langLabel,
-    onOrb, onMinimize, onStop, onMute, onLang, onFocus, onType, children, stackKey,
+    onOrb, onMinimize, onStop, onMute, onLang, onFocus, onType, children, tapToTalk = false, stackKey,
   } = props;
   const t = useT();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -268,7 +270,7 @@ export function GenieStage(props: GenieStageProps) {
 
   const status: Record<StageState, string> = {
     dormant: t("stage.status.dormant", "Genie is resting"),
-    listening_wake: t("stage.status.wake", "Say \u201cHey Genie\u201d"),
+    listening_wake: tapToTalk ? t("stage.status.tap", "Tap Genie to speak") : t("stage.status.wake", "Say \u201cHey Genie\u201d"),
     awake: t("stage.status.awake", "Listening\u2026"),
     thinking: t("stage.status.thinking", "Thinking\u2026"),
     speaking: t("stage.status.speaking", "Speaking\u2026"),
@@ -276,7 +278,7 @@ export function GenieStage(props: GenieStageProps) {
   };
   const orbAction: Record<StageState, string> = {
     dormant: t("stage.orb.start", "Tap Genie to start"),
-    listening_wake: t("stage.orb.stop", "Tap Genie to stop listening"),
+    listening_wake: tapToTalk ? t("stage.orb.tap", "Tap Genie to speak") : t("stage.orb.stop", "Tap Genie to stop listening"),
     awake: t("stage.orb.stop", "Tap Genie to stop listening"),
     thinking: t("stage.orb.interrupt", "Tap Genie to interrupt"),
     speaking: t("stage.orb.interrupt", "Tap Genie to interrupt"),

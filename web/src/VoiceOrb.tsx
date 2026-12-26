@@ -15,7 +15,7 @@ import { createMicMeter, type MicMeter } from "./voiceAudio";
 import { voiceHandlers, type Shop } from "./Shop";
 import { dispatchUiActions } from "./voiceActions";
 import { getVoiceActivity, subscribeVoiceActivity } from "./voiceActivity";
-import { useVoiceAgent, VOICE_LANGUAGES, type VoiceHost, type VoiceState } from "./useVoiceAgent";
+import { IS_MOBILE_BROWSER, useVoiceAgent, VOICE_LANGUAGES, type VoiceHost, type VoiceState } from "./useVoiceAgent";
 
 const LABEL: Record<VoiceState, string> = {
   dormant: "off, tap to start",
@@ -180,7 +180,7 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
   }, [page]);
 
   // The meter runs only while it is needed: for the waves in voice mode, or for voice focus.
-  const wantMeter = snap.active && !snap.shield && !meterOff && (stage || focusOn);
+  const wantMeter = !IS_MOBILE_BROWSER && snap.active && !snap.shield && !meterOff && (stage || focusOn);
   useEffect(() => {
     if (!wantMeter) return;
     const m = createMicMeter();
@@ -264,7 +264,9 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
       : "";
   const status = snap.shield
     ? t("voice.shield_status", "Privacy shield \u00b7 mic paused")
-    : noteText || t("voice.status." + snap.state, LABEL[snap.state]);
+    : noteText || (IS_MOBILE_BROWSER && snap.state === "listening_wake"
+      ? t("voice.status.tap_to_speak", "Tap to speak")
+      : t("voice.status." + snap.state, LABEL[snap.state]));
   const showStatus = snap.active || snap.note !== "";
   const showCaptions = !docked && snap.active && (snap.shield || snap.heard !== "" || snap.reply !== "");
 
@@ -336,6 +338,7 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
       onLang={switchLang}
       onFocus={() => chooseFocus(!focusOn)}
       onType={(text) => shop.askGenie(text, "text")}
+      tapToTalk={IS_MOBILE_BROWSER}
       stackKey={shop.panel}
     />
   </>;

@@ -27,6 +27,7 @@ export function voiceLangFor(lang: Lang): string {
 
 /** The app's languages in the shape the agent's host wants (see VoiceHost.languages). */
 export const VOICE_LANGUAGES: VoiceLanguage[] = LANGS.map((l) => ({ code: l.code, label: l.label, speech: l.speech }));
+export const IS_MOBILE_BROWSER = typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
 
 // A request to the voice endpoints is cancelled after this long, so a hung connection cannot hold
 // the agent in "thinking" (the agent keeps its own timer as well; this one frees the socket).
@@ -58,6 +59,7 @@ function browserEnv(): VoiceEnv {
     lang: voiceLangFor(getLang()),
     eotMs: 800,
     eotShortMs: 450,
+    tapToTalk: IS_MOBILE_BROWSER,
     setTimeout: (fn: () => void, ms: number) => window.setTimeout(fn, ms),
     clearTimeout: (id: unknown) => window.clearTimeout(id as number),
     playAudio: (base64: string, codec: string) =>
