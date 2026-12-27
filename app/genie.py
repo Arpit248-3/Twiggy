@@ -939,6 +939,28 @@ class Session:
         async for event in self.invoke("view_cart",{}):
             yield event
         cart=self.result
+        # A standalone exclusion is a cart restriction, not a search term. Apply
+        # it through MCP before inference so an omitted model argument cannot lose it.
+        if turn.action=="message" and not (pending or staged or turn.workflow_action or translation_error):
+            parsed=analyze_utterance(effective_text,datetime.now(IST))
+            changes=parsed["limits"]
+            if changes and set(changes)<= {"allergens","custom_allergens"}:
+                scope=intent(effective_text,{**self.options,"city":cart["city"]})
+                if not (scope.terms or scope.order or scope.browse or scope.cuisine or scope.city
+                        or scope.location_candidates or parsed["remove_allergens"]
+                        or parsed["remove_custom_allergens"] or parsed["clear_all_allergens"]):
+                    limits=restrict(cart["limits"],changes)
+                    limits["paused_dislikes"]=cart["limits"].get("paused_dislikes",[])
+                    if limits!=cart["limits"]:
+                        async for event in self.invoke("edit_cart",dict(
+                                action="limits",limits=limits,expected_version=cart["version"])):
+                            yield event
+                        if self.cart["limits"]!=limits:
+                            yield self.say(self.result.get("message") or "Please check your cart and try again.")
+                            return
+                    self.memory["last_suggestions"]=[]
+                    yield self.say("Updated this order. "+brain.limits_line(self.cart)+".")
+                    return
         with transaction() as db:
             geo_sess=geo_spatial.load_geo_session(db,user.id)
         self.active_area_fence=geo_sess["area_fence"]
