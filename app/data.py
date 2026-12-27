@@ -290,13 +290,15 @@ def seed():
                 )
 
 
+def catalogue_allergens(conn):
+    return sorted({v for row in conn.scalars(select(dishes.c.allergens)) if row for v in row})
+
+
 def choices():
     from .ml_location import get_city_pins
     with engine.connect() as conn:
         cities = sorted(conn.scalars(select(restaurants.c.city).distinct()))
-        tags = sorted(
-            {v for row in conn.scalars(select(dishes.c.allergens)) if row for v in row}
-        )
+        tags = catalogue_allergens(conn)
         return {
             "cuisines": sorted(conn.scalars(select(restaurants.c.cuisine).distinct())),
             "cities": cities,

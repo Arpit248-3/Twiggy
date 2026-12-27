@@ -8,9 +8,9 @@ from sqlalchemy import select, delete
 from .auth import owner_id
 from .catalogue import Dish, restrictions_detailed, location, travel, unverified_custom_terms
 from .data import dishes, normalize_custom_term, partition_allergens, restaurants, as_profile, Diet
-from .migrations import invalidate_reviews, carts, lines, users, transaction, user_geo_session
+from .migrations import invalidate_reviews, carts, lines, users, transaction, user_geo_session, user_preferences
 from . import ml_allergens, ml_eta, ml_location
-from .preferences import load_preferences, resolve_effective_context
+from .preferences import normalize_prefs_row, resolve_effective_context
 
 
 class Limits(BaseModel):
@@ -85,10 +85,19 @@ Action = Literal["set","remove","clear","swap","lock","unlock","limits"]
 @contextmanager
 def locked(uid):
     with transaction() as conn:
-        user = conn.execute(select(users).where(users.c.id==uid).with_for_update()).mappings().one()
-        row = conn.execute(select(carts).where(carts.c.user_id==uid).with_for_update()).mappings().one()
-        prefs = load_preferences(conn, uid)
-        yield Basket(conn, uid, as_profile(user.profile), row, prefs)
+        # Lock the owner and cart together. Optional preference and geo rows need
+        # no separate round trip or lock, including on a newly created account.
+        row = conn.execute(
+            select(users.c.profile, carts.c.version, carts.c.limits,
+                   user_preferences.c.dietary_dislikes, user_preferences.c.exclusion_counts,
+                   user_preferences.c.active_recipient, user_geo_session.c.area_fence,
+                   user_geo_session.c.selected_outlet)
+            .select_from(users.join(carts, carts.c.user_id == users.c.id)
+                         .outerjoin(user_preferences, user_preferences.c.user_id == users.c.id)
+                         .outerjoin(user_geo_session, user_geo_session.c.user_id == users.c.id))
+            .where(users.c.id == uid).with_for_update(of=(users, carts))
+        ).mappings().one()
+        yield Basket(conn, uid, as_profile(row.profile), row, normalize_prefs_row(row))
 
 
 class Basket:
@@ -107,7 +116,7 @@ class Basket:
                        .where(restaurants.c.city==self.profile.city).order_by(restaurants.c.id)
                        .with_for_update(read=True)).mappings()}
         self.pin = location(self.profile,list(self.stores.values()))
-        geo_row = conn.execute(select(user_geo_session).where(user_geo_session.c.user_id == uid)).mappings().first()
+        geo_row = row
         self.area_fence = dict(geo_row["area_fence"]) if (geo_row and isinstance(geo_row.get("area_fence"), dict)) else None
         self.selected_outlet = dict(geo_row["selected_outlet"]) if (geo_row and isinstance(geo_row.get("selected_outlet"), dict)) else None
 
@@ -199,10 +208,11 @@ class Basket:
 
     def write(self, items, limits):
         invalidate_reviews(self.conn,self.uid)
-        self.conn.execute(delete(lines).where(lines.c.user_id==self.uid))
-        if items:
-            self.conn.execute(lines.insert(),[dict(user_id=self.uid,dish_id=k,quantity=v[0],locked=v[1])
-                                              for k,v in items.items()])
+        if items != self.items:
+            self.conn.execute(delete(lines).where(lines.c.user_id==self.uid))
+            if items:
+                self.conn.execute(lines.insert(),[dict(user_id=self.uid,dish_id=k,quantity=v[0],locked=v[1])
+                                                  for k,v in items.items()])
         self.items, self.limits = items, limits
         self.version += 1
         self.conn.execute(carts.update().where(carts.c.user_id==self.uid).values(
@@ -220,8 +230,8 @@ class Basket:
         if action=="limits":
             if limits is None:
                 return deny(before,"INVALID_LIMITS","Specify basket limits.")
-            from .data import choices
-            if not set(limits.allergens).issubset(choices()["allergens"]):
+            from .data import catalogue_allergens
+            if not set(limits.allergens).issubset(catalogue_allergens(self.conn)):
                 return deny(before,"UNKNOWN_ALLERGENS","Check the exclusions.")
             cleaned_custom = []
             for raw in limits.custom_allergens:
