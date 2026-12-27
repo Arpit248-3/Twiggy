@@ -12,7 +12,7 @@ Use a separate empty Neon database for Preview. Set DATABASE_URL and a stable, i
 
 Windows Python 3.12 and Node 26.13.0. The seed hash matched. TypeScript and Vite passed with a large chunk warning. All 149 frontend unit tests passed. The isolated Uvicorn service reported 174.02 MB at startup. The catalogue audit passed with all eight typed tools and rejected missing and invalid bearers. The separate SDK check passed diet rejection, two-user isolation, checkout, replay rejection, tracking and cancellation.
 
-The browser suite reported failures including missing menu metrics and checkout drawers that stayed open after signup. The release requires further testing. The local checks used SQLite. The deployed function, live provider calls, real mail, physical microphone and Neon migrations require separate verification.
+The Playwright run exceeded the 1,100 second limit. Failures included missing menu metrics and signup drawers that stayed open. The focused laptop rerun stopped after two failures in constraints.spec.ts. The chat response and soy exclusion chip each missed the five-second assertion. The focused Python suite reported 19 passing assertions for sharing, evaluator tokens and provider failover, but the process hit the 150-second watchdog during shutdown. The full backend run is incomplete. The release requires further testing. The local checks used SQLite. The deployed function, live provider calls, real mail, physical microphone and Neon migrations require separate verification.
 
 ## Before promotion
 

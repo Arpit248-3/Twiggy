@@ -130,7 +130,11 @@ async def lifespan(app):
         # Provider I/O is reserved for user-triggered requests.
 
     app.state.ready=False
-    if ZIP.exists() and engine.url.host in (None,'127.0.0.1','localhost','::1'):
+    # A serverless worker can freeze after its first response. Finish seeding
+    # and training before it accepts a request.
+    if os.getenv("VERCEL"):
+        await asyncio.to_thread(initialize)
+    elif ZIP.exists() and engine.url.host in (None,'127.0.0.1','localhost','::1'):
         initialize()
     task=asyncio.create_task(background())
     try:
