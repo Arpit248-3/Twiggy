@@ -71,3 +71,5 @@ This is a starting record. Add your own real decisions, commands, failures and c
 - 27 December 2026 · OpenAI Codex · Configured Preview secrets and model metadata, checked the empty Neon schema with a read-only transaction, deployed release commits via Vercel, verified provider calls and exercised the live MCP and login flows. Investigated browser latency, reused fitted allergen predictions, reduced cart queries and corrected lost standalone exclusions. Recorded the results in VERCEL_RELEASE.md.
 
 - 27 December 2026 · OpenAI Codex · Reviewed public history for credential patterns, updated setup and endpoint documentation and configured production routing and provider settings after owner approval.
+
+- 27 December 2026 · OpenAI Codex · Checked public main, guest access in a clean Chrome context and production configuration metadata. Added test-account instructions and a summary linking this log from README.
