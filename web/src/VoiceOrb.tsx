@@ -88,6 +88,19 @@ const CSS = `
 .vo-captions p{margin:0 0 4px;overflow-wrap:anywhere}
 .vo-captions p:last-child{margin-bottom:0}
 .vo-captions b{color:var(--brand,#ff733d);margin-right:6px}
+.vo-hud{position:fixed;right:18px;bottom:18px;z-index:80;max-width:min(360px,calc(100vw - 36px));display:flex;flex-direction:column;gap:6px;pointer-events:none;font:500 13px/1.4 system-ui,sans-serif;color:var(--ink,#fff5e6)}
+.vo-hudCard{pointer-events:auto;padding:10px 12px;border-radius:14px;border:1px solid var(--line,#ffffff33);background:color-mix(in srgb,var(--surface,#231d2a) 96%,transparent);box-shadow:0 12px 32px #0007}
+.vo-hudHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;font-size:12px;font-weight:700}
+.vo-hudBadge{display:inline-flex;align-items:center;gap:6px}
+.vo-hudDot{width:8px;height:8px;border-radius:50%;background:var(--brand,#ff733d);display:inline-block}
+.vo-hudCard[data-state="awake"] .vo-hudDot{background:#2fbf71}
+.vo-hudCard[data-state="thinking"] .vo-hudDot{background:#e0a030}
+.vo-hudCard[data-state="speaking"] .vo-hudDot{background:#8f6bff}
+.vo-hudCard p{margin:0 0 4px;overflow-wrap:anywhere}
+.vo-hudCard p:last-child{margin-bottom:0}
+.vo-hudCard b{color:var(--brand,#ff733d);margin-right:6px}
+.vo-hudSteps{list-style:none;margin:6px 0 0;padding:6px 0 0;border-top:1px solid var(--line,#ffffff22);display:flex;flex-direction:column;gap:3px;font-size:12px;opacity:.92}
+.vo-hudSteps li{display:flex;align-items:center;justify-content:space-between;gap:8px}
 @keyframes voPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
 .vo-still .vo-orb,[data-motion="off"] .vo-orb{animation:none!important}
 @media (prefers-reduced-motion:reduce){.vo-orb{animation:none!important}}
@@ -177,7 +190,7 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
   }, [snap.state, snap.active, page]);
   useEffect(() => {
     if (page) setStage(false);
-  }, [page]);
+  }, [page, shop.busy, shop.pendingPrompt]);
 
   // The meter runs only while it is needed: for the waves in voice mode, or for voice focus.
   const wantMeter = !IS_MOBILE_BROWSER && snap.active && !snap.shield && !meterOff && (stage || focusOn);
@@ -214,18 +227,33 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
     else if (shop.genieCommand.cmd === "start_listening") agent.start();
   }, [agent, shop.genieCommand.seq]);
 
+  // Unified live state: guarantees 'Listening...' immediately flips to 'Thinking...' or 'Speaking...'
+  const liveVoiceState: VoiceState = (snap.state === "thinking" || shop.busy)
+    ? "thinking"
+    : (snap.state === "speaking" || shop.genieVoice.speaking || activity.speaking)
+      ? "speaking"
+      : snap.state;
+  const effectiveState: VoiceState | "shield" = snap.shield ? "shield" : liveVoiceState;
+
   // Seconds spent in "thinking": a slow server must look busy, not dead.
   const [thinkingFor, setThinkingFor] = useState(0);
   useEffect(() => {
     setThinkingFor(0);
-    if (snap.state !== "thinking") return;
+    if (effectiveState !== "thinking") return;
     const began = performance.now();
     const tick = window.setInterval(() => setThinkingFor(Math.round((performance.now() - began) / 1000)), 1000);
     return () => window.clearInterval(tick);
-  }, [snap.state]);
+  }, [effectiveState]);
 
   // What Genie last said: its own short lines (greetings, "opening your cart") or the chat's reply.
   const [said, setSaid] = useState("");
+  const [langPrompt, setLangPrompt] = useState<{ code: string; label: string } | null>(null);
+  useEffect(() => {
+    const onLangOffer = (ev: Event) => setLangPrompt((ev as CustomEvent<{ code: string; label: string } | null>).detail || null);
+    window.addEventListener("twiggy:lang-prompt", onLangOffer);
+    return () => window.removeEventListener("twiggy:lang-prompt", onLangOffer);
+  }, []);
+  useEffect(() => { if (!snap.active) setLangPrompt(null); }, [snap.active]);
   useEffect(() => { if (snap.reply) setSaid(snap.reply); }, [snap.reply]);
   useEffect(() => { if (shop.genieTalk.lastReply) setSaid(shop.genieTalk.lastReply); }, [shop.genieTalk.lastReply]);
   useEffect(() => { if (snap.heard) setSaid(""); }, [snap.heard]);
@@ -259,28 +287,51 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
   // LABEL and NOTE hold the English text; they are translated here, at render, by state / note code.
   const noteText = snap.note && NOTE[snap.note]
     ? t("voice.error." + snap.note, NOTE[snap.note])
-    : snap.state === "thinking" && thinkingFor >= SLOW_AFTER_S
+    : effectiveState === "thinking" && thinkingFor >= SLOW_AFTER_S
       ? t("voice.note.working", "Still working on it \u00b7 {n} s", { n: thinkingFor })
       : "";
   const status = snap.shield
     ? t("voice.shield_status", "Privacy shield \u00b7 mic paused")
-    : noteText || (IS_MOBILE_BROWSER && snap.state === "listening_wake"
+    : noteText || (IS_MOBILE_BROWSER && liveVoiceState === "listening_wake"
       ? t("voice.status.tap_to_speak", "Tap to speak")
-      : t("voice.status." + snap.state, LABEL[snap.state]));
+      : t("voice.status." + liveVoiceState, LABEL[liveVoiceState]));
   const showStatus = snap.active || snap.note !== "";
-  const showCaptions = !docked && snap.active && (snap.shield || snap.heard !== "" || snap.reply !== "");
+  const liveReply = snap.reply || shop.genieTalk.lastReply || said;
+  const showCaptions = !docked && snap.active && (snap.shield || snap.heard !== "" || liveReply !== "" || shop.genieSteps.length > 0);
+  const showDockedHud = docked && snap.active && !stage && (effectiveState === "thinking" || effectiveState === "speaking" || snap.heard !== "" || liveReply !== "" || shop.genieSteps.length > 0);
+  const hudTarget = (slot && slot.closest("dialog")) || document.body;
 
   const orb = (
     <div
       className={"vo" + (docked ? " vo-docked" : "") + (paused ? " vo-still" : "")}
-      data-state={snap.shield ? "shield" : snap.state}
+      data-state={effectiveState}
       data-voice-orb=""
     >
+      {langPrompt && snap.active && (
+        <div className="vo-captions" role="region" aria-label="Language switch confirmation">
+          <p><b>Genie</b>{t("voice.lang_confirm", "Switch app UI & voice to {lang}?", { lang: langPrompt.label })}</p>
+          <div className="vo-row" style={{ marginTop: 6 }}>
+            <button type="button" className="vo-mini" onClick={() => { const code = langPrompt.code; setLangPrompt(null); shop.uiCommand("set_language", code); }}>
+              {t("voice.lang_yes", "Yes, switch")}
+            </button>
+            <button type="button" className="vo-mini" onClick={() => setLangPrompt(null)}>
+              {t("voice.lang_no", "Keep current")}
+            </button>
+          </div>
+        </div>
+      )}
       {showCaptions && (
         <div className="vo-captions" aria-live="polite">
           {snap.shield && <p>{t("voice.shield_caption", "Privacy Shield Active — Mic Paused. Type your password; nothing is being heard.")}</p>}
           {snap.heard !== "" && <p><b>{t("genie.you", "You")}</b>{snap.heard}</p>}
-          {snap.reply !== "" && <p><b>Genie</b>{snap.reply}</p>}
+          {liveReply !== "" && <p><b>Genie</b>{liveReply}</p>}
+          {shop.genieSteps.length > 0 && (
+            <ul className="vo-hudSteps">
+              {shop.genieSteps.slice(-4).map((st) => (
+                <li key={st.id}><span>{st.label}</span><span>{st.status === "running" ? "..." : st.status === "done" ? "✓" : "!"}</span></li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
       <div className="vo-row">
@@ -311,7 +362,7 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
         )}
         <button type="button" className="vo-orb" aria-pressed={snap.active} title={status}
           aria-label={t("voice.orb_aria", "Voice assistant: {status}", { status })} onClick={() => agent.toggle()}>
-          <GenieCharacter state={snap.shield ? "shield" : snap.state} size={docked ? 30 : 50} title="" />
+          <GenieCharacter state={effectiveState} size={docked ? 30 : 50} title="" />
         </button>
       </div>
       {showStatus && <span className="vo-status" role="status">{status}</span>}
@@ -320,13 +371,32 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
   );
   return <>
     {createPortal(orb, slot ?? document.body)}
+    {showDockedHud && createPortal(
+      <div className="vo-hud" aria-live="polite">
+        <div className="vo-hudCard" data-state={effectiveState}>
+          <div className="vo-hudHead">
+            <span className="vo-hudBadge"><i className="vo-hudDot" />{status}</span>
+          </div>
+          {snap.heard !== "" && <p><b>{t("genie.you", "You")}</b>{snap.heard}</p>}
+          {liveReply !== "" && <p><b>Genie</b>{liveReply}</p>}
+          {shop.genieSteps.length > 0 && (
+            <ul className="vo-hudSteps">
+              {shop.genieSteps.slice(-4).map((st) => (
+                <li key={st.id}><span>{st.label}</span><span>{st.status === "running" ? "..." : st.status === "done" ? "✓" : "!"}</span></li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>,
+      hudTarget,
+    )}
     <GenieStage
       open={stage && snap.active}
-      state={snap.shield ? "shield" : snap.state}
+      state={effectiveState}
       heard={snap.heard}
-      reply={said}
+      reply={liveReply}
       note={noteText}
-      steps={shop.busy || snap.state === "thinking" ? shop.genieSteps : []}
+      steps={shop.genieSteps}
       read={meterOn ? () => meter.current?.read() ?? SILENT : null}
       muted={snap.muted}
       focusOn={focusOn}

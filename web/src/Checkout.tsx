@@ -30,7 +30,7 @@ const STEP_LABEL:Record<string,string>={view_cart:"Read your cart and limits",se
   cancel_order:"Cancelled the order",parse_squad:"Read the group's preferences",load_proposal:"Loaded the chosen option",taste_feedback:"Saved your taste feedback"};
 // STEP_LABEL keeps the English text; the label is translated when it is asked for (display only).
 const stepLabel=(name:string)=>tr("genie.step."+name,STEP_LABEL[name]||name.replace(/_/g," "));
-const REPLY_LANGS=["hi","bn","ta","te","kn","ml","gu","pa","mr"];
+const REPLY_LANGS=["hi","hinglish","bn","ta","te","kn","ml","gu","pa","mr"];
 function storedConversation(){try{return window.localStorage.getItem("twiggy.conversation")||"main"}catch{return "main"}}
 type TranslationInfo={configured:boolean,provider:string,languages:Record<string,string>};
 type Workflow={id:string,kind:string,expected_count?:number,collected_items:{recipient_name:string,nickname?:string}[],missing_fields:string[],repair_notes:{from:string,to:string}[],draft_payload:{remove?:string[],diet?:string,diet_from?:string,budget?:number,budget_from?:number,target_city?:string,current_city?:string}};
@@ -187,6 +187,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
   // Genie answers in the language chosen in the chat; on Auto it follows the app's language
   // (English and Hinglish stay on Auto: the reply then mirrors how the user wrote).
   const uiLang=useLang();
+  useEffect(()=>{setLang("auto")},[uiLang]);
   const chatLang=lang!=="auto"?lang:REPLY_LANGS.includes(uiLang)?uiLang:"auto";
   const [detected,setDetected]=useState("");
   const feedback=useRef<HTMLDivElement>(null);
@@ -305,6 +306,7 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
       muteTurn.current=false;
       setMeal(undefined);setAudit(undefined);setCards([]);setSquad(null);pendingNav.current=null;
       shop.setGenieSteps(text?[{id:"think",label:tr("genie.step.thinking","Understanding your request"),status:"running"}]:[]);
+      if(text)shop.setGenieTalk(prev=>({...prev,lastReply:""}));
       setTrace([]);setNotice("");setReview(null);setIgnoredRaws([]);setPreferencePrompt(null);setRecipientPrompt(null);
       setBranchDisambig(null);setWrongLocality(null);setVoiceConfirm(null);setVoicePickMap(false);setCorridorResult(null);setBeatLast(null);
       voice.clearVoiceState();
@@ -332,7 +334,10 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
               case "text":
                 const continuing=!!reply;reply+=event.delta;
                 const content=reply;
-                setMessages(m=>[...(continuing&&m.at(-1)?.role==="assistant"?m.slice(0,-1):m),{role:"assistant",content}]);break;
+                shop.setGenieTalk(prev=>({...prev,lastReply:content}));
+                setMessages(m=>[...(continuing&&m.at(-1)?.role==="assistant"?m.slice(0,-1):m),{role:"assistant",content}]);
+                requestAnimationFrame(()=>reveal(lastReply.current));
+                break;
               case "start":
                 setTrace(t=>[...t,event.name+" …"]);
                 shop.setGenieSteps(steps=>[...steps.map(st=>st.status==="running"?{...st,status:"done" as const}:st),
@@ -774,6 +779,11 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
           setShowCorridor(false);
           void shop.selectOutlet(rid).then(()=>send("message","Show eligible menu for selected outlet","text"));
         }}/>}
+      {shop.genieSteps.length>0&&<details open className="traceCard stepsCard"><summary>{shop.busy?t("genie.steps_doing","What Genie is doing"):t("genie.steps_did","What Genie did")}</summary>
+        <ul className="traceList">{shop.genieSteps.map(st=><li key={st.id} data-status={st.status}><i className="traceDot"/>
+          <span>{st.label}{st.detail?" · "+st.detail:""}</span>{st.tool&&<code>{st.tool}{typeof st.ms==="number"?" · "+st.ms+" ms":""}</code>}</li>)}</ul>
+        <small>{t("genie.steps_note","Each step is a real tool call on the server. The model proposes; the server checks every rule.")}</small>
+      </details>}
       <div className="chatLog" aria-live="polite">{messages.map((m,i)=><motion.p key={i}
         className={m.role==="user"?"chatUser":"chatBot"}
         initial={{opacity:0,y:6}} animate={{opacity:1,y:0}} transition={{duration:0.18}}
@@ -962,11 +972,6 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
       </form>
     </>}
     {!!cart?.lines.length&&<Guardian shop={shop} onAccepted={()=>send("review")}/>}
-    {shop.genieSteps.length>0&&<details open className="traceCard stepsCard"><summary>{shop.busy?t("genie.steps_doing","What Genie is doing"):t("genie.steps_did","What Genie did")}</summary>
-      <ul className="traceList">{shop.genieSteps.map(st=><li key={st.id} data-status={st.status}><i className="traceDot"/>
-        <span>{st.label}{st.detail?" · "+st.detail:""}</span>{st.tool&&<code>{st.tool}{typeof st.ms==="number"?" · "+st.ms+" ms":""}</code>}</li>)}</ul>
-      <small>{t("genie.steps_note","Each step is a real tool call on the server. The model proposes; the server checks every rule.")}</small>
-    </details>}
     {notice&&<div ref={feedback} className="genieNotice" role="status">{notice}</div>}
     {chat&&workflow&&<article className="profileCard workflowCard" aria-label={t("workflow.aria","Pending workflow")}>
       {workflow.kind==="profile_change_confirm"||workflow.kind==="cross_city_confirm"?<>
