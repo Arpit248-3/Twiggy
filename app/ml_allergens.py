@@ -64,6 +64,7 @@ class _MLBundle:
     dish_texts: list[str]
     dish_signatures: list[str]
     dish_matrix: Any
+    fitted_rows: dict
     probe: dict | None = None
     offline_predictions: list | None = None
 
@@ -257,6 +258,10 @@ def _train_sync() -> _MLBundle | None:
     fitted=prod_clf.predict_proba(full[2])
     keys=np.unique(np.column_stack((ids,Y)),axis=0)
     predictions=[(uniques[row[0]],prob.tolist()) for row,prob in zip(keys,fitted)]
+    # Reuse the final classifier's batch inference for unchanged catalogue items.
+    # Keep the sparse raw features for explanations and use the normal path for new dishes.
+    raw = full[2][:, :len(prod_tf.get_feature_names_out())].tocsr()
+    fitted_rows = {text: (raw[i], fitted[i]) for i, (text, _) in enumerate(predictions)}
     del full
     # Fit lightweight offline Layer 2 semantic vector index over distinct dish signatures (~230 rows).
     unique_map: dict[str, str] = {}
@@ -306,6 +311,7 @@ def _train_sync() -> _MLBundle | None:
         dish_texts=dish_texts,
         dish_signatures=dish_signatures,
         dish_matrix=dish_matrix,
+        fitted_rows=fitted_rows,
     )
     bundle.offline_predictions=predictions
     gc.collect()
@@ -347,9 +353,14 @@ def _predict_cached(
     bundle = ensure_trained()
     if bundle is None:
         return (), ()
-    X_raw = bundle.tfidf_vec.transform([dish_text(name, cuisine, veg_type, jain_friendly)])
-    X_full = bundle.classifier_vec.transform(X_raw)
-    probs_row = bundle.classifier.predict_proba(X_full)[0]
+    text = dish_text(name, cuisine, veg_type, jain_friendly)
+    known = bundle.fitted_rows.get(text)
+    if known is None:
+        X_raw = bundle.tfidf_vec.transform([text])
+        X_full = bundle.classifier_vec.transform(X_raw)
+        probs_row = bundle.classifier.predict_proba(X_full)[0]
+    else:
+        X_raw, probs_row = known
     if bundle.probe:
         extra=bundle.probe.get((dish_signature(name),veg_type,jain_friendly,cuisine))
         if extra is not None:

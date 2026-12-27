@@ -223,7 +223,7 @@ def migrate(conn):
         for table in (restaurants, dishes, guests):
             table.create(conn, checkfirst=True)
         for table in (users, sessions, carts, lines):
-            table.create(conn)
+            table.create(conn, checkfirst=True)
         now = int(time.time())
         for row in conn.execute(select(guests).where(guests.c.expires > now)).mappings():
             conn.execute(users.insert().values(id=row.id,profile=row.profile,created=now))
@@ -233,16 +233,16 @@ def migrate(conn):
 
     if 2 not in done:
         for table in (quotes, orders, order_lines, events):
-            table.create(conn)
+            table.create(conn, checkfirst=True)
         conn.execute(revisions.insert().values(version=2))
 
     if 3 not in done:
         for table in (chats,turns):
-            table.create(conn)
+            table.create(conn, checkfirst=True)
         conn.execute(revisions.insert().values(version=3))
 
     if 4 not in done:
-        memory.create(conn)
+        memory.create(conn, checkfirst=True)
         conn.execute(revisions.insert().values(version=4))
 
     if 5 not in done:

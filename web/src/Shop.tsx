@@ -215,15 +215,13 @@ export function useShop(){
   }
   async function sync(){
     const user=await api<Account>("profile");
-    await hydrateAccount(user);
-    await refresh();
+    await Promise.all([hydrateAccount(user), refresh()]);
   }
   useEffect(()=>{
     api<Account|null>("session")
       .then(async user=>{
         if(!user){setAccount(null);return}
-        await hydrateAccount(user);
-        void run(async()=>{await refresh()},{silent:true});
+        await Promise.all([hydrateAccount(user), run(async()=>{await refresh()},{silent:true})]);
       })
       .catch(e=>{setAccount(null);if(!e.message.startsWith("Session expired"))setError(tr("error.profile_unavailable","Profile unavailable. Reload to retry."))});
   },[]);
@@ -499,7 +497,11 @@ function AccountForm({shop,opts}:{shop:Shop,opts:Options}){
       if(p)await api("profile",profile);
       else if(panel==="Sign in")await api("login",login);
       else await api("signup",{...login,profile});
-      await sync();setPanel(shop.pendingPrompt?"Genie":"");
+      // The session is committed. Keep cart hydration in the action queue while
+      // the user returns to the menu, and wait for it before resuming a prompt.
+      if(!p && !shop.pendingPrompt) setPanel("");
+      await sync();
+      if(p || shop.pendingPrompt) setPanel(shop.pendingPrompt?"Genie":"");
     })
   }
   return <>
