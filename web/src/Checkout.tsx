@@ -352,6 +352,16 @@ export function Checkout({shop,opts,chat=false,theme="ember"}:{shop:Shop,opts?:O
                 if(["maximize","restore","set_language","payment"].includes(event.command))shop.uiCommand(event.command,event.value);
                 else pendingNav.current={command:event.command,value:event.value};
                 break;
+              case "people_saved":{
+                // Ids of the people Genie just saved: the Profile page writes those rows in when it opens.
+                const people:unknown[]=Array.isArray(event.people)?event.people:[];
+                const ids=people.flatMap(p=>{
+                  const id=p&&typeof p==="object"?(p as {id?:unknown}).id:undefined;
+                  return typeof id==="string"&&id?[id]:[];
+                });
+                if(ids.length)shop.setFreshPeople(ids);
+                break;
+              }
               case "squad_options":setSquad(event.result);break;
               case "recipient_prompt":
                 setRecipientPrompt({requested_city:event.city||"",current_city:cart?.city||"",cart_count:cart?.lines.length||0,

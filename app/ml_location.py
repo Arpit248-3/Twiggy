@@ -466,6 +466,8 @@ async def _resolve_via_llm_geo(http: httpx.AsyncClient, raw_query: str) -> dict[
     fb = _fallback_provider()
     if fb:
         providers.append(fb)
+    from .genie import _resting              # a provider that just refused is left alone for a while
+    providers = [p for p in providers if not _resting(p)]
 
     for prov in providers:
         headers = {"Authorization": "Bearer " + prov["api_key"]}

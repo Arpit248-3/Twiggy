@@ -263,6 +263,8 @@ async def via_mcp(request: Request, name: str, arguments: dict):
 
 from . import genie
 genie.install(app,client)
+from . import sharing
+sharing.install(app)
 mcp_server.install(app,via_mcp)
 
 

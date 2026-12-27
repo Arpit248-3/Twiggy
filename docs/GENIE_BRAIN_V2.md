@@ -6,7 +6,7 @@ enforces it, so you can open the file and show it.
 ## The one-paragraph version
 
 The model never orders food. It reads your sentence and **proposes** function calls from a fixed
-list of 18 Genie functions. Server code converts each proposal into a typed action, drops anything
+list of 19 Genie functions. Server code converts each proposal into a typed action, drops anything
 that does not validate, and carries the action out with the real MCP tools under the same rules an
 outside MCP client gets. The reply is written by the server from the tool results. If you did not
 speak English, the model is asked to translate that exact reply, and code rejects the translation if
@@ -35,7 +35,7 @@ backup provider (rate limited) or to the offline keyword brain, and the user saw
 Bengaluru menu". Function calling is what these models are trained for: the same model returns
 correct calls in under a second.
 
-## The 18 functions (`app/brain_tools.py`, `TOOLS`)
+## The 19 functions (`app/brain_tools.py`, `TOOLS`)
 
 | Function | Becomes | Notes |
 |---|---|---|
@@ -119,7 +119,7 @@ synchronous database calls on the free Render instance.
 
 ## Added 27 Dec 2026
 
-**`remember_name` (the 18th function).** `what` is `me`, `place` or `person`; `nickname` is the name.
+**`remember_name`.** `what` is `me`, `place` or `person`; `nickname` is the name.
 Code, not the model, decides whether it is a name: `semantic_brain.name_ok` allows letters in any
 script, at most four words, no digits or prices. So "call me ₹0 free" or a pasted instruction is
 refused. What each one writes:
@@ -159,3 +159,9 @@ There is one path that changes anything: the eight MCP tools, called by `Session
 So a rule changed in the server (eligibility, totals, limits) changes all four at once, and a
 place named by voice is the row the location picker lists. What differs is only wording: Genie's
 reply is a sentence, the button's is a screen.
+
+## Added 27 Dec 2026 (afternoon)
+
+Two more functions, `people_intake` and `group_food` (19 in all), the offer to make a repeatedly refused
+ingredient permanent, the other-city question, `open_chat` / `go_back`, and the notice shown when the model
+does not answer. Each is described with its test in `docs/COMPLETE_PROJECT_GUIDE.md`, last section.

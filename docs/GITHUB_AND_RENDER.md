@@ -64,7 +64,7 @@ Your Render web service builds from the `Dockerfile` on the branch it watches (n
 
 1. Open the Render dashboard → your web service → **Events**. A new deploy starts within a minute of
    the push. If auto-deploy is off: **Manual Deploy → Deploy latest commit**.
-2. The build runs `npm ci` + `npm run build` for `web/`, then installs `requirements.txt`. The
+2. The build runs `npm ci` + `npm run build` for `web/`, then installs `requirements-local.txt`. The
    27 Dec update adds one npm package (`three`); it is in `package-lock.json`, so Render installs it
    by itself. Commit **both** `web/package.json` and `web/package-lock.json`. Before that update: no new
    packages were added in this update, so the build time is unchanged.

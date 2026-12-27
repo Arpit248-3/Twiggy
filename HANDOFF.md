@@ -1,5 +1,69 @@
 # Current checkpoint
 
+## 27 December 2026 · Codex release integration
+
+Branch
+elease/genie-dec27 starts at d9c2d6b. The incoming tree matched 53ec7fb outside the changed files. Merged both voice and checkout files against that base to retain the live status HUD and streaming updates. See [release checks](docs/VERCEL_RELEASE.md). Use a separate empty Preview database for all mutation tests. Production approval is pending.
+
+## Earlier checkpoints
+
+## 27 December 2026 (evening) · Provider chain, mail and tracking links, named combos, voice check (Claude Code)
+
+Working tree only. **Nothing committed or pushed.** Same base and same standalone ZIP name as the
+section below (`twiggy_genie_final.zip`, rebuilt). Read `docs/CONTEST_RULES_CHECKLIST.md` first: it
+maps the contest's rules and scoring table to this project and lists what you must do yourself.
+Keys: `docs/FREE_API_KEYS_AND_FALLBACKS.md`. Details and limits of each item: last section of
+`docs/COMPLETE_PROJECT_GUIDE.md`.
+
+- `app/genie.py`: `provider_chain`, `_extra_providers` (`LLM1_` … `LLM8_`), `_rest` / `_resting`
+  (`LLM_COOLDOWN_S`, default 45). `tests/support.py` sets it to 0 so the older provider tests keep
+  their retry order; `ProviderChain` turns it on.
+- `app/sharing.py` (new): tracking tokens, public order view, SMTP mail. Route `GET /api/track/{token}`.
+- `app/semantic_brain.py`: `GroupShare`, `ComboAdd`, `named_combo`, `MealPlan.must_have`, the
+  `people_saved` frame, mail on first saved email.
+- Web: `voicePrint.js` + wiring in `VoiceOrb.tsx` and `voiceAudio.ts` (sub-agent), fresh-row writing
+  effect in `Shop.tsx`, `Checkout.tsx`, `shop.css` (sub-agent), three i18n files.
+- One of my own tests asserted a landmark was resolved; that lookup goes to OpenStreetMap and failed
+  in a full run. The test now supplies the landmark answer itself.
+
+**Not verified:** real microphone, phone, Windows, the live deployment, a real mailbox (mail was
+tested with a stand-in SMTP server only), the extra providers' base URLs (written from memory;
+`scripts/check_providers.py` tests them).
+
+## 27 December 2026 (afternoon) · People intake, group food, voice wake, always-on listening (Claude Code)
+
+Working tree only. **Nothing committed or pushed.** Base: the owner's GitHub download of 27 Dec (their
+own tap-to-talk, status card, connection pooling and fast-narration changes on top of the morning
+ZIP). Delivered as a **standalone** ZIP, `twiggy_genie_final.zip`: it is unzipped into a new folder,
+not over the old one. Guide: `docs/WINDOWS_FRESH_SETUP.md`. Everything about this round, with the
+test for each item and the list of what was asked but not built, is the last section of
+`docs/COMPLETE_PROJECT_GUIDE.md`.
+
+Short version:
+
+- Voice: "Genie" in the spellings a recogniser really produces now wakes it (by sound, plus the
+  recogniser's other guesses); a silent session is replaced after 45 s; phones listen again after
+  each answer. Unit-tested only; no real microphone or phone was available.
+- `people_intake`: several people in one sentence are saved at once and Genie asks for what is
+  missing (address or landmark, phone with 10 digits, diet, allergies, price limit).
+- `group_food`: suggestions per person under that person's own rules, pick, and a group bill.
+  People are ordered one at a time because a basket is one kitchen in one city.
+- Repeated refusal of one ingredient (4 searches) → one offer to always avoid it.
+- Another city with nobody named → "not your delivery city; ordering for someone else?".
+- `open_chat`, `go_back`; a notice when the model did not answer.
+- One assertion in `tests/test_brain_v2.py` (`PlannerTransport`) was failing in the owner's copy
+  because their change adds a notice before the listing for a non-veg diner shown veg dishes. The
+  assertion now checks the translated reply keeps the listing after that notice. Said here so it is
+  not mistaken for a weakened test.
+
+Files changed: `app/semantic_brain.py`, `app/brain_tools.py`, `app/genie.py`, `web/src/voiceAgentCore.js`,
+`web/src/VoiceOrb.tsx`, `web/src/Shop.tsx`, `tests/test_brain_v2.py`, `web/e2e/voiceAgentCore.test.js`,
+docs. New: `docs/COMPLETE_PROJECT_GUIDE.md`, `docs/WINDOWS_FRESH_SETUP.md`. Nothing renamed or deleted.
+
+**Not built:** emails and per-person tracking links, voice-print check, typing animation, a combo
+that must contain a named item, any model training. **Not run:** real microphone, real phone,
+Windows, the Vercel deployment, Playwright.
+
 ## 27 December 2026 (early morning) · "Genie does not respond on Render", 3D genie, nicknames (Claude Code)
 
 Working tree only. **Nothing committed or pushed.** Same setup as the section below (Mac, scratch
@@ -42,7 +106,7 @@ the recogniser has produced, the last recogniser error and the last server call.
   paused grey. Loaded only when voice mode first opens (its own 148 kB gzip chunk). Falls back to
   the SVG genie when WebGL2 is missing or the context is lost. **No Blender asset**: it is built from
   code, so there is nothing to download or license.
-- **Nicknames** (`remember_name`, the 18th Genie function): "call me Captain" (used in greetings),
+- **Nicknames** (`remember_name`): "call me Captain" (used in greetings),
   "call this place pg" (saved as a Spot, the same row the location picker's saved-spots list shows; "near pg" then
   searches around it), "call Priya chhoti" (the saved person's nickname, the same column Genie's group-order form
   writes). A name is letters only, at most four words; anything else is refused.

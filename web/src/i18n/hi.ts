@@ -487,6 +487,10 @@ export const hi: Record<string, string> = {
   "voice.off_aria": "असिस्टेंट बंद करें",
   "voice.off": "बंद",
   "voice.orb_aria": "वॉइस असिस्टेंट: {status}",
+  "voice.check.ask": "यह आवाज़ इस डिवाइस पर आम तौर पर सुनी जाने वाली आवाज़ से अलग लग रही है। क्या खाते के मालिक खुद ऑर्डर कर रहे हैं, या उनकी ओर से कोई और? (यह आवाज़ की पिच की प्रयोगात्मक जाँच है, सुरक्षा सुविधा नहीं।)",
+  "voice.check.me": "मैं ही हूँ",
+  "voice.check.other": "कोई और, मेरी अनुमति से",
+  "voice.check.off": "इस डिवाइस पर न पूछें",
 
   // Kitchen.tsx
   "kitchen.art_missing": "तस्वीर उपलब्ध नहीं",

@@ -1,0 +1,3 @@
+-r requirements.txt
+-r requirements-ml.txt
+uvicorn==0.52.1

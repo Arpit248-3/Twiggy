@@ -85,7 +85,7 @@ py -3.12 start.py
 ```
 
 Open **http://127.0.0.1:8000** in **Chrome or Edge** (desktop). The first run creates `.venv` and
-installs `requirements.txt`.
+installs `requirements-local.txt`.
 
 ## 5. Try the voice agent
 

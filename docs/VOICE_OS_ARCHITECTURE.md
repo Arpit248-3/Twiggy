@@ -380,3 +380,18 @@ SVG genie.
 **Tests.** `web/e2e/voiceAgentCore.test.js`: "mic clash" ×3, "diagnostics", "speech: a long reply is
 read in short pieces". **Not verified:** any of this with a real microphone, speaker or Windows
 audio driver.
+
+## Added 27 Dec 2026 (afternoon): the name wakes it; listening stays on
+
+- **Name by sound** (`nameSound` in `voiceAgentCore.js`): "full" (genie, jini, jeannie, djinni) or
+  "clipped" (jean, gin, jin, jinn, djinn). A clipped name counts only as the whole utterance or
+  right after a greeting or lead-in word, so "gin and tonic" does not wake it. A first word that is
+  a greeting syllable glued to the name ("hygiene" = "hey genie") also wakes it.
+- **Other guesses** (`bestGuess`): the recogniser is asked for 4 alternatives; in standby the first
+  one addressed to Genie is taken.
+- **Quiet session watchdog** (`REC_QUIET_MS`, 45 s): a session with no result and no end is replaced.
+- **Phones** (`tapToTalk`): after an answer the mic opens again by itself (`relisten`). It rests,
+  waiting for a tap, only when a session ends with nothing said, or when the browser refuses a start
+  that no tap asked for.
+- Tests: four at the end of `web/e2e/voiceAgentCore.test.js`. **Not verified** with a real
+  microphone or a real phone.

@@ -7,8 +7,8 @@ RUN npm run build
 
 FROM python:3.12-slim
 WORKDIR /srv
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements*.txt ./
+RUN pip install --no-cache-dir -r requirements-local.txt
 COPY app ./app
 COPY --from=build /src/web/dist ./web/dist
 ENV PYTHONDONTWRITEBYTECODE=1

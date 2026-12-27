@@ -143,6 +143,30 @@ class BrainV2(RealService):
         self.assertEqual((self.limits()["spice_min"], self.limits()["spice_max"]), (0, 5))
         self.assertTrue(rows[-1]["working_memory_summary"]["last_suggestions"])
 
+    def test_an_ingredient_refused_again_and_again_is_offered_as_a_permanent_rule_once(self):
+        search = plan(dict(kind="search_recommend", queries=["paneer"], exclude_terms=["onion"]))
+        for _ in range(3):
+            self.assertNotIn("always avoid", self.said(self.ask("paneer without onion", search)))
+        text = self.said(self.ask("paneer without onion", search))
+        self.assertIn("always avoid onion", text)
+        self.assertNotIn("onion", self.profile()["allergens"] + self.profile()["custom_allergens"])   # nothing changed yet
+        text = self.said(self.ask("yes", plan(dict(kind="answer_pending", decision="yes"), domain="workflow_control")))
+        self.assertIn("onion", self.profile()["allergens"] + self.profile()["custom_allergens"])
+        self.assertIn("onion", text)
+        # Asked once: saying no, or having said yes, never brings the question back.
+        self.assertNotIn("always avoid", self.said(self.ask("paneer without onion", search)))
+
+    def test_food_in_another_city_asks_whether_it_is_for_someone_else(self):
+        home = self.profile()["city"]
+        other = next(c for c in ("Delhi", "Pune") if c != home)
+        text = self.said(self.ask(f"biryani in {other}", plan(
+            dict(kind="manage_recipients", operation="one_time", items=[dict(city=other)]),
+            dict(kind="search_recommend", queries=["biryani"]), domain="recipient_mgmt")))
+        self.assertIn(f"{other} is not your delivery city", text)
+        self.assertIn(home, text)
+        self.assertIn("someone else", text)
+        self.assertEqual(self.tool(self.a, "view_cart")["city"], home)      # nothing switched on a guess
+
     def test_a_spice_level_set_as_a_standing_rule_survives_a_new_search(self):
         self.ask("keep everything at spice 2", plan(dict(kind="update_profile_or_targets", spice_level=2), domain="profile_edit"))
         self.ask("show me biryani", plan(dict(kind="search_recommend", queries=["biryani"])))
@@ -487,7 +511,10 @@ class PlannerTransport(RealService):
         self.assertNotIn("dosa dikhao", json.dumps(narrate_call))
         text = [e["delta"] for e in rows if e["type"] == "text"]
         self.assertEqual(len(text), 1)
-        self.assertTrue(text[0].startswith("Yeh lijiye. Mile"))
+        # The translated reply keeps the server's sentences in order. Since the owner's 27 Dec change a non-veg
+        # diner who is shown veg dishes first hears why, so the listing ("Mile ...") follows that notice.
+        self.assertTrue(text[0].startswith("Yeh lijiye. "), text[0])
+        self.assertIn("Mile 5 vikalp for dosa: #1 ", text[0])
         self.assertIn(f'₹{picks[0]["price"]}', text[0])
 
     def test_a_narration_with_an_unverified_number_is_dropped(self):
@@ -646,3 +673,257 @@ class ChatsAndPayment(RealService):
         review = next(e for e in self.say(action="review") if e["type"] == "review")
         self.say(action="approve", review_id=review["id"])
         self.assertIsNone(self.a.get("/api/orders").json()[0]["payment_mode"])
+
+
+class PeopleIntake(RealService):
+    """Several people named in one sentence: saved at once, then Genie asks only for what is missing."""
+    setUp = BrainV2.setUp
+    ask = BrainV2.ask
+    said = BrainV2.said
+
+    FAMILY = [dict(name="Rahul", relation="friend", nickname="Chhotu", city="Delhi"),
+              dict(name="Parveen", relation="mother", nickname="Mumma", city="punaa"),
+              dict(name="Ashok", relation="father", city="mumbaiii"),
+              dict(name="Tripta", relation="grandmother", city="Bengaluru")]
+
+    def intake(self, text, people, **more):
+        return self.ask(text, plan(dict(kind="people_intake", people=people, **more), domain="recipient_mgmt"))
+
+    def saved(self):
+        return {r["recipient_name"]: r for r in self.a.get("/api/recipients").json()["recipients"]}
+
+    def group(self):
+        return self.a.get("/api/genie").json()["working_memory_summary"].get("group") or {}
+
+    def test_four_people_in_one_sentence_are_saved_before_any_address_is_known(self):
+        rows = self.intake("order for my friend, mum, dad and nani ...", self.FAMILY)
+        saved = self.saved()
+        self.assertEqual({n: (r["city"], r["nickname"]) for n, r in saved.items()},
+                         {"Rahul": ("Delhi", "Chhotu"), "Parveen": ("Pune", "Mumma"), "Ashok": ("Mumbai", None),
+                          "Tripta": ("Bengaluru", None)})
+        text = self.said(rows)
+        for name in ("Rahul", "Parveen", "Ashok", "Tripta"):
+            self.assertIn(name, text)
+        # A city it had to correct is said out loud, so a wrong guess can be fixed.
+        self.assertIn('"punaa" as Pune', text)
+        self.assertIn('"mumbaiii" as Mumbai', text)
+        # It asks for what it does not have, and the People page opens so the new rows are visible.
+        for word in ("address or landmark", "phone", "diet", "price limit"):
+            self.assertIn(word, text)
+        self.assertIn(dict(type="ui_command", command="open_recipients", value=""), rows)
+        self.assertEqual([p["name"] for p in self.group()["people"]], ["Rahul", "Parveen", "Ashok", "Tripta"])
+        self.assertIn("address", self.group()["people"][0]["missing"])
+
+    def test_the_same_people_again_are_updated_not_saved_twice(self):
+        self.intake("...", self.FAMILY)
+        self.intake("rahul is veg", [dict(name="Chhotu", diet="veg")])
+        saved = self.saved()
+        self.assertEqual(len(saved), 4)
+        self.assertEqual(saved["Rahul"]["diet"], "veg")
+
+    def test_a_phone_number_must_have_ten_digits_and_swapped_details_are_put_right(self):
+        self.intake("...", self.FAMILY)
+        text = self.said(self.intake("rahul 98765, mumma 9876543210", [dict(name="Rahul", phone="98765"),
+                                                                       dict(name="Mumma", phone="+91 98765 43210")]))
+        saved = self.saved()
+        self.assertIsNone(saved["Rahul"]["phone"])
+        self.assertEqual(saved["Parveen"]["phone"], "9876543210")
+        self.assertIn("10 digits", text)
+        self.assertIn("Rahul", text)
+        # A number given where the email goes, and the email where the number goes.
+        text = self.said(self.intake("ashok ...", [dict(name="Ashok", phone="ashok@example.com", email="9123456780")]))
+        self.assertEqual((self.saved()["Ashok"]["phone"], self.saved()["Ashok"]["email"]), ("9123456780", "ashok@example.com"))
+        self.assertIn("swapped", text)
+        # Whoever was not mentioned is still listed as incomplete.
+        self.assertIn("Tripta", text)
+
+    def test_a_city_that_is_not_served_is_not_saved_and_the_question_is_asked(self):
+        text = self.said(self.intake("...", [dict(name="Meera", city="Kolkata"), dict(name="Rahul", city="Delhi"),
+                                             dict(name="Zoya")]))
+        self.assertEqual(set(self.saved()), {"Rahul"})
+        self.assertIn("Kolkata", text)
+        self.assertIn("Bengaluru", text)            # the served cities are listed
+        self.assertIn("Which city", text)           # Zoya has no city at all
+        self.assertIn("Zoya", text)
+
+    def test_when_everything_is_known_genie_offers_food_and_a_person_can_be_left_out(self):
+        self.intake("...", self.FAMILY[:2])
+        full = [dict(name="Rahul", area="Connaught Place", phone="9876543210", diet="nonveg", no_allergies=True, budget=400),
+                dict(name="Parveen", area="FC Road", phone="9876543211", diet="veg", allergens=["peanut"], budget=300)]
+        async def landmark(query, city, **_):
+            # Landmarks are looked up on OpenStreetMap; that lookup has its own tests and must not decide this one.
+            from app import ml_location
+            spot = ml_location.get_city_centroids()[city]
+            return dict(query=query, label=query, relation="same_city", city=city, lat=spot["centroid_lat"], lng=spot["centroid_lng"])
+        with patch("app.semantic_brain.geo_spatial.resolve_locality_in_city", new=landmark):
+            text = self.said(self.intake("...", full))
+        self.assertEqual([p["missing"] for p in self.group()["people"]], [[], []])
+        self.assertIn("suggest", text.casefold())
+        self.assertEqual(self.saved()["Parveen"]["allergens"], ["peanut"])
+        text = self.said(self.intake("leave rahul out", [], drop=["Chhotu"]))
+        self.assertEqual([p["name"] for p in self.group()["people"]], ["Parveen"])
+        self.assertIn("Rahul", self.saved())        # left out of this order, still in the address book
+        self.assertIn("Rahul", text)
+
+    def test_each_person_gets_suggestions_under_their_own_city_diet_and_price(self):
+        self.intake("...", [dict(name="Rahul", city="Delhi", area="Connaught Place", phone="9876543210", diet="nonveg",
+                                 no_allergies=True, budget=400),
+                            dict(name="Parveen", nickname="Mumma", city="Pune", area="FC Road", phone="9876543211",
+                                 diet="veg", no_allergies=True, budget=300)])
+        rows = self.ask("suggest for everyone", plan(dict(kind="group_suggest"), domain="recipient_mgmt"))
+        text = self.said(rows)
+        group = self.group()
+        by = {p["name"]: p for p in group["people"]}
+        self.assertTrue(by["Rahul"]["suggestions"] and by["Parveen"]["suggestions"], text)
+        self.assertIn("Rahul", text)
+        self.assertIn("Parveen", text)
+        for s in by["Parveen"]["suggestions"]:
+            self.assertEqual(s["veg_type"], "veg")           # a veg person is never shown anything else
+            self.assertLessEqual(s["price"], 300)
+            self.assertEqual(s["city"], "Pune")
+        for s in by["Rahul"]["suggestions"]:
+            self.assertLessEqual(s["price"], 400)
+            self.assertEqual(s["city"], "Delhi")
+        # Sizes of one dish are one idea: different dishes come first, and a second size of a dish already
+        # shown appears only after every different dish the search returned.
+        for person in by.values():
+            bases = [s["name"].split(" (")[0] for s in person["suggestions"]]
+            first_repeat = next((i for i, b in enumerate(bases) if b in bases[:i]), len(bases))
+            self.assertEqual(len(set(bases[:first_repeat])), first_repeat, bases)
+            self.assertEqual(len(set(bases)), first_repeat, bases)       # nothing new after the first repeat
+            self.assertGreaterEqual(first_repeat, 2, bases)
+        # Picking for one person selects that person and puts that dish in the basket.
+        rows = self.ask("first one for mumma", plan(dict(kind="group_pick", person="Mumma", item_number=1), domain="cart_checkout"))
+        cart = self.tool(self.a, "view_cart")
+        self.assertEqual(cart["city"], "Pune")
+        self.assertEqual([l["id"] for l in cart["lines"]], [by["Parveen"]["suggestions"][0]["dish_id"]])   # a cart line is a Dish: its key is id
+        self.assertIn("Parveen", self.said(rows))
+        bill = self.said(self.ask("group bill", plan(dict(kind="group_bill"), domain="order_status")))
+        self.assertIn("Parveen: "+by["Parveen"]["suggestions"][0]["name"], bill)
+        self.assertIn("not ordered yet", bill)
+        self.assertIn("Rahul: nothing chosen yet", bill)
+
+
+class AppControls(RealService):
+    setUp = BrainV2.setUp
+    ask = BrainV2.ask
+
+    def test_go_to_chat_and_go_back_are_app_commands(self):
+        from app.brain_tools import calls_to_plan
+        for command in ("open_chat", "go_back"):
+            got = calls_to_plan([dict(name="app_control", arguments=json.dumps(dict(command=command, lang="hinglish")))], "back karo")
+            self.assertEqual([(a.kind, a.command) for a in got.actions], [("ui_command", command)])
+            rows = self.ask("...", plan(dict(kind="ui_command", command=command), domain="workflow_control"))
+            self.assertIn(dict(type="ui_command", command=command, value=""), rows)
+
+
+class ModelOutage(RealService):
+    setUp = BrainV2.setUp
+
+    def test_when_the_model_does_not_answer_the_user_is_told_so(self):
+        """The offline brain only understands simple commands. Without this notice a guess made during an
+        outage looks like Genie misunderstanding the user."""
+        from app.genie import Session
+        with patch.dict(os.environ, MODEL_API_KEY="unused", MODEL_NAME="offline", GENIE_NARRATE="0"), \
+                patch.object(Session, "structured_plan", side_effect=httpx.ConnectTimeout("provider down")):
+            r = self.a.post("/api/chat", json=dict(request_id=str(uuid.uuid4()), text="rahul delhi mein rehta hai"))
+        rows = [json.loads(line) for line in r.text.splitlines()]
+        notices = [e["message"] for e in rows if e["type"] == "notice"]
+        self.assertTrue(any("language model did not answer" in m for m in notices), rows)
+        self.assertFalse(self.a.get("/api/orders").json())
+
+
+class ProviderChain(RealService):
+    """More model providers than two: a provider that refuses is skipped at once and rested for a while."""
+
+    def setUp(self):
+        self.a, _ = self.account(diet="nonveg", allergens=[])
+        from app import genie
+        genie._COOLDOWN.clear()
+        self.addCleanup(genie._COOLDOWN.clear)
+
+    def turn(self, behaviour, **env):
+        hosts = []
+        def respond(request):
+            hosts.append(request.url.host)
+            status, message = behaviour(request.url.host)
+            if status != 200:
+                return httpx.Response(status, json={"error": "refused"})
+            return httpx.Response(200, json={"choices": [{"message": message}]})
+        native = httpx.AsyncClient
+        def transport(**kwargs):
+            return native(**kwargs) if "transport" in kwargs else native(transport=httpx.MockTransport(respond))
+        base = dict(MODEL_API_KEY="k", MODEL_NAME="primary", MODEL_API_FORMAT="chat_completions",
+                    MODEL_BASE_URL="https://primary.invalid", LLM_RETRY_BACKOFF_S="0", GENIE_NARRATE="0",
+                    FALLBACK_MODEL_API_KEY="k", FALLBACK_MODEL_NAME="second", FALLBACK_MODEL_BASE_URL="https://second.invalid",
+                    LLM1_API_KEY="k", LLM1_MODEL="third", LLM1_BASE_URL="https://third.invalid",
+                    LLM2_API_KEY="k", LLM2_MODEL="fourth", LLM2_BASE_URL="https://fourth.invalid")
+        with patch.dict(os.environ, {**base, **env}), patch("app.genie.httpx.AsyncClient", side_effect=transport):
+            r = self.a.post("/api/chat", json=dict(request_id=str(uuid.uuid4()), text="show me dosa"))
+        rows = [json.loads(line) for line in r.text.splitlines()]
+        return rows, hosts
+
+    @staticmethod
+    def dosa():
+        return dict(content=None, tool_calls=[dict(id="1", type="function", function=dict(
+            name="find_food", arguments=json.dumps(dict(dishes=["dosa"], lang="en"))))])
+
+    def test_a_refusing_provider_is_skipped_at_once_and_rested(self):
+        busy = {"primary.invalid": 429, "second.invalid": 503}
+        answer = lambda host: (busy.get(host, 200), self.dosa())
+        rows, hosts = self.turn(answer, LLM_COOLDOWN_S="60")
+        self.assertEqual(hosts, ["primary.invalid", "second.invalid", "third.invalid"])   # one try each, no waiting
+        self.assertTrue(rows[-1]["working_memory_summary"]["last_suggestions"])
+        self.assertFalse([e for e in rows if e["type"] == "notice" and "did not answer" in e["message"]])
+        # The next turn does not knock on the two closed doors again.
+        rows, hosts = self.turn(answer, LLM_COOLDOWN_S="60")
+        self.assertEqual(hosts, ["third.invalid"])
+
+    def test_a_wrong_key_on_one_provider_does_not_stop_the_turn(self):
+        rows, hosts = self.turn(lambda host: (401 if host == "primary.invalid" else 200, self.dosa()), LLM_COOLDOWN_S="60")
+        self.assertEqual(hosts, ["primary.invalid", "second.invalid"])
+        self.assertTrue(rows[-1]["working_memory_summary"]["last_suggestions"])
+
+    def test_when_every_provider_is_resting_the_first_is_tried_again(self):
+        self.turn(lambda host: (429, None), LLM_COOLDOWN_S="60")
+        rows, hosts = self.turn(lambda host: (200, self.dosa()), LLM_COOLDOWN_S="60")
+        self.assertEqual(hosts[:1], ["primary.invalid"])
+        self.assertTrue(rows[-1]["working_memory_summary"]["last_suggestions"])
+
+
+class NamedCombo(RealService):
+    """"Paneer with rice, no butter": a combo that holds every named item, from one kitchen."""
+    setUp = BrainV2.setUp
+    ask = BrainV2.ask
+    said = BrainV2.said
+
+    def combos(self):
+        return self.a.get("/api/genie").json()["working_memory_summary"].get("named_combos") or []
+
+    def test_a_combo_holds_every_named_item_from_one_kitchen_and_can_be_added(self):
+        rows = self.ask("paneer with rice, no butter", plan(dict(kind="plan_meal", must_have=["paneer", "rice"], exclude_terms=["butter"])))
+        combos = self.combos()
+        self.assertTrue(combos, self.said(rows))
+        budget = self.tool(self.a, "view_cart")["budget"]
+        for c in combos:
+            names = [d["name"].casefold() for d in c["dishes"]]
+            self.assertEqual(len(names), 2)
+            self.assertTrue(any("paneer" in n for n in names) and any("rice" in n for n in names), names)
+            self.assertFalse(any("butter" in n for n in names), names)
+            self.assertEqual(c["total"], sum(d["price"] for d in c["dishes"]))
+            self.assertLessEqual(c["total"], budget)
+        self.assertIn("combo 1", self.said(rows).casefold())
+        self.ask("add combo 1", plan(dict(kind="combo_add", number=1), domain="cart_checkout"))
+        cart = self.tool(self.a, "view_cart")
+        self.assertEqual(sorted(l["id"] for l in cart["lines"]), sorted(d["dish_id"] for d in combos[0]["dishes"]))
+        self.assertEqual(cart["restaurant_id"], combos[0]["restaurant_id"])
+        self.assertFalse(self.a.get("/api/orders").json())
+
+    def test_an_item_the_menu_does_not_have_is_named_and_the_rest_is_still_offered(self):
+        rows = self.ask("paneer with plain roti", plan(dict(kind="plan_meal", must_have=["paneer", "roti"], exclude_terms=["butter", "onion"])))
+        text = self.said(rows)
+        self.assertIn("roti", text)
+        self.assertIn("not on the", text)
+        self.assertFalse(self.combos())
+        picks = rows[-1]["working_memory_summary"]["last_suggestions"]
+        self.assertTrue(picks and all("paneer" in d["name"].casefold() and "butter" not in d["name"].casefold() for d in picks), picks)

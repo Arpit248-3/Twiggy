@@ -3,7 +3,7 @@ import {Checkout,Live,Usual} from "./Checkout";
 import {AgentOpsDrawer} from "./lazyParts";
 import {BeatLastButton,BeatLastCard,type BeatLastOrderResult} from "./BeatLastCard";
 import {EtaBandBadge,type EtaBand} from "./EtaBadge";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import {Activity,ShoppingBag,UserRound,X,Lock,Unlock,MapPin,ShieldAlert,ShieldCheck,Leaf,ArrowRightLeft,Users,Trash2,Sparkles,SlidersHorizontal,Maximize2,Minimize2} from "lucide-react";
 import type { Dish, Menu } from "./main";
 import type { Theme } from "./themes";
@@ -135,11 +135,25 @@ export function useShop(){
   function voiceDecide(kind:"approve"|"decline"){setVoiceDecision(d=>({seq:d.seq+1,kind}))}
   const [genieTalk,setGenieTalk]=useState<GenieTalk>({awaiting:null,lastReply:""});
   const [genieSteps,setGenieSteps]=useState<GenieStep[]>([]);
+  // People Genie has just saved (recipient ids). The Profile page writes these rows in one by one.
+  const [freshPeople,setFreshPeopleState]=useState<string[]>([]);
+  function setFreshPeople(ids:string[]){setFreshPeopleState([...new Set(ids.filter(id=>typeof id==="string"&&id))])}
+  // The Profile page opens only after Genie's reply has been read out, so the 9 seconds count from
+  // the moment the rows are on screen. Rows that are never shown are forgotten after two minutes.
+  const freshOnScreen=panel==="Profile"&&recipients.some(r=>!!r.id&&freshPeople.includes(r.id));
+  useEffect(()=>{
+    if(!freshPeople.length)return;
+    const timer=window.setTimeout(()=>setFreshPeopleState([]),freshOnScreen?9000:120000);
+    return ()=>window.clearTimeout(timer);
+  },[freshPeople,freshOnScreen]);
   const [paymentMode,setPaymentMode]=useState<PaymentMode|null>(null);
   const [drawerSize,setDrawerSizeState]=useState<DrawerSize>(storedDrawerSize);
   function setDrawerSize(size:DrawerSize){setDrawerSizeState(size);try{window.localStorage.setItem("twiggy.drawerSize",size)}catch{/* not remembered */}}
   const [genieCommand,setGenieCommand]=useState<GenieCommand>({seq:0,cmd:""});
   // Commands the voice agent (or any button) can send. Layout and language are handled here; the rest go to the chat.
+  // The screens visited, newest last, so "go back" has somewhere to go (kept short on purpose).
+  const panelTrail=useRef<string[]>([""]);
+  useEffect(()=>{const trail=panelTrail.current;if(trail.at(-1)!==panel)panelTrail.current=[...trail.slice(-11),panel]},[panel]);
   function uiCommand(cmd:string,arg?:string){
     if(cmd==="maximize"){setDrawerSize("max");if(!panel)setPanel(account?"Genie":"Sign in");return}
     if(cmd==="minimize"){setPanel("");return}
@@ -148,8 +162,16 @@ export function useShop(){
     if(cmd==="payment"){if(arg&&PAYMENT_MODES.some(m=>m.id===arg))setPaymentMode(arg as PaymentMode);return}
     // Pages Genie can open by request. Anything it cannot open here is passed on to whoever listens.
     const page:Record<string,string>={open_cart:"Cart",open_profile:"Profile",open_recipients:"Profile",open_orders:"Orders",track_order:"Orders"};
-    if(page[cmd]){setError("");setPanel(account?page[cmd]:"Sign in");return}
+    if(page[cmd]){
+      setError("");setPanel(account?page[cmd]:"Sign in");
+      // Saved people sit low on the Profile page: bring them into view, so what Genie just saved is seen.
+      if(cmd==="open_recipients"&&account)window.setTimeout(()=>document.querySelector(".recipientList")?.scrollIntoView({block:"center",behavior:"smooth"}),450);
+      return
+    }
     if(cmd==="open_explore"||cmd==="close_genie"){setPanel("");return}
+    // "Take me to the chat" and "go back": the chat is a screen like any other, and back is the screen before this one.
+    if(cmd==="open_chat"){setError("");setPanel(account?"Genie":"Sign in");return}
+    if(cmd==="go_back"){const trail=panelTrail.current;trail.pop();setError("");setPanel(trail.pop()??"");return}
     setGenieCommand(c=>({seq:c.seq+1,cmd,arg}));
   }
   const [authPrefill,setAuthPrefill]=useState<AuthPrefill&{seq:number}>({seq:0});
@@ -321,7 +343,7 @@ export function useShop(){
     distanceRef,setDistanceRef,revision,setRevision,
     account,setAccount,cart,setCart,dislikes,recipients,activeRecipient,spots,areaFence,setAreaFence,selectedOutlet,setSelectedOutlet,pendingSelfConfirm,setPendingSelfConfirm,
     panel,setPanel,voiceFocusSeq,requestVoiceFocus,pendingPrompt,askGenie,clearPrompt,error,busy,run,refresh,open,edit,sync,
-    genieTalk,setGenieTalk,genieSteps,setGenieSteps,paymentMode,setPaymentMode,drawerSize,setDrawerSize,genieCommand,uiCommand,
+    genieTalk,setGenieTalk,genieSteps,setGenieSteps,freshPeople,setFreshPeople,paymentMode,setPaymentMode,drawerSize,setDrawerSize,genieCommand,uiCommand,
     genieVoice,setGenieVoice,voiceMuted,setVoiceMuted,voiceInterruptSeq,interruptGenie,voiceDecision,voiceDecide,authPrefill,prefillAuth,
     toggleDislike,deleteDislike,decidePreference,switchRecipient,backToSelf,createRecipient,deleteRecipient,
     createSpot,deleteSpot,setOrResizeAreaFence,selectOutlet,
@@ -709,11 +731,17 @@ function ProfilePreferencesAndRecipients({shop,opts}:{shop:Shop,opts:Options}){
       </form>}
       <div className="recipientList">
         {shop.recipients.length===0&&<small>{t("recip.empty_note","Save addresses in other cities to switch delivery without overwriting your Home profile.")}</small>}
-        {shop.recipients.map(r=>{
+        {shop.recipients.map((r,i)=>{
           const isCurrent=shop.activeRecipient?.recipient_id===r.id;
-          return <div key={r.id} className="recipientRow">
+          // Rows Genie has just saved are written in one after another; freshIndex is the row's turn.
+          const isFresh=(x:Recipient)=>!!x.id&&shop.freshPeople.includes(x.id);
+          const fresh=isFresh(r);
+          const freshIndex=fresh?shop.recipients.slice(0,i).filter(isFresh).length:0;
+          return <div key={r.id} className={fresh?"recipientRow recipientRow--fresh":"recipientRow"}
+            style={fresh?{"--fresh-i":freshIndex} as CSSProperties:undefined}>
             <div>
-              <b>{r.recipient_name} · {r.label}</b>
+              <b className={fresh?"freshName":undefined}>{r.recipient_name} · {r.label}</b>
+              {fresh&&<span className="freshBadge">Genie</span>}
               <small>{r.city} · {r.diet||t("recip.inherited_diet","Inherited diet")}{r.allergens?.length?" · "+t("recip.no_allergens","No {list}",{list:r.allergens.join(", ")}):""}</small>
             </div>
             <div className="pair" style={{marginBlock:0}}>

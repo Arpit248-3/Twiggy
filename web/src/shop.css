@@ -492,6 +492,44 @@
   background:var(--panel);
 }
 .recipientRow small {display:block;margin:2px 0 0}
+/* Rows Genie has just saved: they come in one after another (--fresh-i is the row's turn) and the
+   name is typed out. The animations only hold the hidden state before and during their run, so
+   afterwards the row is an ordinary row with a tint, and a long name wraps as usual. */
+.recipientRow--fresh {
+  border-color:var(--brand);
+  background:color-mix(in srgb,var(--brand) 10%,var(--panel));
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--brand) 45%,transparent);
+  animation:freshRow .4s ease backwards;
+  animation-delay:calc(.5s + var(--fresh-i,0) * .9s);
+}
+.recipientRow--fresh .freshName {
+  display:inline-block;
+  max-width:100%;
+  vertical-align:bottom;
+  animation:freshType .8s steps(24,end) backwards;
+  animation-delay:calc(.6s + var(--fresh-i,0) * .9s);
+}
+.recipientRow--fresh .freshBadge {
+  display:inline-block;
+  margin-inline-start:8px;
+  padding:1px 8px;
+  border-radius:var(--radiusPill,999px);
+  border:1px solid var(--brand);
+  color:var(--hot,var(--brand));
+  font-size:11px;
+  font-weight:700;
+  line-height:1.5;
+  vertical-align:bottom;
+  animation:freshBadge .3s ease backwards;
+  animation-delay:calc(1.3s + var(--fresh-i,0) * .9s);
+}
+@keyframes freshRow {from {opacity:0;transform:translateY(8px)}}
+@keyframes freshType {from {clip-path:inset(0 100% 0 0)} to {clip-path:inset(0 0 0 0)}}
+@keyframes freshBadge {from {opacity:0}}
+@media (prefers-reduced-motion: reduce) {
+  .recipientRow--fresh, .recipientRow--fresh .freshName, .recipientRow--fresh .freshBadge {animation:none}
+}
+html[data-motion="off"] :is(.recipientRow--fresh, .recipientRow--fresh .freshName, .recipientRow--fresh .freshBadge) {animation:none}
 .orderRecipientTag {
   display:inline-flex;
   align-items:center;

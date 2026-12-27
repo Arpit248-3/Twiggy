@@ -809,6 +809,8 @@ async def warm_term_intelligence(terms: list[str]) -> None:
         fb = _fallback_provider()
         if fb:
             providers.append(fb)
+        from .genie import _resting          # a provider that just refused is left alone for a while
+        providers = [p for p in providers if not _resting(p)]
 
         for term in clean_terms:
             uncached_bases = [

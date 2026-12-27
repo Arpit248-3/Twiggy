@@ -46,6 +46,9 @@ _TEST_CLEARED_ENV = (
 )
 for _k in _TEST_CLEARED_ENV:
     os.environ[_k] = ""
+# The provider chain rests a provider after a failure for this many seconds (app/genie.py). Tests that
+# count provider calls predate it, so it is off here; tests/test_brain_v2.py ProviderChain turns it on.
+os.environ["LLM_COOLDOWN_S"] = "0"
 
 from app.data import engine
 from unittest.mock import patch

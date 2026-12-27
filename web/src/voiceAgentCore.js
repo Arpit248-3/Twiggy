@@ -183,19 +183,34 @@ export function damerauLevenshtein(a, b) {
   return dp[m][n];
 }
 
-export function isWakeToken(token) {
+// How a token sounds next to the name: "full" (genie, jini, jeannie, djinni), "clipped" (the name with
+// its ending swallowed: jean, gin, jin, jinn, djinn), or "" (something else). All by sound, no word list.
+function nameSound(token) {
   const t = stripPunct(String(token || ""));
-  if (!t) return false;
-  const lower = (DEVANAGARI.test(t) ? latinise(t) : t).toLowerCase();
-  if (!/^[gj]/.test(lower)) return false; // "Genie" is heard with a g/j onset
+  if (!t) return "";
+  const lower = (DEVANAGARI.test(t) ? latinise(t) : t).toLowerCase().replace(/^dj/, "j"); // "djinn" is "jinn"
+  if (!/^[gj]/.test(lower)) return ""; // "Genie" is heard with a g/j onset
   const norm = "g" + lower.slice(1);
-  if (Math.abs(norm.length - WAKE_ROOT.length) > 3) return false;
-  if (damerauLevenshtein(norm, WAKE_ROOT) <= 1) return true; // genie, jeanie, geenie
+  if (Math.abs(norm.length - WAKE_ROOT.length) > 3) return "";
+  if (damerauLevenshtein(norm, WAKE_ROOT) <= 1) return "full"; // genie, jeanie, geenie
+  if (!GENIE_PREFIX.test(lower) || consonantSkeleton(norm) !== consonantSkeleton(WAKE_ROOT)) return "";
   // Looser spellings (gini, jini, jeeny, jeannie) need a genie-like start, a vowel ending and the
   // same consonant skeleton, so gone / gun / gain / green / genuine do not wake it.
-  return GENIE_PREFIX.test(lower) && /[aeiouy]$/.test(lower)
-    && consonantSkeleton(norm) === consonantSkeleton(WAKE_ROOT)
-    && damerauLevenshtein(norm, WAKE_ROOT) <= 3;
+  if (/[aeiouy]$/.test(lower) && damerauLevenshtein(norm, WAKE_ROOT) <= 3) return "full";
+  return norm.length <= WAKE_ROOT.length ? "clipped" : "";
+}
+
+export function isWakeToken(token) {
+  return nameSound(token) === "full";
+}
+
+// "Hey Genie" said in one breath is often written as ONE word ("hygiene"). Only the first word of an
+// utterance is read this way: a greeting syllable glued to something that sounds like the name.
+const FUSED_GREETING = /^(?:hey|hy|hi|he|hai)(?=[gj])/;
+function isFusedWake(token) {
+  const lower = stripPunct(String(token || "")).toLowerCase();
+  const rest = lower.replace(FUSED_GREETING, "");
+  return rest !== lower && nameSound(rest) === "full";
 }
 
 // Greetings that wake the assistant when nothing else is said, and words that may trail them.
@@ -203,6 +218,9 @@ const GREETINGS = new Set(["hello", "helo", "hullo", "hallo", "hi", "hii", "hiya
   "namaskara", "namaskaram", "vanakkam", "suno", "suniye",
   "नमस्ते", "नमस्कार", "हेलो", "हैलो", "हेल्लो", "हाय", "हाई", "हे", "सुनो", "सुनिए"]);
 const GREETING_TAIL = new Set(["there", "ji", "जी"]);
+// Words that lead into a name ("ok Genie", "a genie", "arre Genie"). After one of these, or as the whole
+// utterance, a clipped name (jean, gin, jinn) counts as the name; in a sentence it does not ("gin and tonic").
+const NAME_LEAD = new Set(["ok", "okay", "a", "o", "oh", "oye", "the", "are", "arre", "अरे", "ओ", "ओके"]);
 const GREETING_MAX_WORDS = 3;
 
 export function isGreetingOnly(utterance) {
@@ -225,7 +243,10 @@ export function detectName(utterance) {
   const tokens = tokenize(utterance);
   const window = Math.min(ADDRESS_WINDOW, tokens.length);
   for (let i = 0; i < window; i++) {
-    if (isWakeToken(tokens[i])) {
+    const sound = nameSound(tokens[i]);
+    const before = i > 0 ? stripPunct(tokens[i - 1]).toLowerCase() : "";
+    const clippedName = sound === "clipped" && (tokens.length === 1 || GREETINGS.has(before) || NAME_LEAD.has(before));
+    if (sound === "full" || clippedName || (i === 0 && isFusedWake(tokens[i]))) {
       const rest = tokens.slice(i + 1);
       const command = rest.join(" ").replace(/^[\s,.!-]+/, "").trim();
       const substantive = rest.filter((w) => stripPunct(w).length > 2);
@@ -239,6 +260,7 @@ export function detectName(utterance) {
 // ───────────────────────────── controller ─────────────────────────────
 export const VOICE_STATES = ["dormant", "listening_wake", "awake", "thinking", "speaking"];
 
+const REC_QUIET_MS = 45000;    // a recogniser silent this long (no result, no end) is replaced
 const AWAKE_IDLE_MS = 25000;   // silence before an awake mic returns to wake-word standby
 const SETTLE_MS = 700;         // quiet time after Genie finishes speaking before the mic reopens
 const NO_SPEECH_GRACE_MS = 1500; // Genie finished working but its voice has not started yet: keep the mic closed this long
@@ -317,7 +339,10 @@ export function createVoiceAgent(env) {
   const supported = !!(env && env.Recognition);
   const tapToTalk = !!(env && env.tapToTalk);
   const keepAwake = !!(env && env.keepAwake);
-  const idleState = () => (tapToTalk ? "listening_wake" : "awake");
+  // Phone (tap to talk): after Genie answers it listens again by itself; it rests (waits for a tap)
+  // only when a listening session ends with nothing said. env.relisten === false restores tap-every-time.
+  const relisten = !(env && env.relisten === false);
+  const idleState = () => (tapToTalk && !relisten ? "listening_wake" : "awake");
   const later = (fn, ms) => env.setTimeout(fn, ms);
   const cancel = (id) => { if (id !== null && id !== undefined) env.clearTimeout(id); };
   const clock = () => (env.now ? env.now() : Date.now());
@@ -333,7 +358,7 @@ export function createVoiceAgent(env) {
   let destroyed = false;
   let turn = 0;                 // bumps on every new turn / interruption; stale async work checks it
 
-  let rec = null, recStartedAt = 0, restartTimer = null, backoff = 0, lastAbortAt = -1e9;
+  let rec = null, recStartedAt = 0, restartTimer = null, quietTimer = null, backoff = 0, lastAbortAt = -1e9;
   let ownSpeaking = false, speechToken = null, speechGuard = null, afterSpeechTimer = null;
   let task = null, settleTimer = null, taskStartTimer = null, idleTimer = null, genieSpeechTimer = null;
   let buf = null, eotTimer = null;        // the turn being heard: { text, interim, since }
@@ -405,6 +430,31 @@ export function createVoiceAgent(env) {
     }
   }
 
+  // Standby only: a recogniser's first guess for "Genie ..." is often another word ("Jimmy ..."), with
+  // the right one second or third. Take the first guess that is addressed to Genie; else the top one.
+  function bestGuess(res) {
+    const top = res && res[0] && res[0].transcript;
+    if (!top || snap.state !== "listening_wake") return top || "";
+    const sofar = buf ? buf.text : "";
+    for (let k = 0; k < res.length; k++) {
+      const guess = res[k] && res[k].transcript;
+      if (guess && detectWake(joinText(sofar, guess)).matched) return guess;
+    }
+    return top;
+  }
+
+  // A session can stop producing results without ever ending (seen in Chrome after a while). With
+  // no result for this long, and no sentence in progress, it is replaced by a fresh one.
+  function armQuiet(r) {
+    cancel(quietTimer);
+    quietTimer = tapToTalk ? null : later(() => {
+      quietTimer = null;
+      if (rec !== r || buf || !micWanted()) return;
+      stopRec();
+      scheduleRec(AFTER_ABORT_MS);
+    }, REC_QUIET_MS);
+  }
+
   function startRec() {
     let r;
     let gotResult = false;
@@ -414,10 +464,11 @@ export function createVoiceAgent(env) {
     r.lang = snap.lang;
     r.continuous = !tapToTalk;
     r.interimResults = true;      // interim words tell us the user is still talking (end-of-turn detection)
-    r.maxAlternatives = 1;
+    r.maxAlternatives = 4;        // in standby the name is looked for in every guess, not only the first
     r.onresult = (e) => {
       if (rec !== r) return;
       gotResult = true;
+      armQuiet(r);
       stats.results += 1;
       stats.lastResultAt = clock();
       quickEnds = 0;
@@ -426,7 +477,7 @@ export function createVoiceAgent(env) {
       let finals = "", interim = "";
       for (let i = Math.max(0, (e && e.resultIndex) || 0); i < results.length; i++) {
         const res = results[i];
-        const words = res && res[0] && res[0].transcript;
+        const words = bestGuess(res);
         if (!words) continue;
         if (!res.isFinal) interim += words + " ";
         else if (i >= finalsSeen) { finals += words + " "; finalsSeen = i + 1; }
@@ -437,6 +488,7 @@ export function createVoiceAgent(env) {
     r.onend = () => {
       if (rec !== r) return;
       rec = null;
+      cancel(quietTimer); quietTimer = null;
       // The session closed with words it never finalised: keep them, the sentence may continue.
       if (buf && buf.interim) { buf.text = joinText(buf.text, buf.interim); buf.interim = ""; }
       if (clock() - recStartedAt > 4000) backoff = 0;   // it ran fine; this is a routine timeout
@@ -452,6 +504,7 @@ export function createVoiceAgent(env) {
     };
     rec = r;
     recStartedAt = clock();
+    armQuiet(r);
     try { r.start(); } catch (e) {
       rec = null;
       if (micWanted()) scheduleRec(nextBackoff());
@@ -461,6 +514,8 @@ export function createVoiceAgent(env) {
   function stopRec() {
     cancel(restartTimer);
     restartTimer = null;
+    cancel(quietTimer);
+    quietTimer = null;
     const r = rec;
     if (!r) return;
     rec = null;
@@ -484,7 +539,11 @@ export function createVoiceAgent(env) {
 
   function onRecError(code) {
     if (code && code !== "no-speech" && code !== "aborted") stats.lastError = String(code);
-    if (code === "not-allowed" || code === "service-not-allowed") deactivate("mic_denied");
+    // A phone browser may refuse a microphone start that no tap asked for. If the mic has already
+    // worked in this session that is not a refused permission: rest until the next tap.
+    if ((code === "not-allowed" || code === "service-not-allowed") && tapToTalk && stats.results > 0) {
+      if (snap.active && snap.state === "awake") go("listening_wake");
+    } else if (code === "not-allowed" || code === "service-not-allowed") deactivate("mic_denied");
     // The microphone could not be opened. If the app holds a second reader, that may be why:
     // let go of it and try again before deciding there is no microphone.
     else if (code === "audio-capture") { if (!releaseShared("audio-capture")) deactivate("no_mic"); }
@@ -869,7 +928,7 @@ export function createVoiceAgent(env) {
       if (my !== turn) return;
       if (afterwards) afterwards();
       if (nextState === "awake" && !afterwards) turnDone(my);
-      else go(snap.active ? (tapToTalk && nextState === "awake" ? "listening_wake" : nextState) : "dormant");
+      else go(snap.active ? (nextState === "awake" ? idleState() : nextState) : "dormant");
     };
     set({ reply: text || "" });
     if (!text || snap.muted) { proceed(); return; }

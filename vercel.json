@@ -1,0 +1,30 @@
+{
+  "fluid": true,
+  "regions": [
+    "bom1"
+  ],
+  "framework": null,
+  "buildCommand": "npm ci --prefix web --include=dev && npm run build --prefix web && mkdir -p data && python3 -m pip install --no-compile --target /tmp/twiggy-ml -r requirements-ml.txt && tar -czf data/ml.tar.gz -C /tmp/twiggy-ml .",
+  "outputDirectory": "web/dist",
+  "functions": {
+    "api/index.py": {
+      "includeFiles": "data/ml.tar.gz",
+      "excludeFiles": "{tests/**,docs/**,web/**,**/*.db*,**/*.sqlite*,**/tests/**,**/test/**,**/*.pyc,**/*.pyi}",
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/health",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/mcp",
+      "destination": "/api/index"
+    }
+  ]
+}

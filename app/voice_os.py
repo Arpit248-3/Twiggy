@@ -155,6 +155,8 @@ async def _llm_json_providers(genie, system: str, payload: dict, max_tokens: int
     fallback = genie._fallback_provider()
     if fallback:
         providers.append(fallback)
+    # The same extra providers and the same rest-after-failure rule as the chat planner.
+    providers = genie.awake_providers(providers + genie._extra_providers())
     user = json.dumps(payload, ensure_ascii=False)
     async with _http_client(LLM_TIMEOUT_S) as http:
         for prov in providers:
@@ -185,7 +187,9 @@ async def _llm_json_providers(genie, system: str, payload: dict, max_tokens: int
                 parsed = genie._extract_json_object(raw)
                 if parsed is not None:
                     return parsed
-            except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+            except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+                if isinstance(exc, httpx.HTTPError):
+                    genie._rest(prov)
                 continue
     return None
 

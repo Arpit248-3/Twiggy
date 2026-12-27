@@ -24,15 +24,18 @@ def main():
         raise SystemExit("Use Python 3.12. Try py -3.12 start.py")
     env = ROOT / ".venv"
     python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    deps = ROOT / "requirements.txt"
+    deps = ROOT / "requirements-local.txt"
     stamp = env / "twiggy-setup.txt"
-    version = hashlib.sha256(deps.read_bytes()).hexdigest()
+    version = hashlib.sha256(
+        deps.read_bytes() + (ROOT / "requirements.txt").read_bytes()
+        + (ROOT / "requirements-ml.txt").read_bytes()
+    ).hexdigest()
     if not python.exists():
         print("Creating local .venv for Twiggy...", flush=True)
         venv.EnvBuilder(with_pip=True).create(env)
     if not stamp.exists() or stamp.read_text() != version:
         print(
-            "Installing the dependencies in requirements.txt. Internet needed for first setup.",
+            "Installing the dependencies in requirements-local.txt. Internet needed for first setup.",
             flush=True,
         )
         subprocess.run(

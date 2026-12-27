@@ -217,6 +217,49 @@ def _fallback_provider()->dict|None:
     return {"name":"fallback","api_key":key,"model":model,"base_url":base,"format":"chat_completions"}
 
 
+EXTRA_PROVIDERS=8          # LLM1_... to LLM8_...: further OpenAI-compatible providers, tried in that order
+_COOLDOWN: dict[str,float]={}   # provider -> monotonic time until which it is left alone after a failure
+
+
+def _extra_providers()->list[dict]:
+    """Each needs all three of LLMn_API_KEY, LLMn_BASE_URL and LLMn_MODEL; an incomplete one is ignored."""
+    found=[]
+    for i in range(1,EXTRA_PROVIDERS+1):
+        key,model,base=(os.getenv(f"LLM{i}_{part}","").strip() for part in ("API_KEY","MODEL","BASE_URL"))
+        if key and model and base:
+            found.append({"name":f"extra{i}","api_key":key,"model":model,"base_url":base.rstrip("/"),"format":"chat_completions"})
+    return found
+
+
+def provider_chain()->list[dict]:
+    """Every configured provider in the order it is tried: primary, fallback, then LLM1 to LLM8."""
+    chain=[_primary_provider()] if configured() else []
+    fallback=_fallback_provider()
+    return chain+([fallback] if fallback else [])+_extra_providers()
+
+
+def _provider_id(provider:dict)->str:
+    return "|".join((provider["name"],provider["base_url"],provider["model"]))
+
+
+def _resting(provider:dict)->bool:
+    return _COOLDOWN.get(_provider_id(provider),0.0)>time.monotonic()
+
+
+def _rest(provider:dict)->None:
+    """A provider that refused (quota, outage, bad key) is not asked again for LLM_COOLDOWN_S seconds, so
+    the following turns go straight to one that answers instead of waiting on the same refusal."""
+    seconds=float(os.getenv("LLM_COOLDOWN_S","45") or 0)
+    if seconds>0:
+        _COOLDOWN[_provider_id(provider)]=time.monotonic()+seconds
+
+
+def awake_providers(providers:list[dict])->list[dict]:
+    """The same list with resting providers moved to the back (all resting: the list as it is)."""
+    awake=[p for p in providers if not _resting(p)]
+    return awake+[p for p in providers if _resting(p)] if awake else providers
+
+
 def _fast_provider()->dict|None:
     model=os.getenv("VOICE_INTENT_MODEL","").strip()
     if not model:
@@ -631,6 +674,8 @@ class Session:
         fb = _fallback_provider()
         if fb:
             providers.append(fb)
+        # A provider that has just refused is not asked again within the same outage (see _rest).
+        providers = [p for p in providers + _extra_providers() if not _resting(p)]
         msgs = [{"role": "system", "content": prompt}, {"role": "user", "content": text}]
         async with _http_client(6) as http:
             for idx, prov in enumerate(providers):
@@ -688,6 +733,26 @@ class Session:
 
     async def _llm_step(self,http,messages,tools,defer_text):
         backoff=float(os.getenv("LLM_RETRY_BACKOFF_S","0.35"))
+        if float(os.getenv("LLM_COOLDOWN_S","45") or 0)>0:
+            # Walk the chain from the provider this turn is on. One try each: a refusal moves on at once
+            # and rests that provider. Whatever the error (quota, outage, wrong key), the next one is asked.
+            chain=provider_chain()
+            names=[p["name"] for p in chain]
+            rest=chain[names.index(self.provider["name"]):] if self.provider["name"] in names else [self.provider]
+            last=None
+            for provider in awake_providers(rest):
+                try:
+                    step=await self._call_provider(http,provider,messages,tools,defer_text)
+                except Exception as exc:
+                    if not isinstance(exc,(httpx.HTTPError,ValueError,KeyError,IndexError,TypeError)):
+                        raise
+                    log.warning("provider_failed name=%s type=%s",provider["name"],type(exc).__name__)
+                    _rest(provider)
+                    last=exc
+                    continue
+                self.provider=provider
+                return step
+            raise last
         try:
             return await self._call_provider(http,self.provider,messages,tools,defer_text)
         except Exception as first_exc:
@@ -886,6 +951,10 @@ class Session:
         plan=self.semantic=await brain.plan_turn(turn.text,self.memory,context)
         self.unavailable=context.get("unavailable",False)
         self.model_planned=not context.get("offline")
+        if self.unavailable:
+            # Said once per turn, before any answer: what follows is the simple offline understanding.
+            yield frame("notice",message="The language model did not answer just now, so I understood only the simple part "
+                                         "of that. If my answer misses what you meant, please say it again in a moment.")
         log.info("genie_plan model=%s actions=%s",self.model_planned,[a.kind for a in plan.actions])
         if defer:
             if self.model_planned and all(isinstance(a,brain.CartAction) and a.operation in ("confirm","preview") for a in plan.actions):
@@ -1877,7 +1946,7 @@ def install(app,client):
                         state["history"]=history[-40:]
             except Exception as exc:
                 # The user sees a recoverable error; the cause must still reach the server log.
-                log.exception("chat_turn_failed type=%s",type(exc).__name__)
+                log.error("chat_turn_failed type=%s",type(exc).__name__)
                 state["pending"]=None
                 failed=critic.audit({},critic.plan_for("clarify",{}),session.trace if session else [],gate=False)
                 verdict=failed

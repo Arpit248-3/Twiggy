@@ -549,6 +549,10 @@ export const en: Record<string, string> = {
   "voice.off_aria": "Turn assistant off",
   "voice.off": "Off",
   "voice.orb_aria": "Voice assistant: {status}",
+  "voice.check.ask": "This voice sounds different from the one usually heard on this device. Is the account holder ordering, or someone on their behalf? (Experimental pitch check, not a security feature.)",
+  "voice.check.me": "It is me",
+  "voice.check.other": "Someone else, with my permission",
+  "voice.check.off": "Do not ask on this device",
 
   // Kitchen.tsx
   "kitchen.art_missing": "Illustration unavailable",

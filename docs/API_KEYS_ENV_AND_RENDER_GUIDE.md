@@ -86,10 +86,10 @@ See `docs/LIMITATIONS_FAILURES_AND_REALWORLD_GAPS.md` §4 for the full analysis.
 ## 3. Local setup
 ```bash
 # 1. Python 3.12 + deps
-py -3.12 start.py            # creates venv, installs requirements.txt, runs the app
+py -3.12 start.py            # creates venv, installs requirements-local.txt, runs the app
 # or manually:
 python3.12 -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-local.txt
 
 # 2. Optional .env (same dir as app/), e.g.:
 #   MODEL_API_KEY=...            # omit to run the offline brain

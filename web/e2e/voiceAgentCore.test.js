@@ -1203,3 +1203,66 @@ test("language: after the user has picked the app language themselves, Genie doe
   }
   assert.equal(s.spoken.length, 0);
 });
+
+// ───────── 27 Dec (afternoon): the name itself must wake it; listening must stay on ─────────
+test("wake: the ways a recogniser really writes 'Hey Genie' and 'Jinn' wake it; similar names do not", () => {
+  // "Hey Genie" said quickly comes back as one word; "Genie" clipped comes back as Jean / Gin / Jinn.
+  for (const p of ["hygiene", "Hygiene.", "hey jean", "hey gin", "hi jin", "hello jinn", "ok gene", "jinn", "djinn",
+    "Djinni", "जिन्न", "हे जिन", "hey jeanie", "a genie"]) {
+    assert.ok(detectWake(p).matched, `expected wake for "${p}"`);
+  }
+  assert.equal(detectWake("hygiene show me pizza").command, "show me pizza");
+  assert.equal(detectWake("hey jean open my cart").command, "open my cart");
+  for (const p of ["hey john", "hey jane", "hi joan", "gone", "join", "the food hygiene rating is bad", "jeans", "hey you",
+    "gin and tonic please"]) {
+    assert.equal(detectWake(p).matched, false, `unexpected wake for "${p}"`);
+  }
+});
+
+test("wake: when the recogniser's first guess misses the name, its other guesses are checked", async () => {
+  const t = makeEnv({ "voice/wake": WAKE, "voice/intent": NAV_ORDERS });
+  const agent = createVoiceAgent(t.env);
+  agent.setHost(makeHost().host);
+  agent.start();
+  await t.advance(200);
+  assert.ok(t.mic().maxAlternatives >= 3, "more than one guess must be requested");
+  const guesses = Object.assign([{ transcript: "Jimmy show my orders" }, { transcript: "genie show my orders" }], { isFinal: true });
+  t.mic().onresult({ resultIndex: 0, results: [guesses] });
+  await t.advance(TURN);
+  assert.deepEqual(t.calls.map((c) => [c.path, c.body.text]), [["voice/intent", "show my orders"]]);
+});
+
+test("listening stays on: a recogniser that goes quiet without ending is replaced", async () => {
+  const t = await awakeAgent({}, {}, { keepAwake: true });
+  const first = t.mic();
+  await t.advance(50000);                       // no result, no error, no end: Chrome can do this
+  assert.equal(t.agent.getState().state, "awake");
+  assert.ok(first.dead, "the silent session was let go");
+  assert.ok(t.mic() && t.mic() !== first, "a fresh session is listening");
+  // A session that keeps producing words is left alone.
+  const second = t.mic();
+  for (let i = 0; i < 6; i++) { second.hearing("show me " + "paneer ".repeat(i + 1)); await t.advance(600); }
+  assert.equal(t.mic(), second);
+});
+
+test("phone (tap to talk): after Genie answers, it listens again without a tap, and rests after silence", async () => {
+  const t = makeEnv({ "voice/wake": WAKE, "voice/intent": NAV_ORDERS }, { tapToTalk: true, keepAwake: true });
+  const h = makeHost();
+  const agent = createVoiceAgent(t.env);
+  agent.setHost(h.host);
+  agent.start();
+  await t.advance(400);
+  assert.equal(agent.getState().state, "awake");        // the tap that started it opens the mic
+  t.mic().say("show my orders");
+  t.mic().end();                                         // a phone session ends when you stop talking
+  await t.advance(400);
+  assert.equal(agent.getState().state, "speaking");
+  t.synth.finish();
+  await t.advance(900);
+  assert.equal(agent.getState().state, "awake", "listening again with no tap");
+  assert.ok(t.mic(), "the microphone is open again");
+  t.mic().end();                                         // nothing was said: the phone closes the session
+  await t.advance(400);
+  assert.equal(agent.getState().state, "listening_wake", "rests until the next tap");
+  assert.equal(t.mic(), null);
+});

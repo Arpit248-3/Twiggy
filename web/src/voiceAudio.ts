@@ -8,6 +8,7 @@
 // browsers give the mic to one reader only, so if start() resolves false, or recognition goes
 // quiet while the meter runs, stop() the meter: the waves then fall back to their own motion.
 import { bandsFromSpectrum, createFocusGate, rmsLevel, type FocusGateOptions } from "./voiceFocus";
+import { estimatePitch } from "./voicePrint";
 
 export interface MicReading {
   /** Linear RMS loudness 0..1 (speech near the mic is roughly 0.05 to 0.3). */
@@ -40,6 +41,11 @@ export interface MicMeter {
   calibrate(ms?: number): Promise<number>;
   /** The speaking level voice focus is using right now (0 = not learned yet). */
   readonly speechLevel: number;
+  /**
+   * Pitch of the sound at the microphone right now in Hz, or null (not running, silence, noise).
+   * For the experimental voice check (voicePrint.js): a pitch estimate only, not who is speaking.
+   */
+  pitch(): number | null;
 }
 
 export interface MicMeterOptions {
@@ -80,6 +86,7 @@ export function createMicMeter(options: MicMeterOptions = {}): MicMeter {
   let analyser: AnalyserNode | null = null;
   let wave = new Uint8Array(0);
   let spectrum = new Uint8Array(0);
+  let floatWave = new Float32Array(0); // for pitch(); made on first use
   let focus = true;
   let starting: Promise<boolean> | null = null;
   let generation = 0; // bumped by stop(), so a start() still waiting for permission gives up
@@ -197,6 +204,17 @@ export function createMicMeter(options: MicMeterOptions = {}): MicMeter {
     return lastReading;
   }
 
+  function pitch(): number | null {
+    if (!analyser || !context) return null;
+    try {
+      if (floatWave.length !== analyser.fftSize) floatWave = new Float32Array(analyser.fftSize);
+      analyser.getFloatTimeDomainData(floatWave);
+      return estimatePitch(floatWave, context.sampleRate);
+    } catch {
+      return null; // a browser without float time-domain data: no pitch, nothing else changes
+    }
+  }
+
   function calibrate(ms = 1500): Promise<number> {
     if (!analyser) return Promise.resolve(0);
     if (endCalibration) endCalibration(0); // a newer calibration replaces one still running
@@ -221,6 +239,7 @@ export function createMicMeter(options: MicMeterOptions = {}): MicMeter {
     stop,
     read,
     calibrate,
+    pitch,
     setFocus(on: boolean) {
       focus = on;
       lastReadAt = -1;

@@ -1,7 +1,7 @@
 *
 !app/
 !app/*.py
-!requirements.txt
+!requirements*.txt
 !web/
 web/node_modules
 web/dist

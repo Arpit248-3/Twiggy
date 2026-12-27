@@ -79,7 +79,7 @@ visible** — it's the guaranteed path.
 
 | If asked | Answer | Open |
 |---|---|---|
-| "Can the model place an order?" | No. It has 18 functions and none places an order. Only `Session.process` does, with the sealed review id from my screen plus Approve or an exact yes word. | `app/brain_tools.py` `TOOLS`; `app/genie.py` `approval()` |
+| "Can the model place an order?" | No. It has 19 functions and none places an order. Only `Session.process` does, with the sealed review id from my screen plus Approve or an exact yes word. | `app/brain_tools.py` `TOOLS`; `app/genie.py` `approval()` |
 | "What if the model lies in the reply?" | It does not write the reply. The server does, from tool results. The model only translates it, and code rejects a translation with a new number, a missing price, an added question or an order claim. | `brain_tools.narration_problem` |
 | "Can a prompt make Genie drop my allergy?" | Removing an allergy, loosening diet, raising the saved budget are staged and need my yes within 10 minutes. A yes with nothing staged does nothing. | `semantic_brain.apply_update`, `confirm_workflow` |
 | "Why did ₹300 show nothing but ₹500 showed cheaper dishes?" | Old bug: the smaller of old and new cap was kept, and nothing explained an empty result. Now a new price replaces the old one, the saved budget is the ceiling, and an empty result names the cheapest real price. | `execute` (Search), `why_empty` |

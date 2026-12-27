@@ -12,6 +12,7 @@ import { GenieCharacter } from "./GenieCharacter";
 import { GenieStage } from "./GenieStage";
 import { LANGS, useLang, useT } from "./i18n";
 import { createMicMeter, type MicMeter } from "./voiceAudio";
+import { createVoicePrint, median, type VoicePrint } from "./voicePrint";
 import { voiceHandlers, type Shop } from "./Shop";
 import { dispatchUiActions } from "./voiceActions";
 import { getVoiceActivity, subscribeVoiceActivity } from "./voiceActivity";
@@ -58,6 +59,17 @@ function rememberMeterOff(off: boolean) {
   try { if (off) window.sessionStorage.setItem("twiggy.micMeterOff", "1"); else window.sessionStorage.removeItem("twiggy.micMeterOff"); } catch { /* not remembered */ }
 }
 
+// ── Experimental voice check (voicePrint.js) ──
+// A pitch-only heuristic for this browser. It is NOT speaker identification and NOT security: it
+// can only make Genie ask one question before a SPOKEN "yes" approves an order. It never refuses
+// anything, never touches a tapped approval, and does nothing when it has no data or anything fails.
+const MIN_PITCH_READINGS = 4;     // an utterance needs this many pitch readings (120 ms apart) to count
+const MAX_PITCH_READINGS = 200;
+let voiceCheckAnswered = false;   // answered once: not asked again until the page is reloaded
+function voiceCheckOff(): boolean {
+  try { return window.localStorage.getItem("twiggy.voiceCheck") === "off"; } catch { return true; }
+}
+
 const CSS = `
 .vo{position:fixed;right:18px;bottom:18px;z-index:60;display:flex;flex-direction:column;align-items:flex-end;gap:8px;
   font:600 12px/1.35 system-ui,sans-serif;color:var(--ink,#fff5e6);pointer-events:none}
@@ -88,8 +100,11 @@ const CSS = `
 .vo-captions p{margin:0 0 4px;overflow-wrap:anywhere}
 .vo-captions p:last-child{margin-bottom:0}
 .vo-captions b{color:var(--brand,#ff733d);margin-right:6px}
+.vo-check{pointer-events:auto}
+.vo-checkRow{flex-wrap:wrap;margin-top:6px}
 .vo-hud{position:fixed;right:18px;bottom:18px;z-index:80;max-width:min(360px,calc(100vw - 36px));display:flex;flex-direction:column;gap:6px;pointer-events:none;font:500 13px/1.4 system-ui,sans-serif;color:var(--ink,#fff5e6)}
-.vo-hudCard{pointer-events:auto;padding:10px 12px;border-radius:14px;border:1px solid var(--line,#ffffff33);background:color-mix(in srgb,var(--surface,#231d2a) 96%,transparent);box-shadow:0 12px 32px #0007}
+dialog>.vo-hud{position:sticky;right:auto;bottom:12px;margin:12px 0 0 auto}
+.vo-hudCard{max-height:38vh;overflow:auto;pointer-events:auto;padding:10px 12px;border-radius:14px;border:1px solid var(--line,#ffffff33);background:color-mix(in srgb,var(--surface,#231d2a) 96%,transparent);box-shadow:0 12px 32px #0007}
 .vo-hudHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;font-size:12px;font-weight:700}
 .vo-hudBadge{display:inline-flex;align-items:center;gap:6px}
 .vo-hudDot{width:8px;height:8px;border-radius:50%;background:var(--brand,#ff733d);display:inline-block}
@@ -124,6 +139,30 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
     setFocusOn(on);
     if (on) { setMeterOff(false); rememberMeterOff(false); }   // asked for by hand: try the meter again
     try { window.localStorage.setItem("twiggy.voiceFocus", on ? "1" : "0"); } catch { /* not remembered */ }
+  }
+  // ── experimental voice check: pitch readings of the current utterance, and what they suggested ──
+  const print = useRef<VoicePrint | null>(null);
+  const utterPitches = useRef<number[]>([]);
+  const hearingUser = useRef(false);            // set below: the agent is listening and Genie is silent
+  const voiceDoubt = useRef(false);             // the last utterance with a verdict sounded "different"
+  const doubtPitch = useRef<number | null>(null);
+  const checkOff = useRef<boolean | null>(null);
+  if (checkOff.current === null) checkOff.current = voiceCheckOff();
+  const [checkOpen, setCheckOpen] = useState(false);
+  // True only when a spoken "yes" should first be met with the question. Any doubt or error: false.
+  function voiceCheckDue(): boolean {
+    try {
+      return voiceDoubt.current && !voiceCheckAnswered && !IS_MOBILE_BROWSER && !meterOff && !stage
+        && !!shop.genieVoice.review && !voiceCheckOff();
+    } catch { return false; }
+  }
+  function answerVoiceCheck(how: "me" | "other" | "off") {
+    voiceCheckAnswered = true;
+    setCheckOpen(false);
+    try {
+      if (how === "me") { voiceDoubt.current = false; print.current?.add(doubtPitch.current); }
+      if (how === "off") { checkOff.current = true; window.localStorage.setItem("twiggy.voiceCheck", "off"); }
+    } catch { /* not remembered */ }
   }
   // ── voice host: everything the agent knows about, and may do in, the app ──
   const host: VoiceHost = {
@@ -160,7 +199,13 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
     },
     runTask: (text) => shop.askGenie(text, "voice"),
     interrupt: () => shop.interruptGenie(),
-    decide: (kind) => shop.voiceDecide(kind),
+    decide: (kind) => {
+      // Voice check: a spoken "yes" in a voice that sounded different is first met with one
+      // question (the card below). Nothing is approved here; the user answers, then says yes again.
+      // A tapped Approve never comes through this function, and "no" is never held back.
+      if (kind === "approve" && voiceCheckDue()) { setCheckOpen(true); return; }
+      shop.voiceDecide(kind);
+    },
     openAuth: (mode, prefill, pendingTask) => {
       if (pendingTask) shop.askGenie(pendingTask, "voice"); // kept, and sent once the user has signed in
       shop.open(mode === "sign_up" ? "Create account" : "Sign in");
@@ -171,6 +216,34 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
     },
   };
   const { snap, agent } = useVoiceAgent(host);
+
+  // Voice check, part 1: when an utterance has just been sent (awake -> thinking), compare the
+  // median pitch of its readings with the usual pitch on this device. Only that number is kept.
+  hearingUser.current = snap.state === "awake" && !host.genieSpeaking;
+  const pitchState = useRef(snap.state);
+  useEffect(() => {
+    const was = pitchState.current;
+    pitchState.current = snap.state;
+    if (was === snap.state) return;
+    const readings = utterPitches.current;
+    utterPitches.current = [];                    // every change of state starts a clean utterance
+    if (was !== "awake" || snap.state !== "thinking" || checkOff.current) return;
+    try {
+      const hz = readings.length >= MIN_PITCH_READINGS ? median(readings) : null;
+      if (!print.current) print.current = createVoicePrint(window.localStorage);
+      const verdict = print.current.compare(hz);
+      if (verdict === "different") { voiceDoubt.current = true; doubtPitch.current = hz; }
+      else {
+        if (hz !== null) print.current.add(hz);
+        if (verdict === "match") voiceDoubt.current = false;   // "unknown" (too short to tell) changes nothing
+      }
+    } catch { voiceDoubt.current = false; }
+  }, [snap.state]);
+  // The question goes away with the review it was about, or when voice is turned off.
+  const reviewOpen = !!shop.genieVoice.review;
+  useEffect(() => {
+    if (!snap.active || !reviewOpen) setCheckOpen(false);
+  }, [snap.active, reviewOpen]);
 
   // The orb's mute also silences Genie's own spoken replies.
   const setVoiceMuted = shop.setVoiceMuted;
@@ -205,6 +278,11 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
       const heard = m.read();
       if (heard.near) lastNear.current = performance.now();
       agent.noteSound(heard.level >= VOICE_LEVEL);   // lets the agent notice "sound but no words"
+      // Voice check: note the pitch of what the user is saying right now (a number, never audio).
+      if (hearingUser.current && heard.level >= VOICE_LEVEL && !checkOff.current && utterPitches.current.length < MAX_PITCH_READINGS) {
+        const hz = m.pitch();
+        if (hz !== null) utterPitches.current.push(hz);
+      }
     }, 120);
     return () => {
       window.clearInterval(tick);
@@ -298,8 +376,20 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
   const showStatus = snap.active || snap.note !== "";
   const liveReply = snap.reply || shop.genieTalk.lastReply || said;
   const showCaptions = !docked && snap.active && (snap.shield || snap.heard !== "" || liveReply !== "" || shop.genieSteps.length > 0);
-  const showDockedHud = docked && snap.active && !stage && (effectiveState === "thinking" || effectiveState === "speaking" || snap.heard !== "" || liveReply !== "" || shop.genieSteps.length > 0);
+  // On the Genie chat page the chat itself shows the same words and steps, so the card would only cover it.
+  const showDockedHud = docked && snap.active && !stage && shop.panel !== "Genie" && (effectiveState === "thinking" || effectiveState === "speaking" || snap.heard !== "" || liveReply !== "" || shop.genieSteps.length > 0);
   const hudTarget = (slot && slot.closest("dialog")) || document.body;
+  // Voice check, part 2: the question. Any answer closes it; the user then says or taps yes again.
+  const checkCard = checkOpen && snap.active ? (
+    <div className="vo-captions vo-check" role="alert">
+      <p><b>Genie</b>{t("voice.check.ask", "This voice sounds different from the one usually heard on this device. Is the account holder ordering, or someone on their behalf? (Experimental pitch check, not a security feature.)")}</p>
+      <div className="vo-row vo-checkRow">
+        <button type="button" className="vo-mini" onClick={() => answerVoiceCheck("me")}>{t("voice.check.me", "It is me")}</button>
+        <button type="button" className="vo-mini" onClick={() => answerVoiceCheck("other")}>{t("voice.check.other", "Someone else, with my permission")}</button>
+        <button type="button" className="vo-mini" onClick={() => answerVoiceCheck("off")}>{t("voice.check.off", "Do not ask on this device")}</button>
+      </div>
+    </div>
+  ) : null;
 
   const orb = (
     <div
@@ -320,6 +410,7 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
           </div>
         </div>
       )}
+      {!docked && checkCard}
       {showCaptions && (
         <div className="vo-captions" aria-live="polite">
           {snap.shield && <p>{t("voice.shield_caption", "Privacy Shield Active — Mic Paused. Type your password; nothing is being heard.")}</p>}
@@ -371,9 +462,10 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
   );
   return <>
     {createPortal(orb, slot ?? document.body)}
-    {showDockedHud && createPortal(
+    {(showDockedHud || (docked && checkCard !== null)) && createPortal(
       <div className="vo-hud" aria-live="polite">
-        <div className="vo-hudCard" data-state={effectiveState}>
+        {checkCard}
+        {showDockedHud && <div className="vo-hudCard" data-state={effectiveState}>
           <div className="vo-hudHead">
             <span className="vo-hudBadge"><i className="vo-hudDot" />{status}</span>
           </div>
@@ -386,7 +478,7 @@ export function VoiceOrbDock({ shop, paused = false }: { shop: Shop; paused?: bo
               ))}
             </ul>
           )}
-        </div>
+        </div>}
       </div>,
       hudTarget,
     )}

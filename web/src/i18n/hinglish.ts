@@ -487,6 +487,10 @@ export const hinglish: Record<string, string> = {
   "voice.off_aria": "Assistant band karo",
   "voice.off": "Band",
   "voice.orb_aria": "Voice assistant: {status}",
+  "voice.check.ask": "Yeh awaaz is device par aam taur par suni jaane wali awaaz se alag lag rahi hai. Kya account holder khud order kar rahe hain, ya unki taraf se koi aur? (Yeh awaaz ki pitch ka experimental check hai, security feature nahi.)",
+  "voice.check.me": "Main hi hoon",
+  "voice.check.other": "Koi aur, meri permission se",
+  "voice.check.off": "Is device par mat poochho",
 
   // Kitchen.tsx
   "kitchen.art_missing": "Picture available nahi",

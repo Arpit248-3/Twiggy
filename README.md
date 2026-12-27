@@ -83,7 +83,11 @@ In Genie, ask for a meal without a count to see the price floors. Select a size,
 
 The six additional MCP tools are `meal_options`, `what_if`, `taste_feedback`, `parse_squad`, `squad_options` and `load_proposal`. Authenticated clients can read `twiggy://session/constraints`, `twiggy://ml/metrics` and `twiggy://ml/taste-dna`. The prompts are `plan_meal_combo` and `solve_squad_feast`.
 
-## Live Deployment
+## Release candidate
+
+The existing [Vercel project](https://twiggy-genie-red-kappa.vercel.app/) serves a React build and a Python function. The release branch adds the missing health rewrite. See [deployment and verification](docs/VERCEL_RELEASE.md) for current results and [local setup](docs/WINDOWS_FRESH_SETUP.md) for the Python 3.12 dependencies.
+
+## Historical Render deployment
 
 - **Live Web App & MCP Endpoint**: `https://twiggy-19eq.onrender.com` (`POST https://twiggy-19eq.onrender.com/mcp`)
 - **Health & UptimeRobot Keep-Alive**: `GET https://twiggy-19eq.onrender.com/health` returns `200 {"service":"twiggy","cities":6}` in `< 0.3s` from cached startup options without scanning menus or calling external LLMs — suitable for a 5-minute UptimeRobot ping to prevent cold spin-downs.

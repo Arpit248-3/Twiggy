@@ -9,6 +9,7 @@ There is deliberately no `place_order` function here. An order is placed only by
 path in `genie.Session.process`, which needs the sealed review id from the user's own screen.
 """
 import json
+import logging
 import re
 from functools import lru_cache
 
@@ -21,7 +22,7 @@ from .voice_intent import PAYMENT_MODES, detect_language
 
 UI_COMMANDS = ("open_cart", "open_profile", "open_orders", "open_explore", "open_recipients", "open_how_it_works",
                "open_inspect", "track_order", "maximize", "minimize", "restore", "close_genie", "set_language",
-               "payment", "new_chat", "stop_listening")
+               "payment", "new_chat", "stop_listening", "open_chat", "go_back")
 
 
 LANG_TAGS = {"en": "en-IN", "hi": "hi-IN", "hinglish": "hinglish", "kn": "kn-IN", "ta": "ta-IN", "te": "te-IN",
@@ -50,6 +51,8 @@ def _l(description):
     return dict(type="array", items=dict(type="string"), description=description)
 
 
+log = logging.getLogger("twiggy.brain")
+
 TOOLS = [
     _fn("find_food", "Search the menu for dishes. Use for any wish to eat, see, find or get suggestions.",
         dishes=_l("Dish or ingredient words to look for, taken from vocabulary.dishes where possible. "
@@ -67,10 +70,14 @@ TOOLS = [
     _fn("plan_meal", "Build a combo or meal of several different dishes from one kitchen within the budget. "
         "Use for combo, thali-like meal, full meal, 'something with roti', lunch for the table.",
         different_dishes=_i("How many different dishes, 1-4. Leave out if the user did not say; the app will ask."),
+        must_have=_l("Dishes or items the user says the combo must contain, in vocabulary words where they exist "
+                     "(paneer, rice, dal). Use it for 'X with Y', 'X and Y together'."),
+        without=_l("Ingredients or words to leave out: onion, butter."),
         cuisine=_s("One of vocabulary.cuisines if named."),
         max_total=_i("Total budget in rupees if the user said one.")),
     _fn("cart", "Change or read the basket.",
-        operation=_s("What to do", enum=["add", "remove", "set_quantity", "clear", "view"]),
+        operation=_s("What to do", enum=["add", "remove", "set_quantity", "clear", "view", "add_combo"]),
+        combo_number=_i("For add_combo: the number of a combo Genie listed (combo 1, the second combo)."),
         item_number=_i("Number of a suggestion (for add) or cart line (for remove/set_quantity), when the user says "
                        "first, second, number 2, that one."),
         dish_name=_s("Dish name when the user names it instead of a number."),
@@ -110,6 +117,31 @@ TOOLS = [
             allergies=_l("Allergies"), dislikes=_l("Dislikes or words to avoid"),
             wants=_s("What this person wants to eat"), max_share=_i("This person's rupee cap")), required=["name"])),
         group_budget=_i("Total budget for everyone.")),
+    _fn("people_intake", "Save or update SEVERAL people in one go, and collect their details. Use it whenever the "
+        "user names two or more people (family, friends, colleagues) to order for or to save, and whenever they "
+        "give a phone, email, address, landmark, diet, allergies or price limit for people listed in group. One "
+        "entry per person carrying every detail said about that person. Never answer that you noted people "
+        "without calling this.",
+        people=dict(type="array", description="One per person", items=dict(type="object", properties=dict(
+            name=_s("The person's own name. If only a relation was said (mum, boss), use that word."),
+            relation=_s("How they relate to the user: friend, mother, father, grandmother, colleague ..."),
+            nickname=_s("What the user calls them, if said."),
+            city=_s("Their city as vocabulary.cities spells it when it is one of them, else exactly as said."),
+            area=_s("Address, locality or famous landmark, if said."),
+            phone=_s("Phone number exactly as said."), email=_s("Email exactly as said."),
+            diet=_s("Diet if said", enum=["veg", "nonveg", "eggetarian", "jain", "vegan"]),
+            allergens=_l("Allergies if said."),
+            no_allergies=dict(type="boolean", description="True when the user says this person has no allergies."),
+            max_price=_i("This person's rupee limit, if said.")), required=["name"])),
+        drop=_l("People to leave out of this group order (not interested, cancel for them).")),
+    _fn("group_food", "Food for the people in group. suggest: dishes for each person under that person's own city, "
+        "diet, allergies and price limit. pick: put one suggested dish for one person into the basket. bill: what "
+        "each person's order costs and the total, with order status. share: email each person their slip with a "
+        "tracking link and email the user the split bill (send the slips, mail the bill, share the tracking links).",
+        operation=_s("What to do", enum=["suggest", "pick", "bill", "share"]),
+        people=_l("Names for suggest; empty means everyone in group."),
+        wants=_s("For suggest: what they feel like eating, if said."),
+        person=_s("For pick: whose dish."), item_number=_i("For pick: the number in that person's list.")),
     _fn("order_status", "Where an order is, or what was ordered last.", order_id=_s("Order id if the user gave one.")),
     _fn("compare", "Compare or pick between the current suggestions.", item_number=_i("One suggestion to describe.")),
     _fn("route_food", "Food along a route between two places.", start=_s("From"), end=_s("To")),
@@ -117,7 +149,7 @@ TOOLS = [
     _fn("answer_pending", "The user answers the yes/no question in pending_question about a profile or delivery "
         "change. Never use this for placing an order.", decision=_s("Answer", enum=["yes", "no"])),
     _fn("app_control", "Operate the app itself: open a page, resize or close Genie, change language, pick the "
-        "simulated payment mode, start a new chat.",
+        "simulated payment mode, start a new chat, return to this chat (open_chat) or to the previous screen (go_back).",
         command=_s("Command", enum=list(UI_COMMANDS)), value=_s("Language code or payment mode when needed.")),
     _fn("remember_name", "Remember a short name the user gives: what to call the user, a nickname for a saved "
         "person, or a name (home, pg, office) for the place they are ordering to now.",
@@ -151,7 +183,10 @@ PLANNER_PROMPT = (
     "whose diet, allergies, max price or max ETA have not been stated yet, call recipient first and then ask_user "
     "for their diet, allergies, budget cap and max ETA before suggesting dishes. Never suggest non-veg food for a "
     "veg or jain diner; for non-veg diners prioritize non-veg first and suggest veg only if no non-veg fits. "
-    "Several people with different needs is group_order. If the user only says a category (combo, "
+    "Two or more people named to order for or to save (family, friends, colleagues), in any language, is "
+    "people_intake with one entry per person: name, relation, nickname, city, and any phone, email, landmark, diet, "
+    "allergies or price said. Details given later for people in group are people_intake again. Food for the people in "
+    "group is group_food. People sharing one table and one kitchen is group_order. If the user only says a category (combo, "
     "meal, something) still call plan_meal or find_food rather than asking. Use ask_user only when you cannot act. "
     "Never invent dishes, prices, places or approval. Set lang on every call: en, hi (Hindi in Devanagari), "
     "hinglish (Hindi in Latin letters), or the matching Indian language code."
@@ -243,6 +278,10 @@ def planner_view(snapshot, state):
                           eta_min=d["eta_min"], rating=d["rating"]) for d in snapshot.get("last_suggestions", [])],
         saved_people=[dict(name=r["recipient_name"], nickname=r.get("nickname"), city=r["city"])
                       for r in snapshot.get("saved_recipients", [])],
+        # The people of a group order in progress and what is still unknown about each (no phone, no address).
+        group=[dict(name=p["name"], nickname=p.get("nickname"), city=p.get("city"), still_needed=p.get("missing", []),
+                    suggestions=[dict(number=d["index"], name=d["name"], price=d["price"]) for d in p.get("suggestions", [])])
+               for p in (snapshot.get("group") or {}).get("people", [])],
         saved_spots=[r.get("nickname") for r in snapshot.get("saved_spots", [])],
         call_me=snapshot.get("call_me"),   # the name the user asked to be called; None until they say one
         last_order=dict(order_id=order["order_id"], status=order["status"]) if order else None,
@@ -301,9 +340,12 @@ def _convert(name, a):
                      diet_override=_diet(a.get("diet")) if _diet(a.get("diet")) != "nonveg" else None)]
     if name == "plan_meal":
         return [dict(kind="plan_meal", count=_int(a.get("different_dishes"), 1, 4), cuisine=_cuisine(_text(a.get("cuisine"), 90)),
-                     max_budget=_int(a.get("max_total")))]
+                     max_budget=_int(a.get("max_total")), must_have=_terms(a.get("must_have"), 4),
+                     exclude_terms=_terms(a.get("without"), 8))]
     if name == "cart":
         op = {"set_quantity": "set_qty"}.get(a.get("operation"), a.get("operation"))
+        if op == "add_combo":
+            return [dict(kind="combo_add", number=_int(a.get("combo_number"), 1, 5) or 1)]
         if op not in ("add", "remove", "set_qty", "clear", "view"):
             return []
         return [dict(kind="cart_action", operation=op, index=_int(a.get("item_number"), 1, 50),
@@ -368,6 +410,29 @@ def _convert(name, a):
             return []
         return [dict(kind="delegate_feature", feature="squad_feast",
                      squad=dict(diners=diners[:6], group_budget=_int(a.get("group_budget"))))]
+    if name == "people_intake":
+        people = []
+        for d in a.get("people") if isinstance(a.get("people"), list) else []:
+            if not isinstance(d, dict) or not _text(d.get("name")):
+                continue
+            people.append({k: v for k, v in dict(
+                name=_text(d.get("name")), relation=_text(d.get("relation")), nickname=_text(d.get("nickname"), 60),
+                city=_text(d.get("city")), area=_text(d.get("area"), 240), phone=_text(d.get("phone"), 30),
+                email=_text(d.get("email")), diet=_diet(d.get("diet")), allergens=_terms(d.get("allergens"), 12),
+                no_allergies=d.get("no_allergies") is True, budget=_int(d.get("max_price"), 1)).items() if v})
+        drop = _terms(a.get("drop"), 12)
+        return [dict(kind="people_intake", people=people[:12], drop=drop)] if people or drop else []
+    if name == "group_food":
+        op = a.get("operation")
+        if op == "pick" and _text(a.get("person")) and _int(a.get("item_number"), 1, 10):
+            return [dict(kind="group_pick", person=_text(a.get("person")), item_number=_int(a.get("item_number"), 1, 10))]
+        if op == "bill":
+            return [dict(kind="group_bill")]
+        if op == "share":
+            return [dict(kind="group_share")]
+        if op == "suggest":
+            return [dict(kind="group_suggest", people=_terms(a.get("people"), 12), wants=_text(a.get("wants"), 120))]
+        return []
     if name == "order_status":
         return [dict(kind="order_status", order_id=_text(a.get("order_id")))]
     if name == "compare":
@@ -398,7 +463,8 @@ def _convert(name, a):
 _DOMAIN = {"search_recommend": "search", "plan_meal": "search", "cart_action": "cart_checkout",
            "update_profile_or_targets": "profile_edit", "manage_recipients": "recipient_mgmt", "order_status": "order_status",
            "compare_or_clarify": "compare_explain", "say": "compare_explain", "delegate_feature": "squad",
-           "ui_command": "workflow_control", "remember_name": "profile_edit", "answer_pending": "workflow_control", "clarify_user": "clarify"}
+           "ui_command": "workflow_control", "remember_name": "profile_edit", "people_intake": "recipient_mgmt",
+           "group_suggest": "recipient_mgmt", "group_pick": "cart_checkout", "group_bill": "order_status", "group_share": "order_status", "combo_add": "cart_checkout", "answer_pending": "workflow_control", "clarify_user": "clarify"}
 
 
 def calls_to_plan(calls, user_text):
@@ -418,7 +484,11 @@ def calls_to_plan(calls, user_text):
             # The text is in Latin letters. Hindi written that way is Hinglish, whatever the model called it,
             # so the reply comes back in the letters the user typed.
             language = "hinglish" if args["lang"] == "hi" else LANG_TAGS[args["lang"]]
-        for raw in _convert(call.get("name"), args):
+        converted = _convert(call.get("name"), args)
+        if not converted:
+            # Names of the function and of its arguments only: never what the user said.
+            log.info("call_dropped name=%s args=%s", call.get("name"), sorted(args))
+        for raw in converted:
             try:
                 probe = brain.SemanticTurnPlan.model_validate(dict(
                     detected_language="en-IN", detected_tone="friendly", intent_domain="search",

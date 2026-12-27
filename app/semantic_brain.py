@@ -71,6 +71,47 @@ class Manage(Strict):
     ref_query: Term | None = None
 
 
+class Diner(Strict):
+    """One person in a people intake. Everything but the name is optional: Genie asks for the rest."""
+    name: Term
+    relation: Term | None = None
+    nickname: Term | None = None
+    city: Term | None = None
+    area: str | None = Field(None,max_length=240)
+    phone: Term | None = None
+    email: Term | None = None
+    diet: Diet | None = None
+    allergens: list[Term] = Field(default_factory=list,max_length=12)
+    no_allergies: bool = False
+    budget: int | None = Field(None,ge=1,le=100000)
+
+
+class Intake(Strict):
+    kind: Literal["people_intake"] = "people_intake"
+    people: list[Diner] = Field(default_factory=list,max_length=12)
+    drop: list[Term] = Field(default_factory=list,max_length=12)
+
+
+class GroupSuggest(Strict):
+    kind: Literal["group_suggest"] = "group_suggest"
+    people: list[Term] = Field(default_factory=list,max_length=12)   # empty: everyone in the group
+    wants: str | None = Field(None,max_length=120)
+
+
+class GroupPick(Strict):
+    kind: Literal["group_pick"] = "group_pick"
+    person: Term
+    item_number: int = Field(ge=1,le=10)
+
+
+class GroupBill(Strict):
+    kind: Literal["group_bill"] = "group_bill"
+
+
+class GroupShare(Strict):
+    kind: Literal["group_share"] = "group_share"
+
+
 class Distance(Strict):
     kind: Literal["switch_distance_ref"] = "switch_distance_ref"
     ref_type: Literal["recipient","spot","current"]
@@ -120,6 +161,13 @@ class MealPlan(Strict):
     count: int | None = Field(None,ge=1,le=4)
     cuisine: str = Field("",max_length=90)
     max_budget: int | None = Field(None,ge=1,le=100000)
+    must_have: list[Term] = Field(default_factory=list,max_length=4)       # items the combo has to contain
+    exclude_terms: list[Term] = Field(default_factory=list,max_length=8)
+
+
+class ComboAdd(Strict):
+    kind: Literal["combo_add"] = "combo_add"
+    number: int = Field(1,ge=1,le=5)
 
 
 class Say(Strict):
@@ -149,7 +197,7 @@ class Ui(Strict):
     kind: Literal["ui_command"] = "ui_command"
     command: Literal["open_cart","open_profile","open_orders","open_explore","open_recipients","open_how_it_works",
                      "open_inspect","track_order","maximize","minimize","restore","close_genie","set_language",
-                     "payment","new_chat","stop_listening"]
+                     "payment","new_chat","stop_listening","open_chat","go_back"]
     value: str = Field("",max_length=16)
 
 
@@ -171,11 +219,12 @@ class Clarify(Strict):
     question: str = Field(min_length=1,max_length=180)
 
 
-Action = Annotated[Update|Manage|Distance|Search|Status|Compare|CartAction|Delegate|Clarify|MealPlan|Say|Ui|Answer|Remember,
+Action = Annotated[Update|Manage|Distance|Search|Status|Compare|CartAction|Delegate|Clarify|MealPlan|Say|Ui|Answer|Remember
+                   |Intake|GroupSuggest|GroupPick|GroupBill|GroupShare|ComboAdd,
                    Field(discriminator="kind")]
 
 # Reading or talking never touches the basket, so an open order review survives these.
-READ_ONLY = (Status,Compare,Say,Ui,Clarify)
+READ_ONLY = (Status,Compare,Say,Ui,Clarify,GroupBill)
 
 
 def read_only(plan):
@@ -359,7 +408,7 @@ async def plan_turn(user_msg, working_memory, context):
                 return SemanticTurnPlan.model_validate_json(result)
         except (httpx.HTTPError,ValueError,KeyError,IndexError,TypeError) as exc:
             # Never silent: a planner that fails on every turn looks like "Genie is not intelligent".
-            log.warning("planner_failed type=%s detail=%s",type(exc).__name__,str(exc)[:400])
+            log.warning("planner_failed type=%s",type(exc).__name__)
             context["unavailable"] = True
             context["planner_error"] = type(exc).__name__
     context["offline"] = True
@@ -368,6 +417,7 @@ async def plan_turn(user_msg, working_memory, context):
 
 DIETS=("nonveg","eggetarian","veg","jain")
 CONFIRMABLE=("allergen_removal_confirm","profile_change_confirm","cross_city_confirm")
+AVOID_ASK_AFTER=4          # searches that refuse the same ingredient before Genie offers to make it permanent
 STAGED_TTL_S=600
 
 
@@ -390,6 +440,8 @@ def staged_question(payload):
         parts.append(f'raise your saved budget from ₹{payload["budget_from"]} to ₹{payload["budget"]}')
     if payload.get("remove"):
         parts.append("remove "+", ".join(payload["remove"])+" from your allergies")
+    if payload.get("add"):
+        parts.append("always avoid "+", ".join(payload["add"])+" (I would add it to your allergies, so dishes with it are never suggested)")
     return "Should I "+" and ".join(parts)+"? Nothing has changed yet. Say yes to confirm or no to keep it as it is."
 
 
@@ -579,7 +631,9 @@ def confirm_workflow(uid,state,command,identifier,nickname=None):
         created=datetime.fromisoformat(draft["created_at"])
         if (datetime.now(timezone.utc)-created).total_seconds()>STAGED_TTL_S:
             return "That request expired, so nothing changed. Ask me again if you still want it.",[]
-        notes,_=apply_update(uid,state,Update(),confirmed=draft["draft_payload"])
+        payload=draft["draft_payload"]
+        notes,_=apply_update(uid,state,Update(add_allergens=payload.get("add") or []),
+                             confirmed={k:v for k,v in payload.items() if k!="add"})
         return " ".join(notes) or "Nothing needed changing.",["profile","cart","browse"]
     if draft["kind"]=="recipients":
         if command=="nickname" and nickname and nickname.strip() and draft["collected_items"]:
@@ -632,6 +686,36 @@ def status(uid,oid):
 def stage_allergies(state,terms):
     """The profile form uses the same staged confirmation as Genie."""
     stage_change(state,"allergen_removal_confirm",{"remove":sorted(terms)})
+
+
+PHONE_DIGITS = 10          # an Indian mobile number, after a leading +91 or 0 is dropped
+GROUP_SHOWN = 3            # suggestions listed per person
+GROUP_NEEDS = dict(address="address or landmark",phone="phone",diet="diet",allergies="allergies (or say none)",
+                   budget="price limit")
+
+
+def clean_phone(raw):
+    """Ten digits, or None. Spaces, dashes, a leading +91 or a trunk 0 are not part of the number."""
+    digits="".join(ch for ch in str(raw or "") if ch.isdigit())
+    if len(digits)==PHONE_DIGITS+2 and digits.startswith("91"):
+        digits=digits[2:]
+    elif len(digits)==PHONE_DIGITS+1 and digits.startswith("0"):
+        digits=digits[1:]
+    return digits if len(digits)==PHONE_DIGITS else None
+
+
+def group_entry(group,ref):
+    """The person in the current group order that a name or nickname refers to."""
+    words=" ".join(str(ref or "").casefold().split())
+    return next((p for p in group.get("people",[]) if words and words in
+                 (p["name"].casefold(),(p.get("nickname") or "").casefold(),(p.get("relation") or "").casefold())),None)
+
+
+def group_missing(entry,row):
+    """What Genie still has to ask about one person before food can be suggested for them."""
+    have=dict(address=not entry.get("address_pending"),phone=bool(row.get("phone")),diet=bool(row.get("diet")),
+              allergies=bool(entry.get("allergies_known")),budget=bool(entry.get("budget")))
+    return [k for k in GROUP_NEEDS if not have[k]]
 
 
 def find_person(ref,people):
@@ -822,6 +906,397 @@ async def execute(session,plan,ctx,request,turn):
         yield session.say(f'Back to delivering to you in {session.cart["city"]}.' if body.mode=="self"
                           else f'Ordering for {label} in {session.cart["city"]}.')
 
+    def people_now():
+        with engine.connect() as db:
+            return [dict(r) for r in db.execute(select(saved_recipients).where(saved_recipients.c.user_id==uid)).mappings()]
+
+    def group_refresh(group,rows):
+        """Drop people deleted by hand, and recompute what is still missing for the rest."""
+        by={r["id"]:r for r in rows}
+        group["people"]=[p for p in group["people"] if p["id"] in by]
+        for p in group["people"]:
+            p.update(name=by[p["id"]]["recipient_name"],nickname=by[p["id"]].get("nickname"),city=by[p["id"]]["city"])
+            p["missing"]=group_missing(p,by[p["id"]])
+        return by
+
+    async def intake(action):
+        """Several people at once: save what is known now, say what was corrected, ask for the rest."""
+        rows=ctx["saved_recipients"]
+        group=state.get("group") or dict(created=int(time.time()),people=[])
+        centroids=ml_location.get_city_centroids()
+        served=", ".join(sorted(centroids))
+        added,updated,corrected,swapped,problems,cityless=[],[],[],[],[],[]
+        to_notify=[]       # people whose email is new on this turn: they are told once that they were saved
+        for d in action.people:
+            entry=group_entry(group,d.name) or (group_entry(group,d.nickname) if d.nickname else None)
+            row=(next((r for r in rows if entry and r["id"]==entry["id"]),None) or find_person(d.name,rows)
+                 or (find_person(d.nickname,rows) if d.nickname else None))
+            # Speech recognition writes names in lower case: store "rahul" as "Rahul".
+            who=row["recipient_name"] if row else (d.name.title() if d.name.islower() else d.name)
+            change={}
+            phone,email=d.phone,d.email
+            if phone and "@" in phone and not (email and "@" in email):
+                phone,email=email,phone
+                swapped.append(who)
+            elif email and "@" not in email and clean_phone(email) and not phone:
+                phone,email=email,None
+                swapped.append(who)
+            if phone:
+                good=clean_phone(phone)
+                if good:
+                    change["phone"]=good
+                else:
+                    n=sum(ch.isdigit() for ch in phone)
+                    problems.append(f'{who}: a phone number needs {PHONE_DIGITS} digits, and "{phone}" has {n}. Say it again.')
+            if email:
+                if EMAIL.fullmatch(email.strip()):
+                    change["email"]=email.strip()
+                else:
+                    problems.append(f'{who}: "{email}" does not look like an email address.')
+            city=None
+            if d.city:
+                city=(await ml_location.resolve_city_name_async(d.city)).get("canonical_city")
+                if not city:
+                    problems.append(f'{who}: I do not deliver in {d.city} yet. I cover {served}. Which of these is {who} in, '
+                                    f'or should I leave {who} out?')
+                elif city.casefold()!=d.city.strip().casefold():
+                    corrected.append(f'"{d.city}" as {city}')
+            if not row and not city:
+                if not d.city:
+                    cityless.append(who)
+                continue
+            target=city or row["city"]
+            moved=bool(row and city and city!=row["city"])
+            pending=bool(entry.get("address_pending")) if entry else not row
+            if d.area:
+                spot=await geo_spatial.resolve_locality_in_city(d.area,target,uid=uid,is_landmark_hint=True,
+                                                                allow_cross_city_fallback=False)
+                if spot.get("lat") is not None and spot.get("relation") not in ("unresolved","unsupported"):
+                    change.update(city=target,address=str(spot.get("label") or d.area)[:240],lat=float(spot["lat"]),
+                                  lng=float(spot["lng"]),landmark_hint=d.area[:120])
+                    pending=False
+                else:
+                    problems.append(f'{who}: I could not place "{d.area}" in {target}. Give a well-known landmark or area there.')
+            if (not row or moved) and "lat" not in change:
+                # No address yet: the person is saved at the centre of their city and marked as incomplete.
+                change.update(city=target,address=f"{target} (address not given yet)",
+                              lat=float(centroids[target]["centroid_lat"]),lng=float(centroids[target]["centroid_lng"]))
+                pending=True
+            if d.diet:
+                change["diet"]=d.diet
+            core,custom=fold_allergen_terms(d.allergens)
+            if core or custom:
+                change["allergens"]=sorted(set((row or {}).get("allergens") or [])|set(core))
+                change["custom_allergens"]=sorted(set((row or {}).get("custom_allergens") or [])|set(custom))
+            if d.nickname:
+                change["nickname"]=(d.nickname.title() if d.nickname.islower() else d.nickname)[:60]
+            if d.relation or not row:
+                change["label"]=(d.relation or (row or {}).get("label") or d.nickname or d.name)[:40]
+            full={**{k:(row or {}).get(k) for k in ("label","recipient_name","nickname","landmark_hint","phone","email","city",
+                                                    "address","lat","lng","diet","allergens","custom_allergens")},
+                  "recipient_name":who,**change}
+            full["allergens"]=full.get("allergens") or []
+            full["custom_allergens"]=full.get("custom_allergens") or []
+            try:
+                await run_in_threadpool(preferences._validate_recipient,preferences.RecipientCreate.model_validate(full))
+            except (ValidationError,HTTPException) as exc:
+                detail=exc.detail if isinstance(exc,HTTPException) else "check the name and details"
+                problems.append(f'{who}: {detail}')
+                continue
+            rid=row["id"] if row else uuid.uuid4().hex
+            def write(rid=rid,row=row,full=full,change=change):
+                with transaction() as db:
+                    if row:
+                        db.execute(saved_recipients.update().where(saved_recipients.c.id==rid,saved_recipients.c.user_id==uid).values(**change))
+                    else:
+                        db.execute(saved_recipients.insert().values(**full,id=rid,user_id=uid,created_at=int(time.time())))
+                    invalidate_reviews(db,uid)
+            if change or not row:
+                await run_in_threadpool(write)
+                (updated if row else added).append(who)
+                if change.get("email") and change["email"]!=(row or {}).get("email"):
+                    to_notify.append((who,change["email"],full.get("label") if full.get("label")!=who else "",target))
+            if not entry:
+                entry=dict(id=rid,name=who,suggestions=[])
+                group["people"].append(entry)
+            entry.update(address_pending=pending,relation=d.relation or entry.get("relation"),
+                         allergies_known=bool(entry.get("allergies_known") or d.no_allergies or core or custom
+                                              or (row and (row.get("allergens") or row.get("custom_allergens")))),
+                         budget=d.budget or entry.get("budget"))
+            rows=await run_in_threadpool(people_now)
+        left=[]
+        for ref in action.drop:
+            gone=group_entry(group,ref)
+            if gone:
+                group["people"].remove(gone)
+                left.append(gone["name"])
+        rows=await run_in_threadpool(people_now)
+        by=group_refresh(group,rows)
+        state["group"]=group if group["people"] else None
+        session.flags.add("recipients")
+        def named(name):
+            r=next((x for x in rows if x["recipient_name"]==name),{})
+            return f'{name}{" ("+r["nickname"]+")" if r.get("nickname") else ""} in {r.get("city","")}'
+        parts=[]
+        if added:
+            parts.append(f'Saved {len(added)} {"person" if len(added)==1 else "people"}: '+", ".join(map(named,added))+".")
+            # The screen writes these rows in one by one, so the user sees what was saved.
+            yield frame("people_saved",people=[dict(id=r["id"],name=r["recipient_name"]) for r in rows if r["recipient_name"] in added])
+            yield frame("ui_command",command="open_recipients",value="")
+        if to_notify:
+            from . import sharing
+            me=await run_in_threadpool(sharing.owner_email,uid)
+            results={who:await run_in_threadpool(sharing.send_mail,email,"You were saved as a recipient on Twiggy Genie",
+                                                 sharing.saved_notice_text(who,me,relation,city)) for who,email,relation,city in to_notify}
+            told=[w for w,r in results.items() if r=="sent"]
+            if told:
+                parts.append("I emailed "+", ".join(told)+" to say you saved them.")
+                if me:
+                    await run_in_threadpool(sharing.send_mail,me,"People you saved on Twiggy Genie",
+                                            "You saved these people as recipients:\n"+"\n".join("  "+named(w) for w in told)+"\n")
+            if any(r=="not_configured" for r in results.values()):
+                parts.append("Email is not set up on this server, so nobody was notified by mail.")
+            if any(r=="failed" for r in results.values()):
+                parts.append("I could not send the email to "+", ".join(w for w,r in results.items() if r=="failed")+".")
+        if updated:
+            parts.append("Updated "+", ".join(dict.fromkeys(updated))+".")
+        if corrected:
+            parts.append("I read "+" and ".join(corrected)+"; tell me if that is wrong.")
+        if swapped:
+            parts.append("A phone number and an email were swapped for "+", ".join(swapped)+"; I put them in the right places.")
+        if left:
+            parts.append("Left "+", ".join(left)+" out of this order; they stay in your saved people.")
+        parts+=problems
+        if cityless:
+            parts.append("Which city is "+", ".join(cityless)+" in? I need a city before I can save them.")
+        waiting=[p for p in group["people"] if p["missing"]]
+        if waiting:
+            # People who lack the same things are named together, so a spoken reply stays short.
+            same={}
+            for p in waiting:
+                same.setdefault(tuple(p["missing"]),[]).append(p["name"])
+            parts.append("Still needed: "+" ".join(", ".join(names)+": "+", ".join(GROUP_NEEDS[k] for k in need)+"."
+                                                   for need,names in same.items())+" Tell me in any order.")
+        elif group["people"] and not problems and not cityless:
+            parts.append("Everyone is ready: "+", ".join(p["name"] for p in group["people"])+". Shall I suggest food for each of them? "
+                         "I will keep to each person's own city, diet, allergies and price limit.")
+        yield session.say(" ".join(parts) or "Tell me who the order is for: their names and cities.")
+
+    async def group_suggest(action):
+        """Search once per person under that person's own city, diet, allergies and price limit."""
+        group=state.get("group") or {}
+        rows=await run_in_threadpool(people_now)
+        by=group_refresh(group,rows) if group.get("people") else {}
+        chosen=[p for p in group.get("people",[]) if not action.people or any(group_entry(dict(people=[p]),ref) for ref in action.people)]
+        if not chosen:
+            yield session.say("There is nobody in a group order yet. Tell me who to order for: their names and cities.")
+            return
+        if session.cart["lines"]:
+            yield session.say("Your basket still has items. Place that order or empty the basket first, then I will "
+                              "suggest for each person.")
+            return
+        home_limits=dict(session.cart["limits"])
+        parts,later=[],[]
+        for p in chosen:
+            row=by[p["id"]]
+            need=[k for k in p["missing"] if k in ("diet","budget")]
+            if need:
+                later.append(f'{p["name"]}: I need '+" and ".join(GROUP_NEEDS[k] for k in need)+" first.")
+                continue
+            await preferences.switch_session_recipient(request,preferences.SessionRecipientRequest(mode="saved",recipient_id=p["id"]))
+            async for event in refresh():
+                yield event
+            limits=dict(session.cart["limits"])
+            limits["budget"]=min(p["budget"],current_profile(uid)["budget"])
+            async for event in set_limits(limits):
+                yield event
+            if session.halted:
+                return
+            async for event in search(Search(query=(action.wants or "")[:90])):
+                yield event
+            # "Butter Chicken (Combo)" and "Butter Chicken (Regular)" are one idea: show different dishes
+            # first, and fill up with other sizes only when the menu has nothing else.
+            seen,first,rest=set(),[],[]
+            for d in state["last_suggestions"]:
+                base=d["name"].split(" (")[0].casefold()
+                (rest if base in seen else first).append(d)
+                seen.add(base)
+            picks=[{**d,"index":i+1,"city":row["city"]} for i,d in enumerate((first+rest)[:GROUP_SHOWN])]
+            p["suggestions"]=picks
+            head=f'{p["name"]} ({row["city"]}, {session.cart["diet"]}, up to ₹{limits["budget"]}): '
+            parts.append(head+("; ".join(f'#{d["index"]} {d["name"]} from {d["restaurant_name"]} ₹{d["price"]}' for d in picks)
+                               if picks else "nothing fits these rules.")+".")
+        # Back to the account holder, with the limits the order had before.
+        await preferences.switch_session_recipient(request,preferences.SessionRecipientRequest(mode="self"))
+        async for event in refresh():
+            yield event
+        async for event in set_limits({**home_limits,"deadline":session.cart["limits"].get("deadline")}):
+            yield event
+        state["active_recipient_id"]=None
+        state["last_suggestions"]=[]
+        state["group"]=group
+        session.flags.update(("recipients","cart","browse"))
+        tail=('Say a person and a number, for example "the first one for '+chosen[0]["name"]+'". I order one person at a '
+              "time, because each kitchen is in that person's city.") if parts else ""
+        yield session.say(" ".join(parts+later+[tail]).strip())
+
+    async def group_pick(action):
+        group=state.get("group") or {}
+        p=group_entry(group,action.person)
+        if not p or not p.get("suggestions"):
+            yield session.say(f'I have no suggestions for {action.person} yet. Ask me to suggest food for them first.')
+            return
+        if action.item_number>len(p["suggestions"]):
+            yield session.say(f'{p["name"]} has {len(p["suggestions"])} suggestions. Which number?')
+            return
+        dish=p["suggestions"][action.item_number-1]
+        async for event in switch_recipient(preferences.SessionRecipientRequest(mode="saved",recipient_id=p["id"]),p["name"],
+                                            dict(request=dict(mode="saved",recipient_id=p["id"]))):
+            yield event
+        if session.halted:
+            return
+        limits=dict(session.cart["limits"])
+        limits["budget"]=min(p["budget"],current_profile(uid)["budget"]) if p.get("budget") else limits.get("budget")
+        async for event in set_limits(limits):
+            yield event
+        if session.halted:
+            return
+        async for event in session.invoke("add_to_cart",dict(dish_id=dish["dish_id"],quantity=1,expected_version=session.cart["version"])):
+            yield event
+        if session.result.get("code","OK")!="OK":
+            yield session.say(session.result.get("message") or "I could not add that dish.")
+            return
+        p["picked"]=dict(name=dish["name"],price=dish["price"])
+        state["group"]=group
+        waiting=[x["name"] for x in group["people"] if x is not p and not x.get("picked")]
+        yield session.say(f'Added {dish["name"]} (₹{dish["price"]}) for {p["name"]}. Say "place the order" to review it. '
+                          'Once it is placed, "send the slips" emails the tracking link.'
+                          +(f' After that I will go on to {", ".join(waiting)}.' if waiting else ""))
+
+    async def named_combo(action):
+        """A combo that holds every named item, all from one kitchen, inside the order's limits.
+
+        Each item is searched with the real catalogue tool, so diet, allergens and budget are the server's
+        own. An item the menu does not have is named, and the rest is still offered."""
+        avoid=[t.casefold() for t in action.exclude_terms]
+        limits=dict(session.cart["limits"])
+        if action.max_budget:
+            limits["budget"]=min(action.max_budget,current_profile(uid)["budget"])
+            async for event in set_limits(limits):
+                yield event
+            if session.halted:
+                return
+        budget=session.cart["budget"]
+        found,results={},{}
+        for term in action.must_have:
+            async for event in session.invoke("search_restaurants",dict(query=term,cuisine=action.cuisine,time_preference=True)):
+                yield event
+            results[term]=session.result
+            for m in session.result["restaurants"]:
+                hits=[d for d in m["dishes"] if not d["restrictions"] and term.casefold() in d["name"].casefold()
+                      and not any(t in d["name"].casefold() for t in avoid)]
+                if hits:
+                    found.setdefault(term,{})[m["restaurant_id"]]=(m,max(hits,key=lambda d:(d["rating"],-d["price"])))
+        missing=[t for t in action.must_have if t not in found]
+        have=[t for t in action.must_have if t in found]
+        without=f' without {", ".join(action.exclude_terms)}' if action.exclude_terms else ""
+        state["named_combos"]=[]
+        if missing or len(have)<2:
+            # Not a combo any more: say which item is absent and show what there is of the others.
+            note=(f'{" and ".join(missing)} {"is" if len(missing)==1 else "are"} not on the {session.cart["city"]} menu within '
+                  f'your limits, so I cannot build that combo. ' if missing else "")
+            if not have:
+                yield session.say(note+"Tell me another dish and I will look.")
+                return
+            session.found=[results[t] for t in have]
+            state["last_suggestions"]=remember_search(session.found,uid,"relevance",action.exclude_terms)
+            state["last_search"]=Search(queries=have,exclude_terms=action.exclude_terms).model_dump(
+                exclude={"max_budget","deadline_minutes","recipient_hint","area_query","area_mode"})
+            picks=state["last_suggestions"]
+            yield session.say(note+(listing(picks[:5]," or ".join(have)+without)+f' ({limits_line(session.cart)})' if picks
+                                    else why_empty(session.found,session.cart," or ".join(have))))
+            return
+        shared=set.intersection(*(set(found[t]) for t in have))
+        combos=[]
+        for rid in shared:
+            dishes=[found[t][rid][1] for t in have]
+            if len({d["id"] for d in dishes})<len(dishes):
+                continue                      # one dish matched two of the named items: that is not a combo
+            total=sum(d["price"] for d in dishes)
+            if total<=budget:
+                kitchen=found[have[0]][rid][0]
+                combos.append(dict(restaurant_id=rid,restaurant_name=kitchen.get("name") or rid,total=total,
+                                   rating=sum(d["rating"] for d in dishes)/len(dishes),
+                                   dishes=[dict(dish_id=d["id"],name=d["name"],price=d["price"]) for d in dishes]))
+        combos.sort(key=lambda c:(-c["rating"],c["total"]))
+        combos=[dict(c,index=i+1) for i,c in enumerate(combos[:3])]
+        state["named_combos"]=combos
+        state["last_suggestions"]=[]
+        if not combos:
+            yield session.say(f'No single kitchen in {session.cart["city"]} has {" and ".join(have)}{without} together within '
+                              f'₹{budget}. Raise the limit, or ask for them one at a time.')
+            return
+        yield session.say(f'{len(combos)} combo{"s" if len(combos)!=1 else ""} with {" and ".join(have)}{without}: '
+                          +"; ".join(f'combo {c["index"]}: '+" + ".join(f'{d["name"]} ₹{d["price"]}' for d in c["dishes"])
+                                     +f' from {c["restaurant_name"]}, total ₹{c["total"]}' for c in combos)
+                          +f'. ({limits_line(session.cart)}) Say "add combo 1" to put one in the basket.')
+
+    async def group_share():
+        """Email each person their slip with a tracking link, and the account holder the split bill."""
+        from . import sharing
+        group=state.get("group") or {}
+        if not group.get("people"):
+            return "There is no group order yet."
+        placed=[o for o in await run_in_threadpool(orders.history,uid,25) if o.created>=group["created"] and o.status!="cancelled"]
+        me=await run_in_threadpool(sharing.owner_email,uid)
+        sent,by_hand,bill,total=[],[],[],0
+        for p in group["people"]:
+            mine=[o for o in placed if (o.recipient_name or "").casefold()==p["name"].casefold()]
+            email=await run_in_threadpool(sharing.recipient_email,uid,p["name"]) if mine else None
+            for o in mine:
+                link=sharing.track_link(request,o.order_id)
+                total+=o.cart.total
+                bill.append(f'{p["name"]}: Rs {o.cart.total}, order {o.order_id}, {o.status}\n  {link}')
+                outcome=(await run_in_threadpool(sharing.send_mail,email,"Food is on its way to you (Twiggy Genie)",
+                                                 sharing.slip_text(o,link,me)) if email else "no_email")
+                (sent if outcome=="sent" else by_hand).append((p["name"],link))
+        if not bill:
+            return ("No order has been placed for anyone in this group yet. Pick a dish for a person, place that order, "
+                    "then ask me to send the slips.")
+        billed=(await run_in_threadpool(sharing.send_mail,me,"Your Twiggy Genie group bill",
+                                        "Group bill (simulated orders)\n\n"+"\n".join(bill)+f"\n\nTotal Rs {total}\n")
+                if me else "no_email")
+        parts=[]
+        if sent:
+            parts.append("Sent the slip and tracking link to "+", ".join(dict.fromkeys(n for n,_ in sent))+".")
+        if billed=="sent":
+            parts.append(f"Sent the group bill (total ₹{total}) to your account email.")
+        if not sharing.mail_configured():
+            parts.append("Email is not set up on this server, so nothing was mailed.")
+        elif billed=="failed" or any(True for _ in by_hand):
+            parts.append("Some mail could not be sent (no email saved for that person, or the mail server refused).")
+        if by_hand:
+            parts.append("Tracking links to pass on yourself: "+" ".join(f"{n}: {link}" for n,link in by_hand))
+        return " ".join(parts)
+
+    def group_bill():
+        group=state.get("group") or {}
+        if not group.get("people"):
+            return "There is no group order yet."
+        placed=[o for o in orders.history(uid,25) if o.created>=group["created"]]
+        lines,total=[],0
+        for p in group["people"]:
+            mine=[o for o in placed if (o.recipient_name or "").casefold()==p["name"].casefold() and o.status!="cancelled"]
+            if mine:
+                share=sum(o.cart.total for o in mine)
+                total+=share
+                lines.append(f'{p["name"]}: ₹{share} ('+", ".join(f'{o.order_id} {o.status}' for o in mine)+")")
+            elif p.get("picked"):
+                lines.append(f'{p["name"]}: {p["picked"]["name"]} ₹{p["picked"]["price"]} chosen, not ordered yet')
+            else:
+                lines.append(f'{p["name"]}: nothing chosen yet')
+        return "Group bill (simulated orders). "+". ".join(lines)+f'. Total placed so far: ₹{total}.'
+
     pending=state.get("pending_workflow") or {}
     answer=next((a for a in plan.actions if isinstance(a,Answer)),None)
     command,identifier=turn.workflow_action,turn.workflow_id
@@ -980,6 +1455,14 @@ async def execute(session,plan,ctx,request,turn):
                         yield frame("recipient_prompt",name=who,nickname=given.nickname or "",city=city,area=given.address,
                                     diet=given.diet or "",allergens=list(given.allergens or []),
                                     saved=[dict(id=p["id"],name=p["recipient_name"],nickname=p.get("nickname"),city=p["city"]) for p in people])
+                        home=current_profile(uid)["city"]
+                        there=[p.get("nickname") or p["recipient_name"] for p in people if p["city"]==city]
+                        if city and city!=home and not given.recipient_name and action.operation=="one_time":
+                            # A city that is not the user's own, and nobody named: do not guess, ask who it is for.
+                            yield session.say(f'{city} is not your delivery city; you are in {home}. Are you ordering for someone else '
+                                              f'in {city}? '+(f'Saved there: {", ".join(there)}. Say a name, or tell ' if there else 'Tell ')
+                                              +f'me who it is for and a landmark or area in {city}.')
+                            return
                         where=f'Where in {city} should it go?' if city else f'Which city and area is {who} in?'
                         known=f' I do not have {who} saved'+(f' (saved: {names})' if people else '')+'.' if action.operation=="select_for_order" else ""
                         yield session.say((known+" "+where+" Tell me a famous landmark or area ? you can also set their nickname, diet and allergies right on screen, or drop a pin on the map.").strip())
@@ -1046,12 +1529,47 @@ async def execute(session,plan,ctx,request,turn):
             if picks and session.cart.get("diet")=="nonveg" and not action.diet_override and not any(p.get("veg_type")=="nonveg" for p in picks):
                 notes.append("No non-veg options matched those limits, so here are the best veg/egg picks within your budget and ETA.")
             body=listing(picks[:shown],label)+f' ({limits_line(session.cart)})' if picks else why_empty(session.found,session.cart,label)
+            # The same ingredient refused search after search: offer, once, to make it a permanent rule.
+            refused=[t for t in map(normalize_custom_term,action.exclude_terms) if t]
+            if refused and (state.get("pending_workflow") or {}).get("kind") not in CONFIRMABLE:
+                counts=state.setdefault("avoided",{})
+                for term in refused:
+                    counts[term]=counts.get(term,0)+1
+                me=current_profile(uid)
+                core,custom=fold_allergen_terms(refused)
+                known=set(me.get("allergens",[]))|set(me.get("custom_allergens",[]))
+                due=[t for t in refused if counts[t]>=AVOID_ASK_AFTER and t not in state.get("avoid_asked",[])
+                     and not (set(fold_allergen_terms([t])[0])|set(fold_allergen_terms([t])[1]))<=known]
+                if due:
+                    state["avoid_asked"]=list(state.get("avoid_asked",[]))+due
+                    stage_change(state,"profile_change_confirm",{"add":due})
+                    body+=f' You have asked for no {", ".join(due)} {AVOID_ASK_AFTER} times. '+staged_question({"add":due})
             fence=session.active_area_fence
             if not picks and fence and fence.get("city")==session.cart["city"]:
                 # The search was limited to an area; without this line the reply reads as if the whole city was searched.
                 body+=(f' I only looked within {fence["radius_km"]:g} km near {fence["label"]}. '
                        f'Say "clear the area" to search all of {session.cart["city"]}.')
             yield session.say(" ".join(notes+[body]))
+        elif isinstance(action,ComboAdd):
+            combos=state.get("named_combos") or []
+            if action.number>len(combos):
+                yield session.say(f"I have {len(combos)} combos listed. Which number?" if combos else
+                                  "I have not listed a combo yet. Tell me what it should contain.")
+                return
+            combo=combos[action.number-1]
+            for d in combo["dishes"]:
+                async for event in session.invoke("add_to_cart",dict(dish_id=d["dish_id"],quantity=1,expected_version=session.cart["version"])):
+                    yield event
+                if session.result.get("code","OK")!="OK":
+                    yield session.say(session.result.get("message") or f'I could not add {d["name"]}.')
+                    return
+            yield session.say("Added "+" and ".join(f'{d["name"]} (₹{d["price"]})' for d in combo["dishes"])
+                              +f' from {combo["restaurant_name"]}, total ₹{combo["total"]}. Say "place the order" to review it.')
+        elif isinstance(action,MealPlan) and action.must_have:
+            async for event in named_combo(action):
+                yield event
+            if session.halted:
+                return
         elif isinstance(action,MealPlan):
             profile=current_profile(uid)
             changes=dict(budget=min(action.max_budget,profile["budget"])) if action.max_budget else {}
@@ -1110,6 +1628,23 @@ async def execute(session,plan,ctx,request,turn):
                 clean=action.text and critic.safe_text(action.text)
                 hello=f'Hi {state["call_me"]}!' if state.get("call_me") else "Hi!"
                 yield session.say(action.text if clean else hello+" Tell me what you feel like eating and I will find it.")
+        elif isinstance(action,Intake):
+            async for event in intake(action):
+                yield event
+        elif isinstance(action,GroupSuggest):
+            async for event in group_suggest(action):
+                yield event
+            if session.halted:
+                return
+        elif isinstance(action,GroupPick):
+            async for event in group_pick(action):
+                yield event
+            if session.halted:
+                return
+        elif isinstance(action,GroupBill):
+            yield session.say(group_bill())
+        elif isinstance(action,GroupShare):
+            yield session.say(await group_share())
         elif isinstance(action,Remember):
             nick=" ".join(action.nickname.split())
             if not name_ok(nick):
