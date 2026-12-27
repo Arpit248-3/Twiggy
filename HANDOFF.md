@@ -3,7 +3,7 @@
 ## 27 December 2026 · Codex release integration
 
 Branch
-elease/genie-dec27 starts at d9c2d6b. The incoming tree matched 53ec7fb outside the changed files. Merged both voice and checkout files against that base to retain the live status HUD and streaming updates. See [release checks](docs/VERCEL_RELEASE.md). Use a separate empty Preview database for all mutation tests. Production approval is pending.
+elease/genie-dec27 starts at d9c2d6b. The incoming tree matched 53ec7fb outside the changed files. Merged both voice and checkout files against that base to retain the live status HUD and streaming updates. See [release checks](docs/VERCEL_RELEASE.md). Use a separate empty Preview database for all mutation tests. The owner approved merging and deploying to the existing Vercel project on 27 December. Use the production database and existing session secret.
 
 ## Earlier checkpoints
 

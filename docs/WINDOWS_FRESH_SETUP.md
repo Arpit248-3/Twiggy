@@ -131,47 +131,13 @@ If Genie answers slowly (20 s or more) or shows "The language model did not answ
 model key is being rate-limited. That is the provider, not the code. A second provider key in
 `FALLBACK_MODEL_API_KEY` (console.groq.com) helps; so does not sending many requests in one minute.
 
-## 8. New GitHub repository
+## 8. Existing GitHub repository
 
-Create an empty repository on github.com first (no README), then:
-
-```powershell
-git init
-```
-
-```powershell
-git add -A
-```
-
-```powershell
-git status --short | Select-String -Pattern "\.env$|local\.db|node_modules|web/dist"
-```
-
-That last command must print nothing (`.env.example` is fine). `data\twiggy_genie_v1.zip` is kept
-out of Git by `.gitignore`, exactly as in your current repository.
-
-```powershell
-git commit -m "Twiggy Genie: people intake, group food, voice wake and always-on listening"
-```
-
-```powershell
-git branch -M main
-```
-
-```powershell
-git remote add origin https://github.com/YOUR-USER/YOUR-NEW-REPO.git
-```
-
-```powershell
-git push -u origin main
-```
+Use the existing public Twiggy repository and its release branch. Keep local credentials and the dataset ZIP out of Git.
 
 ## 9. Deploy
 
-I could not see how your Vercel project is set up: the GitHub copy has no `vercel.json`, and your
-Vercel site answers `/api/...` and `/mcp` but returns 404 for `/health`. So this ZIP changes
-nothing about deployment. Connect the new repository **exactly the way the current one is
-connected** (same build settings, same environment variables, same rewrites or backend URL).
+The existing Vercel project builds the frontend and routes health, API and MCP requests to FastAPI. See [Vercel release](VERCEL_RELEASE.md).
 
 Three things to check after it is live (replace the host):
 

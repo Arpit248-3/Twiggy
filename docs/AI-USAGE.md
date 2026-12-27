@@ -69,3 +69,5 @@ This is a starting record. Add your own real decisions, commands, failures and c
 - 27 December 2026 · OpenAI Codex · Compared the Claude standalone tree with GitHub, merged checkout and voice changes, inspected Vercel project metadata and deployed routing, added a health rewrite, separated local and function dependencies, and removed raw planner exception content from logs. Ran local tests and documented failures and gaps in VERCEL_RELEASE.md. Owner review and deployment approval pending.
 
 - 27 December 2026 · OpenAI Codex · Configured Preview secrets and model metadata, checked the empty Neon schema with a read-only transaction, deployed release commits via Vercel, verified provider calls and exercised the live MCP and login flows. Investigated browser latency, reused fitted allergen predictions, reduced cart queries and corrected lost standalone exclusions. Recorded the results in VERCEL_RELEASE.md.
+
+- 27 December 2026 · OpenAI Codex · Reviewed public history for credential patterns, updated setup and endpoint documentation and configured production routing and provider settings after owner approval.
