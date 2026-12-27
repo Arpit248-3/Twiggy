@@ -27,3 +27,9 @@ The Preview PostgreSQL read-only check confirmed 120 restaurants, 3,000 dishes a
 ## Before promotion
 
 Run the catalogue audit against the exact preview URL. Verify two fresh identities, account creation, login and logout, a simulated order, a private tracking link and cancellation using only a disposable database. Check cold starts and repeat after a fresh instance. Recheck the public health route and read-only catalogue after owner approval and promotion. Keep the previous deployment available for rollback.
+
+## Production verification on 27 December 2026
+
+Vercel deployment dpl_q9FSosPJY7mpLCVAw487NCP4PhvN built main at 6ddfce7. Verified the public domain without Vercel login or a protection bypass. Homepage, health, two fresh evaluator tokens, missing bearer rejection, all eight typed tools, signup, logout, login, soy exclusion and model-backed chat passed. Two-user SDK checkout passed diet rejection, quote ownership, order placement, replay rejection, tracking and cancellation. The release used the original production database and session secret. Production provider keys were configured. Individual provider probes ran in Preview.
+
+The public Git history scan covered tracked paths and common credential patterns. Matches were documentation and example placeholders. The full browser suite remains incomplete.
