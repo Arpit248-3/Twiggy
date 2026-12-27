@@ -1,7 +1,7 @@
 {
   "fluid": true,
   "regions": [
-    "bom1"
+    "sin1"
   ],
   "framework": null,
   "buildCommand": "npm ci --prefix web --include=dev && npm run build --prefix web && mkdir -p data && python3 -m pip install --no-compile --target /tmp/twiggy-ml -r requirements-ml.txt && tar -czf data/ml.tar.gz -C /tmp/twiggy-ml .",
