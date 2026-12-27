@@ -163,7 +163,14 @@ Windows: [docs/WINDOWS_RUN_GUIDE.md](docs/WINDOWS_RUN_GUIDE.md).
 
 ## Test logins
 
-Use a fresh account for each evaluator so carts, allergies and orders stay private. No shared password is published. On the [live app](https://twiggy-genie-red-kappa.vercel.app/) choose **Sign in → Create account**. Use a unique test email such as judge-<unique-id>@example.test and your own password of at least 10 characters. Enter a fictional address, choose the Bengaluru demo pin, vegetarian diet and a ₹500 limit. Sign out, then use the same email and password to test login. A second unique email creates an independent account.
+**Public test credentials** for the [live app](https://twiggy-genie-red-kappa.vercel.app/) under **Sign in**
+
+- Email 	wiggy-judge-demo-27@example.test
+- Password Twiggy-Public-Demo-27!
+
+This is a shared, ordinary customer account with synthetic data. Anyone using it can see or change its cart, profile and order history. Use only fictional details. For private or independent tests, create your own account.
+
+ Choose **Sign in → Create account**. Use a unique test email such as judge-<unique-id>@example.test and your own password of at least 10 characters. Enter a fictional address, choose the Bengaluru demo pin, vegetarian diet and a ₹500 limit. Sign out, then use the same email and password to test login. A second unique email creates an independent account.
 
 ## AI usage log
 
